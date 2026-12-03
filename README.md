@@ -89,11 +89,11 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
   -st, --stereo     pan multi-SID tunes per the v5 file's own hint
                     (--output=audio/wav only; off by default, one channel)
   -rv, --resid-volume N
-                    reSIDfp (SID) output level, percent, 0-300
+                    reSIDfp (SID) output level, percent, 0 and up
                     (--output=audio/wav only; default 100)
   -fv, --fmopl-volume N
-                    FM/OPL output level, percent, 0-300 (same scope;
-                    default 50 - the OPL is the louder of the two chips)
+                    FM/OPL output level, percent, 0 and up (same
+                    scope; default 100)
   -T,  --trace FILE write every SID register event to FILE, laid out like
                     -srw (chip, C64 address, register:value, [C] cycle
                     delta) plus the running cycle total and the play
@@ -152,9 +152,10 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
                     pass 1 for older firmware
   -sl, --songlengths F
                     HVSC Songlengths database, to stop when the song
-                    ends. Found by itself in $SONGLENGTHS,
-                    ~/Songlengths.md5, $HVSCROOT or $HVSC_BASE
-                    DOCUMENTS/Songlengths.md5, or $HVSCDB.
+                    ends. F is used as given. Without -sl searched
+                    in order: $SONGLENGTHS, HVSC tree of $HVSCROOT,
+                    $HVSC_BASE, $HVSC or $HVSC_ROOT, home directory,
+                    common HVSC locations of OS, $HVSCDB
   -nsl, --no-songlengths
                     ignore it even when one is found
 
@@ -207,10 +208,10 @@ curl -sS https://example.org/tune.sid | usplayer -o onboard -
 ## Build the command line player
 Linux example.
 ```bash
-sudo apt install libusb-1.0-0-dev libudev-dev
+sudo apt install libusb-1.0-0-dev libudev-dev libasound2-dev
 
-git clone https://github.com/LouDnl/USBSID-player && \
-  git clone https://github.com/LouDnl/USBSID-Pico-driver USBSID-player/lib/driver
+git clone https://github.com/LouDnl/USBSID-Player && \
+  git clone https://github.com/LouDnl/USBSID-Pico-driver USBSID-Player/lib/driver
 
 cd USBSID-Player
 
@@ -233,13 +234,15 @@ Linux example.
 ```
 Needs `libusb-1.0` + `libusb-1.0-0-dev` and on Linux `libudev` + `libudev-dev` for USB access, found via `pkg-config`. `-dev` is for building, the other for running.
 
+Output `asid` is built only when [RtMidi](https://github.com/thestk/rtmidi) sources (`RtMidi.cpp` and its headers) are in `lib/rtmidi`, repository does not include them. On Linux such build also needs ALSA development files (`libasound2-dev`, found via `pkg-config`).
+
 ## Build the WebAssembly player
 Linux example.  
 Needs the Emscripten SDK (built and tested with emcc 4.0.12):
 ```bash
 source /path/to/emsdk/emsdk_env.sh
 
-git clone https://github.com/LouDnl/USBSID-player
+git clone https://github.com/LouDnl/USBSID-Player
 
 cd USBSID-Player
 

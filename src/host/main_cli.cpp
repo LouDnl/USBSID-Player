@@ -300,7 +300,9 @@ void usage(const char * argv0)
     "  -np, --net-port P its TCP port (default 6581)\n"
     "  -ns, --net-sids N SIDs to tell it about (default: the tune's own count)\n"
     "  -nk, --nsd-packet BYTES  largest TRY_WRITE/_EX payload, 1020-16384 (default\n"
-    "                    1020; raise only for server accepting larger)\n"
+    "                    1020). Above 1024 needs server accepting it, Pico W\n"
+    "                    takes 1024 at most. sid-device likely fails above\n"
+    "                    4092 (untested)\n"
     "  -nb, --nsd-batch CYCLES  batch time ceiling, 45000-200000 (default 45000);\n"
     "                    server answers BUSY past own queue limit;\n"
     "                    raised value adds fast attack on slow replies\n"
@@ -1196,13 +1198,14 @@ int main(int argc, char ** argv)
 
 #if US_HAVE_NETDEVICE
   if (output == OutputMode::NetDevice) {
+    /* Set limits before connect() starts sender thread */
+    net.set_max_batch_cycles(nsd_batch > 0 ? static_cast<uint32_t>(nsd_batch) : 0);
+    net.set_max_packet_bytes(nsd_packet > 0 ? static_cast<uint32_t>(nsd_packet) : 0);
     if (net.connect(net_host, static_cast<uint16_t>(net_port))) {
       /* A SID file wants a chip count, a program says nothing, assume two
        * --net-sids overrides */
       const uint8_t chips = static_cast<uint8_t>(
         (net_sids > 0) ? net_sids : (is_sid ? info.sid_count : 2));
-      net.set_max_batch_cycles(nsd_batch > 0 ? static_cast<uint32_t>(nsd_batch) : 0);
-      net.set_max_packet_bytes(nsd_packet > 0 ? static_cast<uint32_t>(nsd_packet) : 0);
       net.set_sid_count(chips); /* clamped to kMaxSids (15) internally */
       /* The server takes the access cycle off every delay, no overhead unless --overhead
        * Idle frames are sent as time (SidConfig::render_idle) */

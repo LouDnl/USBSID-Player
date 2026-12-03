@@ -72,6 +72,13 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
                     --output=nsd (default 127.0.0.1)
   -np, --net-port P its TCP port (default 6581)
   -ns, --net-sids N SIDs to tell it about (default: the tune's own count)
+  -nk, --nsd-packet BYTES  largest TRY_WRITE/_EX payload, 1020-16384 (default
+                    1020). Above 1024 needs server accepting it, Pico W
+                    takes 1024 at most. sid-device likely fails above
+                    4092 (untested)
+  -nb, --nsd-batch CYCLES  batch time ceiling, 45000-200000 (default 45000);
+                    server answers BUSY past own queue limit;
+                    raised value adds fast attack on slow replies
   -w,  --wav FILE   write a WAV instead of playing, implies --output=wav.
                     A tune with more songs records from the start song
                     through the last, use -1/--single (or -t) for one

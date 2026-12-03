@@ -99,6 +99,9 @@ class NetworkSidBackend final : public SidBackend
     void flush(void) override;
     void reset(void) override;
 
+    /** @brief Report rejected and dropped write request on current connection, diagnostic */
+    bool write_refused(void) const { return write_refused_; }
+
     /** @brief Requests waiting for the sender thread, diagnostic */
     size_t queue_depth(void) const;
 
@@ -120,6 +123,7 @@ class NetworkSidBackend final : public SidBackend
      *
      * Clamp to kDefaultPacketBytes..kMaxPacketBytes, default kDefaultPacketBytes. TRY_WRITE packets hold
      * multiples of 4 bytes, TRY_WRITE_EX of 5. Raise only for server accepting larger payloads
+     * Call before connect()
      * @param bytes requested size
      */
     void set_max_packet_bytes(uint32_t bytes);
@@ -129,6 +133,7 @@ class NetworkSidBackend final : public SidBackend
      * Clamp to kFlushMaxCycles..kMaxBatchCycles, default kFlushMaxCycles. flush_cycles() grows with round trip
      * up to this value. Value above kFlushMaxCycles also enables fast attack, see next_rtt_us()
      * Pair with set_max_packet_bytes() for larger packets. Server answers BUSY past own queue limit
+     * Call before connect(), sender thread reads value without lock
      * @param cycles requested limit
      */
     void set_max_batch_cycles(uint32_t cycles);
@@ -164,11 +169,13 @@ class NetworkSidBackend final : public SidBackend
     /* Bound packet payload cap in bytes: 1020 fits sid-device and USBSID-Pico firmware, 16384 is setter maximum */
     static constexpr uint32_t kDefaultPacketBytes = 1020;
     static constexpr uint32_t kMaxPacketBytes = 16384;
+    /* Match largest payload of USBSID-Pico firmware on RP2040 */
+    static constexpr uint32_t kSmallServerBytes = 1024;
     /** @brief Return largest TRY_WRITE payload in bytes, multiple of 4 */
     size_t max_quad_bytes(void) const { return max_packet_bytes_ - (max_packet_bytes_ % 4); }
     /** @brief Return largest TRY_WRITE_EX payload in bytes, multiple of 5 */
     size_t max_ex_bytes(void) const { return max_packet_bytes_ - (max_packet_bytes_ % 5); }
-    /* Access from emulation thread only, set before play */
+    /* Access from emulation thread only, set before connect() */
     uint32_t max_packet_bytes_ = kDefaultPacketBytes;
     /* Buffered cycle threshold before write()/wait() force a send, from half a frame to 45000 cycles
      * sid-device reads BUSY past 63*312*10 cycles and starts playback after 63*312*5, the USBSID-Pico
@@ -178,7 +185,7 @@ class NetworkSidBackend final : public SidBackend
     static constexpr uint32_t kFlushMaxCycles = 45000;
     /* Cap set_max_batch_cycles() input */
     static constexpr uint32_t kMaxBatchCycles = 200000;
-    /* Set before play, read by emulation thread (flush_cycles()) and sender thread (request_ok()) */
+    /* Set before connect(), read by emulation thread (flush_cycles()) and sender thread (request_ok()) */
     uint32_t max_batch_cycles_ = kFlushMaxCycles;
     /* Batch cycles per microsecond of round trip: four round trips of tune time (PHI2 985248 Hz) */
     static constexpr uint32_t kFlushCyclesPerRttUs = 4;
@@ -301,6 +308,8 @@ class NetworkSidBackend final : public SidBackend
     /* Hardware v5 with FM in use: SID writes go over TRY_WRITE_EX with the FM writes, one stream. Emulation thread only */
     bool     ex_stream_ = false;
     std::atomic<bool> fm_opl_refused_{false};
+    /* Mark first rejected write request per connection, sender thread writes */
+    std::atomic<bool> write_refused_{false};
     std::vector<uint8_t> pending_ex_;
 };
 

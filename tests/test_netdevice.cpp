@@ -55,6 +55,7 @@ struct FakeNsd {
   std::vector<Packet> packets;
   std::vector<Packet> all;
   std::atomic<int> reply_ms{0}; /* Delay TRY_WRITE / TRY_WRITE_EX replies, ms: raise client round trip */
+  size_t max_payload = 65535; /* Answer ERROR (2) to larger TRY_WRITE / TRY_WRITE_EX */
   uint8_t max_sids = 255; /* TRY_SET_SID_COUNT above this answers ERROR (2) */
 
   bool start(void)
@@ -97,6 +98,8 @@ struct FakeNsd {
                  resp.push_back(0);
                  break;
         case 1:  resp = Bytes{ static_cast<uint8_t>(h[1] > max_sids ? 2 : 0) }; break;
+        case 5:
+        case 19: resp = Bytes{ static_cast<uint8_t>(pl.size() > max_payload ? 2 : 0) }; break;
         default: resp = Bytes{ 0 }; break;
       }
       {
@@ -299,11 +302,12 @@ int test_netdevice_packet_large(void)
   FakeNsd srv;
   US_CHECK(srv.start(), "fake server starts");
   NetworkSidBackend be;
-  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
   be.set_max_packet_bytes(100);
   US_CHECK_EQ_U(be.max_packet_bytes(), 1020, "clamped up to 1020");
   be.set_max_packet_bytes(70000);
   US_CHECK_EQ_U(be.max_packet_bytes(), 16384, "clamped down to 16384");
+  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
+  US_CHECK_EQ_U(be.max_packet_bytes(), 16384, "connect() keeps cap");
   be.set_sid_count(1);
   nd_burst(be, srv, 9000);
   be.disconnect();
@@ -331,8 +335,8 @@ int test_netdevice_packet_large_ex(void)
   FakeNsd srv;
   US_CHECK(srv.start(), "fake server starts");
   NetworkSidBackend be;
-  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
   be.set_max_packet_bytes(16384);
+  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
   be.set_sid_count(1);
   be.write(0x01e0, 0x01, 10);       /* Arm EX stream via FM index port */
   const unsigned n = 8000;
@@ -409,7 +413,6 @@ int test_netdevice_batch_default(void)
   FakeNsd srv;
   US_CHECK(srv.start(), "fake server starts");
   NetworkSidBackend be;
-  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
   be.set_max_packet_bytes(16384);
   US_CHECK_EQ_U(be.max_batch_cycles(), 45000, "default batch ceiling 45000");
   be.set_max_batch_cycles(10);
@@ -417,6 +420,7 @@ int test_netdevice_batch_default(void)
   be.set_max_batch_cycles(900000);
   US_CHECK_EQ_U(be.max_batch_cycles(), 200000, "clamped down to 200000");
   be.set_max_batch_cycles(45000);
+  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
   be.set_sid_count(1);
   nd_slow_server_run(be, srv);
   be.disconnect();
@@ -429,22 +433,23 @@ int test_netdevice_batch_default(void)
   return 0;
 }
 
-/* Check ceiling of 200000 cycles with 16384 B cap: largest request above 5880 B, within cap, order kept */
+/* Check ceiling of 200000 cycles with 16384 B cap: largest request above 9000 B, within cap, order kept */
 int test_netdevice_batch_large(void)
 {
   FakeNsd srv;
   US_CHECK(srv.start(), "fake server starts");
   NetworkSidBackend be;
-  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
   be.set_max_packet_bytes(16384);
   be.set_max_batch_cycles(200000);
+  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
+  US_CHECK_EQ_U(be.max_batch_cycles(), 200000, "connect() keeps ceiling");
   be.set_sid_count(1);
   nd_slow_server_run(be, srv);
   be.disconnect();
   srv.stop();
   size_t largest, total;
   const bool ok = nd_scan(srv, largest, total);
-  US_CHECK(largest > 5880, "request above 5880 B");
+  US_CHECK(largest > 9000, "request above default ceiling size of 9000 B");
   US_CHECK(largest <= 16384, "request within 16384 B");
   US_CHECK_EQ_U(total, 8040 * 4, "all quads arrived");
   US_CHECK(ok, "data in order, whole quads");
@@ -472,22 +477,78 @@ int test_netdevice_rtt_attack(void)
     FakeNsd srv;
     US_CHECK(srv.start(), "fake server starts");
     NetworkSidBackend be;
-    US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
     if (raised) be.set_max_batch_cycles(200000);
+    US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
     be.set_sid_count(1);
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
-    const uint32_t before = be.rtt_us();
     srv.reply_ms = 60;
     be.write(0x0000, 0x01, 1);
     be.send_pending();
-    for (int i = 0; i < 300 && srv.count() < 1; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    /* Poll until slow sample lands: 1/8 of 60 ms is 7.5 ms */
+    for (int i = 0; i < 500 && be.rtt_us() < 7000; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
     const uint32_t after = be.rtt_us();
     be.disconnect();
     srv.stop();
-    if (raised) US_CHECK(after >= 60000, "raised ceiling: rtt jumps to 60 ms sample");
-    else        US_CHECK(after < before + 60000 / 8 + 1, "default ceiling: rtt rises by at most 1/8 of 60 ms");
+    if (raised) {
+      US_CHECK(after >= 60000, "raised ceiling: rtt jumps to 60 ms sample");
+    } else {
+      /* Stay below half of shortest sample, tolerates replies up to 4x late */
+      US_CHECK(after >= 7000, "default ceiling: slow sample counted");
+      US_CHECK(after < 60000 / 2, "default ceiling: rtt moves by fraction of sample");
+    }
   }
+  return 0;
+}
+
+/* Check ERROR on oversized TRY_WRITE: request dropped and reported, link stays up */
+int test_netdevice_write_refused(void)
+{
+  for (int large = 0; large < 2; large++) {
+    FakeNsd srv;
+    srv.max_payload = 1024;
+    US_CHECK(srv.start(), "fake server starts");
+    NetworkSidBackend be;
+    if (large) be.set_max_packet_bytes(2048);
+    US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
+    be.set_sid_count(1);
+    nd_burst(be, srv, 1200);
+    if (large) {
+      for (int i = 0; i < 300 && !be.write_refused(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    US_CHECK(be.write_refused() == (large != 0), "refusal reported only above server limit");
+    US_CHECK(be.is_connected(), "link stays up");
+    be.disconnect();
+    srv.stop();
+  }
+  return 0;
+}
+
+/* Check idle wait of $ffff cycles with batch above 65535 cycles: TRY_DELAY goes out at once */
+int test_netdevice_idle_raised(void)
+{
+  FakeNsd srv;
+  US_CHECK(srv.start(), "fake server starts");
+  NetworkSidBackend be;
+  be.set_max_batch_cycles(200000);
+  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
+  be.set_sid_count(1);
+  srv.reply_ms = 60;
+  be.write(0x0000, 0x01, 1);
+  be.send_pending();
+  for (int i = 0; i < 500 && be.rtt_us() < 60000; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  US_CHECK(be.rtt_us() >= 60000, "round trip lifts batch above 65535 cycles");
+  be.wait(0xffff);
+  size_t delays = 0;
+  for (int i = 0; i < 300 && delays == 0; i++) {
+    {
+      std::lock_guard<std::mutex> lock(srv.mu);
+      for (const FakeNsd::Packet & p : srv.all)
+        if (p.cmd == 4 && p.payload == std::vector<uint8_t>{ 0xff, 0xff }) delays++;
+    }
+    if (delays == 0) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  be.disconnect();
+  srv.stop();
+  US_CHECK_EQ_U(delays, 1, "one TRY_DELAY of $ffff cycles");
   return 0;
 }
 
@@ -506,6 +567,8 @@ int us_test_netdevice(void)
   test_netdevice_batch_default();
   test_netdevice_batch_large();
   test_netdevice_rtt_attack();
+  test_netdevice_write_refused();
+  test_netdevice_idle_raised();
 
   US_TEST_END("netdevice");
 }

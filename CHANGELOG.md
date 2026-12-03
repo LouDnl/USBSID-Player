@@ -4,6 +4,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 #### Version: Unreleased
 * Add SID SYNTH as second embedded C64 Midi application
 * Add packet size and batch ceiling options to netdevice backend
+* Fix netdevice option issues and document server limits
 * Swap sockets with -f and add live mono/stereo and swap keys
 * Use one request profile for every Network SID Device server 
 * Update the netdevice tests for the single request profile

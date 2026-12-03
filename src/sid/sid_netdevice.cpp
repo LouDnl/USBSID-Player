@@ -122,6 +122,14 @@ void NetworkSidBackend::sender_loop(void)
         std::fprintf(stderr, "netdevice: server refused FM OPL (TRY_SET_FM_OPL), FM stays silent\n");
       }
     }
+    if (!ok && connected_ && running_ && (op.cmd == kCmdTryWrite || op.cmd == kCmdTryWriteEx)) {
+      /* Drop rejected write, keep link. Check running_ to exclude disconnect() */
+      if (!write_refused_.exchange(true)) {
+        std::fprintf(stderr, "\nnetdevice: server rejected write request of %u bytes, writes dropped%s\n",
+                     static_cast<unsigned>(op.payload.size()),
+                     op.payload.size() > kSmallServerBytes ? ", lower --nsd-packet (1024 or less)" : "");
+      }
+    }
     if (!ok && !connected_) {
       /* request_ok() returns false when the link died (fail() cleared connected_) and when the server
        * rejected the request with ERROR. Only the former stops this thread */
@@ -463,6 +471,7 @@ bool NetworkSidBackend::connect(const char * host, uint16_t port)
   ex_stream_ = false;
   fm_opl_sent_ = false;
   fm_opl_refused_ = false;
+  write_refused_ = false;
 
   if (!query_configs()) return false; /* link died, fail() already ran */
 
@@ -563,6 +572,7 @@ void NetworkSidBackend::disconnect(void)
   ex_stream_ = false;
   fm_opl_sent_ = false;
   fm_opl_refused_ = false;
+  write_refused_ = false;
   config_count_ = 0;
   inflight_cycles_ = 0;
 
@@ -642,8 +652,9 @@ void NetworkSidBackend::wait(uint16_t cycles)
   if (!connected_) return;
   const uint32_t total = extra_cycles_ + cycles;
   extra_cycles_ = append_delay_quads(total, ex_stream_);
-  if (extra_cycles_ >= flush_cycles()) {
+  if (extra_cycles_ >= std::min<uint32_t>(flush_cycles(), 0xffff)) {
     /* Idle time rides on the delay of the following write, it goes out on its own once it is as long as a batch
+     * or fills one TRY_DELAY
      * A software server only advances on the delays it is sent, a long idle stretch keeps it paced */
     send_pending();
     enqueue_delay(static_cast<uint16_t>(extra_cycles_));

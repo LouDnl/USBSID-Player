@@ -25,6 +25,8 @@
  *
  */
 
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -52,6 +54,7 @@ struct FakeNsd {
   std::mutex mu;
   std::vector<Packet> packets;
   std::vector<Packet> all;
+  std::atomic<int> reply_ms{0}; /* Delay TRY_WRITE / TRY_WRITE_EX replies, ms: raise client round trip */
   uint8_t max_sids = 255; /* TRY_SET_SID_COUNT above this answers ERROR (2) */
 
   bool start(void)
@@ -101,6 +104,8 @@ struct FakeNsd {
         if (h[0] == 5 || h[0] == 19) packets.push_back({ h[0], h[1], pl });
         all.push_back({ h[0], h[1], pl });
       }
+      if ((h[0] == 5 || h[0] == 19) && reply_ms > 0)
+        std::this_thread::sleep_for(std::chrono::milliseconds(reply_ms));
       if (net_send(fd, resp.data(), resp.size()) <= 0) break;
     }
     net_close(fd);
@@ -247,6 +252,245 @@ int test_netdevice_count_fallback(void)
   return 0;
 }
 
+/* Write n chip 0 quads with counting data, 1 cycle delay each, send and wait for arrival */
+static void nd_burst(NetworkSidBackend & be, FakeNsd & srv, unsigned n)
+{
+  for (unsigned i = 0; i < n; i++) be.write(static_cast<addr_t>(i % 25), static_cast<data_t>(i & 0xff), 1);
+  be.send_pending();
+  for (int i = 0; i < 300; i++) {
+    size_t bytes = 0;
+    { std::lock_guard<std::mutex> lock(srv.mu); for (const FakeNsd::Packet & p : srv.packets) bytes += p.payload.size(); }
+    if (bytes >= n * 4) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+}
+
+/* Check default cap of 1020 B: 400 quads split into 255 + 145, order and data kept */
+int test_netdevice_packet_default(void)
+{
+  FakeNsd srv;
+  US_CHECK(srv.start(), "fake server starts");
+  NetworkSidBackend be;
+  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
+  US_CHECK_EQ_U(be.max_packet_bytes(), 1020, "default cap 1020");
+  be.set_sid_count(1);
+  nd_burst(be, srv, 400);
+  be.disconnect();
+  srv.stop();
+
+  size_t big = 0, total = 0;
+  unsigned idx = 0;
+  bool ok = true;
+  for (const FakeNsd::Packet & p : srv.packets) {
+    if (p.payload.size() > 1020) big++;
+    for (size_t o = 0; o + 3 < p.payload.size(); o += 4, idx++)
+      if (p.payload[o + 3] != (idx & 0xff)) ok = false;
+    total += p.payload.size();
+  }
+  US_CHECK_EQ_U(big, 0, "no packet above 1020 B");
+  US_CHECK_EQ_U(total, 1600, "all 400 quads arrived");
+  US_CHECK(ok, "data in order");
+  return 0;
+}
+
+/* Check clamp to 1020..16384 B and TRY_WRITE packets of 16384 B at upper cap */
+int test_netdevice_packet_large(void)
+{
+  FakeNsd srv;
+  US_CHECK(srv.start(), "fake server starts");
+  NetworkSidBackend be;
+  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
+  be.set_max_packet_bytes(100);
+  US_CHECK_EQ_U(be.max_packet_bytes(), 1020, "clamped up to 1020");
+  be.set_max_packet_bytes(70000);
+  US_CHECK_EQ_U(be.max_packet_bytes(), 16384, "clamped down to 16384");
+  be.set_sid_count(1);
+  nd_burst(be, srv, 9000);
+  be.disconnect();
+  srv.stop();
+
+  size_t largest = 0, total = 0;
+  unsigned idx = 0;
+  bool ok = true;
+  for (const FakeNsd::Packet & p : srv.packets) {
+    largest = std::max(largest, p.payload.size());
+    if (p.payload.size() % 4) ok = false;
+    for (size_t o = 0; o + 3 < p.payload.size(); o += 4, idx++)
+      if (p.payload[o + 3] != (idx & 0xff)) ok = false;
+    total += p.payload.size();
+  }
+  US_CHECK_EQ_U(largest, 16384, "largest packet is 16384 B");
+  US_CHECK_EQ_U(total, 36000, "all 9000 quads arrived");
+  US_CHECK(ok, "data in order, whole quads");
+  return 0;
+}
+
+/* Check EX stream at 16384 B cap: packets hold at most 16380 B (3276 entries), order kept */
+int test_netdevice_packet_large_ex(void)
+{
+  FakeNsd srv;
+  US_CHECK(srv.start(), "fake server starts");
+  NetworkSidBackend be;
+  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
+  be.set_max_packet_bytes(16384);
+  be.set_sid_count(1);
+  be.write(0x01e0, 0x01, 10);       /* Arm EX stream via FM index port */
+  const unsigned n = 8000;
+  for (unsigned i = 0; i < n; i++) be.write(static_cast<addr_t>(0x0004), static_cast<data_t>(i & 0xff), 1);
+  be.send_pending();
+  for (int i = 0; i < 300; i++) {
+    size_t bytes = 0;
+    { std::lock_guard<std::mutex> lock(srv.mu); for (const FakeNsd::Packet & p : srv.packets) if (p.cmd == 19) bytes += p.payload.size(); }
+    if (bytes >= (n + 1) * 5) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  be.disconnect();
+  srv.stop();
+
+  size_t largest = 0, total = 0;
+  unsigned idx = 0;
+  bool ok = true;
+  for (const FakeNsd::Packet & p : srv.packets) {
+    if (p.cmd != 19) continue;
+    largest = std::max(largest, p.payload.size());
+    if (p.payload.size() % 5) ok = false;
+    for (size_t o = 0; o + 4 < p.payload.size(); o += 5, idx++)
+      if (idx > 0 && p.payload[o + 4] != ((idx - 1) & 0xff)) ok = false;
+    total += p.payload.size();
+  }
+  US_CHECK_EQ_U(largest, 16380, "largest EX packet is 16380 B");
+  US_CHECK_EQ_U(total, (n + 1) * 5, "all EX entries arrived");
+  US_CHECK(ok, "EX data in order, whole entries");
+  return 0;
+}
+
+/* Queue 40 single quad requests against 40 ms replies, then write 8000 quads of 20 cycles
+ * Grow batch time toward 4 x round trip (160000 cycles at 40 ms), up to configured ceiling
+ * Count data up over warm up and burst */
+static void nd_slow_server_run(NetworkSidBackend & be, FakeNsd & srv)
+{
+  const unsigned warm = 40, burst = 8000;
+  srv.reply_ms = 40;
+  for (unsigned i = 0; i < warm; i++) {
+    be.write(static_cast<addr_t>(0), static_cast<data_t>(i & 0xff), 1);
+    be.send_pending();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  for (unsigned i = warm; i < warm + burst; i++)
+    be.write(static_cast<addr_t>(0), static_cast<data_t>(i & 0xff), 20);
+  be.send_pending();
+  for (int i = 0; i < 1000; i++) {
+    size_t bytes = 0;
+    { std::lock_guard<std::mutex> lock(srv.mu); for (const FakeNsd::Packet & p : srv.packets) bytes += p.payload.size(); }
+    if (bytes >= (warm + burst) * 4) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+}
+
+/* Collect largest and total payload bytes, return false on partial quad or wrong order */
+static bool nd_scan(FakeNsd & srv, size_t & largest, size_t & total)
+{
+  bool ok = true;
+  unsigned idx = 0;
+  largest = total = 0;
+  for (const FakeNsd::Packet & p : srv.packets) {
+    largest = std::max(largest, p.payload.size());
+    if (p.payload.size() % 4) ok = false;
+    for (size_t o = 0; o + 3 < p.payload.size(); o += 4, idx++)
+      if (p.payload[o + 3] != (idx & 0xff)) ok = false;
+    total += p.payload.size();
+  }
+  return ok;
+}
+
+/* Check default ceiling of 45000 cycles: 20 cycle quads end batch at 2250 (9000 B) despite slow replies */
+int test_netdevice_batch_default(void)
+{
+  FakeNsd srv;
+  US_CHECK(srv.start(), "fake server starts");
+  NetworkSidBackend be;
+  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
+  be.set_max_packet_bytes(16384);
+  US_CHECK_EQ_U(be.max_batch_cycles(), 45000, "default batch ceiling 45000");
+  be.set_max_batch_cycles(10);
+  US_CHECK_EQ_U(be.max_batch_cycles(), 45000, "clamped up to 45000");
+  be.set_max_batch_cycles(900000);
+  US_CHECK_EQ_U(be.max_batch_cycles(), 200000, "clamped down to 200000");
+  be.set_max_batch_cycles(45000);
+  be.set_sid_count(1);
+  nd_slow_server_run(be, srv);
+  be.disconnect();
+  srv.stop();
+  size_t largest, total;
+  const bool ok = nd_scan(srv, largest, total);
+  US_CHECK(largest <= 2250 * 4, "batch capped at 45000 cycles (9000 B)");
+  US_CHECK_EQ_U(total, 8040 * 4, "all quads arrived");
+  US_CHECK(ok, "data in order, whole quads");
+  return 0;
+}
+
+/* Check ceiling of 200000 cycles with 16384 B cap: largest request above 5880 B, within cap, order kept */
+int test_netdevice_batch_large(void)
+{
+  FakeNsd srv;
+  US_CHECK(srv.start(), "fake server starts");
+  NetworkSidBackend be;
+  US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
+  be.set_max_packet_bytes(16384);
+  be.set_max_batch_cycles(200000);
+  be.set_sid_count(1);
+  nd_slow_server_run(be, srv);
+  be.disconnect();
+  srv.stop();
+  size_t largest, total;
+  const bool ok = nd_scan(srv, largest, total);
+  US_CHECK(largest > 5880, "request above 5880 B");
+  US_CHECK(largest <= 16384, "request within 16384 B");
+  US_CHECK_EQ_U(total, 8040 * 4, "all quads arrived");
+  US_CHECK(ok, "data in order, whole quads");
+  return 0;
+}
+
+/* Check RTT update: 1/8 EMA by default, peak taken at once only with fast_attack */
+int test_netdevice_rtt_attack(void)
+{
+  /* Match plain 1/8 average without fast_attack */
+  uint32_t r = 1000;
+  r = NetworkSidBackend::next_rtt_us(r, 60000, false);
+  US_CHECK_EQ_U(r, 1000 + 60000 / 8 - 1000 / 8, "default: slow sample moves 1/8");
+  r = NetworkSidBackend::next_rtt_us(r, 200, false);
+  US_CHECK_EQ_U(r, 8375 + 200 / 8 - 8375 / 8, "default: fast sample decays 1/8");
+  /* Take peak at once with fast_attack, then decay by 1/8 */
+  r = NetworkSidBackend::next_rtt_us(1000, 60000, true);
+  US_CHECK_EQ_U(r, 60000, "attack: slow sample taken at once");
+  r = NetworkSidBackend::next_rtt_us(r, 200, true);
+  US_CHECK_EQ_U(r, 60000 + 200 / 8 - 60000 / 8, "attack: fast sample decays 1/8");
+  US_CHECK_EQ_U(NetworkSidBackend::next_rtt_us(5000, 5000, true), 5000 + 5000 / 8 - 5000 / 8, "attack: equal sample is plain EMA");
+
+  /* Measure one 60 ms reply: raised ceiling lifts rtt_us() to sample, default moves it by 1/8 */
+  for (int raised = 0; raised < 2; raised++) {
+    FakeNsd srv;
+    US_CHECK(srv.start(), "fake server starts");
+    NetworkSidBackend be;
+    US_CHECK(be.connect("127.0.0.1", srv.port), "connects");
+    if (raised) be.set_max_batch_cycles(200000);
+    be.set_sid_count(1);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const uint32_t before = be.rtt_us();
+    srv.reply_ms = 60;
+    be.write(0x0000, 0x01, 1);
+    be.send_pending();
+    for (int i = 0; i < 300 && srv.count() < 1; i++) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const uint32_t after = be.rtt_us();
+    be.disconnect();
+    srv.stop();
+    if (raised) US_CHECK(after >= 60000, "raised ceiling: rtt jumps to 60 ms sample");
+    else        US_CHECK(after < before + 60000 / 8 + 1, "default ceiling: rtt rises by at most 1/8 of 60 ms");
+  }
+  return 0;
+}
+
 } /* namespace */
 
 int us_test_netdevice(void)
@@ -256,6 +500,12 @@ int us_test_netdevice(void)
   test_netdevice_ex_stream();
   test_netdevice_software_multisid();
   test_netdevice_count_fallback();
+  test_netdevice_packet_default();
+  test_netdevice_packet_large();
+  test_netdevice_packet_large_ex();
+  test_netdevice_batch_default();
+  test_netdevice_batch_large();
+  test_netdevice_rtt_attack();
 
   US_TEST_END("netdevice");
 }

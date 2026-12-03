@@ -76,6 +76,15 @@ set(EMBED_ROMS 1 CACHE STRING "Compile the stock C64 ROM images in")
 ### Test and diagnosis aid, the player default ring size applies without it
 set(RING_OVERRIDE 0 CACHE STRING "Allow USPLAYER_RING_BYTES to override the driver ring size (CLI only)")
 
+### SIDEmu firmware update (--sidemu-update), command line player only
+set(SIDEMU_UPDATE 0 CACHE STRING "Build SIDEmu firmware update (CLI only)")
+### Accept 1 or ON, pass 0 or 1 to compiler
+if(SIDEMU_UPDATE)
+  set(US_SIDEMU_UPDATE 1)
+else()
+  set(US_SIDEMU_UPDATE 0)
+endif()
+
 if(${WEB} EQUAL 1)
   set(DESKTOP 1)
   set(EMBEDDED 0)
@@ -84,6 +93,10 @@ endif()
 
 if(${FM_YMFM} EQUAL 1 AND (${WEB} EQUAL 1 OR ${EMBEDDED} EQUAL 1))
   message(FATAL_ERROR "FM_YMFM=1 is for the command line player only, not WEB or EMBEDDED! Exiting...")
+endif()
+
+if(US_SIDEMU_UPDATE AND (${WEB} EQUAL 1 OR ${EMBEDDED} EQUAL 1))
+  message(FATAL_ERROR "SIDEMU_UPDATE=1 is for command line player only, not WEB or EMBEDDED! Exiting...")
 endif()
 
 if(${EMBED_ROMS} EQUAL 0 AND ${EMBEDDED} EQUAL 1)
@@ -136,6 +149,7 @@ set(US_COMPILE_DEFS
   WEB=${WEB}
   US_PROFILE=${PROFILE}
   US_EMBED_ROMS=${EMBED_ROMS}
+  US_SIDEMU_UPDATE=${US_SIDEMU_UPDATE}
 )
 
 ### reSIDfp, vendored in lib/residfp from the libsidplayfp release tarball
@@ -395,6 +409,13 @@ endif()
 if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/session.cpp)
   list(APPEND US_CORE_INCLUDE_DIRS ${CMAKE_CURRENT_LIST_DIR}/src/host)
+endif()
+
+### Add SIDEmu firmware update sources, see SIDEMU_UPDATE above
+if(US_SIDEMU_UPDATE)
+  list(APPEND US_CORE_SOURCES
+    ${CMAKE_CURRENT_LIST_DIR}/src/util/screen_text.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/host/sidemu_update.cpp)
 endif()
 
 add_library(usbsidcore STATIC ${US_CORE_SOURCES})
@@ -735,6 +756,9 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
 
   set(US_TEST_NAMES bus ram cpu mmu cia vic sid player embedded prg keyboard web roms session)
   list(APPEND US_TEST_NAMES netdevice asid onboard vdrive)
+  if(US_SIDEMU_UPDATE)
+    list(APPEND US_TEST_NAMES screen_text sidemu_update)
+  endif()
 
   set(US_TEST_SOURCES "")
   foreach(t ${US_TEST_NAMES})

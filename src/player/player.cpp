@@ -226,6 +226,28 @@ bool Player::init_prg_without_roms(void)
   paused_ = false;
   return true;
 }
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+bool Player::chain_prg(const data_t * bytes, size_t len)
+{
+  if (!playing_ || !is_prg_ || !machine_.mmu().roms.complete()) return false;
+
+  PrgFile next;
+  if (!prgfile_parse(bytes, len, next) || !next.is_basic()) return false;
+  prg_ = next;
+  basic_tune_ = false;
+  loaded_ = true;
+
+  Ram & ram = machine_.ram();
+  for (size_t i = 0; i < prg_.data_size; i++) {
+    ram.dma_write(static_cast<addr_t>(prg_.load_addr + i), prg_.data[i]);
+  }
+  set_basic_pointers(prg_.end_addr);
+
+  Keyboard & keys = machine_.keyboard();
+  keys.reset();
+  return keys.type("run\n");
+}
+#endif
 
 bool Player::init_prg(void)
 {

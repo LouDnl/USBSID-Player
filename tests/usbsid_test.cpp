@@ -61,6 +61,10 @@ const TestEntry kTests[] = {
   { "asid", us_test_asid },
   { "onboard", us_test_onboard },
   { "vdrive", us_test_vdrive },
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+  { "screen_text", us_test_screen_text },
+  { "sidemu_update", us_test_sidemu_update },
+#endif
 };
 
 constexpr size_t kTestCount = sizeof(kTests) / sizeof(kTests[0]);

@@ -49,6 +49,10 @@ int us_test_netdevice(void);
 int us_test_asid(void);
 int us_test_onboard(void);
 int us_test_vdrive(void);
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+int us_test_screen_text(void);
+int us_test_sidemu_update(void);
+#endif
 
 /* Standalone main, defined by each test source under US_TEST_STANDALONE */
 #ifdef US_TEST_STANDALONE

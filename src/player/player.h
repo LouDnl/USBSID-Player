@@ -54,6 +54,20 @@ class Player
 
     /** @brief Boot a machine, load the program and start it by typing RUN or SYS at the prompt */
     bool init_prg(void);
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+    /**
+     * @brief Load another program into running machine and start it with RUN
+     *
+     * Keep RAM and machine state: no power on, SID reset or SID writes
+     * Require running machine (init_prg() done, BASIC at prompt) and program at
+     * BASIC start
+     *
+     * @param bytes  whole PRG, must outlive player
+     * @param len    byte count
+     * @return true when RUN is queued
+     */
+    bool chain_prg(const data_t * bytes, size_t len);
+#endif
 
     /** @brief True if the loaded file only starts with real ROMs (BASIC program without SYS line) */
     bool needs_roms(void) const

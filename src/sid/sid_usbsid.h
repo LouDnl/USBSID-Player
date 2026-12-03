@@ -29,6 +29,9 @@
 #ifndef _US_SID_SID_USBSID_H_
 #define _US_SID_SID_USBSID_H_
 
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+#include <chrono>
+#endif
 #include <string>
 #include <vector>
 
@@ -66,6 +69,42 @@ class UsbSidBackend final : public SidBackend
      *                     and skips any that fail to open
      */
     bool open(const std::vector<std::string> & board_order = {});
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+
+    /**
+     * @brief Open boards for synchronous access
+     *
+     * Open unthreaded and cycled, without ring buffer: block on every write and
+     * read in order, board waits cycle delta, register reads return real values
+     * flush() and reset() send nothing
+     *
+     * @param board_order  as for open()
+     * @return false when no board opened
+     */
+    bool open_sync(const std::vector<std::string> & board_order = {});
+    /**
+     * @brief Enable paused register reads on ring (threaded, cycled) backend
+     *
+     * Per read: drain ring of board owning SID, stop driver thread, read, restart
+     * thread. Writes keep cycle exact ring path. Each read costs several milliseconds,
+     * suits rare reads only. Off by default: plain driver read
+     *
+     * @param on  true to enable
+     */
+    void set_pause_reads(bool on) { pause_reads_ = on; }
+    bool pause_reads(void) const { return pause_reads_; }
+    /** @brief Set wait between ring drain and paused read, 0 to 2000 ms, default 5 */
+    void set_read_settle_ms(int ms) { settle_ms_ = (ms < 0) ? 0 : ((ms > 2000) ? 2000 : ms); }
+    /**
+     * @brief Print every paused read to stdout: register, value, drain and settle
+     * time, ring free, writes since previous read
+     */
+    void set_read_trace(bool on) { trace_ = on; }
+    /** @brief Return true once paused read gave up on ring drain, sticky */
+    bool read_failed(void) const { return read_failed_; }
+    /** @brief Return true when opened with open_sync() */
+    bool is_sync(void) const { return sync_; }
+#endif
     void close(void);
     bool is_open(void) const { return open_; }
 
@@ -138,7 +177,25 @@ class UsbSidBackend final : public SidBackend
     void find_first_fmopl(void);
 
     USBSID_Manager manager_;
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+    data_t read_paused(int logical_sid, uint8_t board_reg);
+    bool open_impl(const std::vector<std::string> & board_order, bool sync);
+
+#endif
     bool open_ = false;
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+    int ring_bytes_ = 65536;    /* ring size set by open(), restored after paused read */
+    int settle_ms_ = 5;
+    bool trace_ = false;
+    uint32_t writes_since_read_ = 0;
+    uint32_t clock_hz_ = 985248;                        /* tune clock, set_clock_rate() */
+    uint64_t cycles_since_baseline_ = 0;                /* ring write cycles since last read */
+    std::chrono::steady_clock::time_point baseline_time_; /* arrival of first such write */
+    bool pause_reads_ = false;  /* see set_pause_reads() */
+    bool read_failed_ = false;
+    std::vector<int> ring_empty_free_; /* empty ring RingFreeBytes per board, drain check */
+    bool sync_ = false;         /* opened unthreaded, cycled, see open_sync() */
+#endif
     bool single_ = true;        /* one board open, see remap() */
     int num_sids_ = 0;
     int sids_one_ = 0;

@@ -58,6 +58,9 @@
 #include "sid_residfp.h"
 #include "wav_write.h"
 #include "songlengths.h"
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+#include "sidemu_update.h"
+#endif
 
 /* Set by CMakeLists.txt from .version */
 #ifndef US_PLAYER_VERSION
@@ -671,6 +674,13 @@ int main(int argc, char ** argv)
 #endif
 
   const char * boards_spec = nullptr;
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+  const char * sidemu_dir = nullptr;  /* --sidemu-update DIR, hidden */
+  bool sidemu_trace = false;          /* --sidemu-trace, hidden */
+  int sidemu_settle = 5;              /* --sidemu-settle MS, hidden */
+  std::string sidemu_files;           /* --sidemu-files LIST, hidden: comma separated PRG names */
+  bool sidemu_sync = false;           /* --sidemu-sync, hidden: blocking cycled writes, no ring */
+#endif
   bool list_boards = false;
   bool onboard_out = false;     /* -o onboard */
   bool onboard_detach = false;
@@ -708,6 +718,13 @@ int main(int argc, char ** argv)
     else if (!strcmp(a, "--board-prev")) board_cmds |= kOnboardPrev;
     else if ((!strcmp(a, "-b") || !strcmp(a, "--boards")) && i + 1 < argc)
       boards_spec = argv[++i];
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+    else if (!strcmp(a, "--sidemu-update") && i + 1 < argc) sidemu_dir = argv[++i];
+    else if (!strcmp(a, "--sidemu-sync")) sidemu_sync = true;
+    else if (!strcmp(a, "--sidemu-files") && i + 1 < argc) sidemu_files = argv[++i];
+    else if (!strcmp(a, "--sidemu-trace")) sidemu_trace = true;
+    else if (!strcmp(a, "--sidemu-settle") && i + 1 < argc) sidemu_settle = atoi(argv[++i]);
+#endif
     else if (!strcmp(a, "-rr")) real_reads = true;
     else if (!strcmp(a, "-f")) force_socket_two = true;
     else if (!strcmp(a, "-fa") && i + 1 < argc) {
@@ -841,6 +858,107 @@ int main(int argc, char ** argv)
       return 2;
     }
   }
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+  /* Run hidden SIDEmu firmware update PRGs against real board, then exit
+   * Self contained: leave normal playback below untouched */
+  if (sidemu_dir != nullptr) {
+    const char * refused = nullptr;
+    if (output != OutputMode::USBSID || onboard_out) refused = "-o/--output other than usbsid";
+    else if (no_device) refused = "-n/--no-device";
+    else if (wav_path != nullptr) refused = "-w";
+    else if (onboard_detach) refused = "--detach";
+    else if (board_cmds != 0) refused = "--board-*";
+    else if (trace_path != nullptr) refused = "-T";
+    else if (solo_spec != nullptr) refused = "-S";
+    else if (mute_solo_spec != nullptr) refused = "-ms";
+    else if (mute_spec != nullptr) refused = "-m";
+    else if (select_sids_spec != nullptr) refused = "-ss";
+    if (refused != nullptr) {
+      printf("%s cannot be used with --sidemu-update\n", refused);
+      return 2;
+    }
+
+    fputs(US_PLAYER_BANNER, stdout);
+    Machine machine;
+    if (forced_model != VideoModel::Count) machine.set_video_model(forced_model);
+    static RomStore sidemu_no_roms;
+    if (no_roms) machine.mmu().roms = sidemu_no_roms.roms();
+    /* Require ROMs: PRGs start by typing RUN at BASIC prompt */
+    if (!machine.mmu().roms.complete()) {
+      printf("  roms     : BASIC and KERNAL ROMs are required for update, not available%s\n",
+             no_roms ? " with --no-roms" : " in this build");
+      return 1;
+    }
+
+    /* Check PRG files before touching board */
+    Player player(machine);
+    player.keep_video_model(forced_model != VideoModel::Count);
+#if defined(_WIN32)
+    const bool ansi = _isatty(_fileno(stdout)) != 0;
+#else
+    const bool ansi = isatty(STDOUT_FILENO) != 0;
+#endif
+    SidemuUpdate update(machine, player, sidemu_dir,
+                        [](const std::string & text) { fputs(text.c_str(), stdout); fflush(stdout); },
+                        ansi);
+    std::string update_error;
+    if (!sidemu_files.empty()) {
+      std::vector<std::string> names;
+      size_t from = 0;
+      while (from <= sidemu_files.size()) {
+        size_t comma = sidemu_files.find(',', from);
+        if (comma == std::string::npos) comma = sidemu_files.size();
+        if (comma > from) names.push_back(sidemu_files.substr(from, comma - from));
+        from = comma + 1;
+      }
+      if (names.empty()) {
+        printf("  update   : --sidemu-files names no file\n");
+        return 2;
+      }
+      update.set_files(names);
+    }
+    if (!update.prepare(update_error)) {
+      printf("  update   : %s\n", update_error.c_str());
+      return 1;
+    }
+
+    UsbSidBackend usb;
+    const bool opened = sidemu_sync ? usb.open_sync(board_order) : usb.open(board_order);
+    if (!opened) {
+      printf("  device   : no USBSID-Pico board could be opened\n");
+      return 1;
+    }
+    usb.set_pause_reads(!sidemu_sync);
+    usb.set_read_settle_ms(sidemu_settle);
+    usb.set_read_trace(sidemu_trace);
+    update.set_realtime(!sidemu_sync);
+    printf("  mode     : %s\n", sidemu_sync ? "blocking cycled writes" : "ring writes, paused reads");
+    machine.set_sid_backend(usb);
+    printf("  device   : %d board%s, %d SID%s\n", usb.num_boards(),
+           usb.num_boards() == 1 ? "" : "s", usb.num_sids(), usb.num_sids() == 1 ? "" : "s");
+
+    /* Send reads to board for signature check */
+    SidConfig & cfg = machine.sid().config();
+    cfg.real_reads = true;
+    cfg.force_socket_two = force_socket_two;
+    cfg.force_address = force_address;
+    cfg.forced_address = forced_address;
+    cfg.access_overhead = static_cast<uint8_t>(overhead);
+    cfg.sids_socket_one = usb.sids_socket_one();
+    cfg.sids_socket_two = usb.sids_socket_two();
+    cfg.fmopl_sid = -1;
+    usb.set_clock_rate(machine.vic().timing().clock_hz);
+
+    signal(SIGINT, on_signal);
+    signal(SIGTERM, on_signal);
+    update.set_cancel([&usb]() { return g_stop != 0 || usb.read_failed(); });
+    const SidemuResult result = update.run();
+    if (usb.read_failed()) printf("  device   : register read could not drain write ring\n");
+    usb.close();
+    /* Return exit code only: runner prints SUCCESS or FAIL line */
+    return result.ok ? 0 : 1;
+  }
+#endif
 
   /* The onboard player runs on exactly one board */
   if ((onboard_out || board_cmds != 0) && board_order.size() > 1) {

@@ -127,6 +127,34 @@ int test_translation(void)
     US_CHECK_EQ_U(sid.translate(0xd420, chip), 0x60u,
                   "the second chip follows the first into socket two");
     US_CHECK_EQ_U(chip, 2u, "still chip 2");
+
+    /* swap populated socket two with socket one */
+    c.sids_socket_one = 1;
+    c.sids_socket_two = 1;
+    US_CHECK_EQ_U(sid.translate(0xd400, chip), 0x20u, "1+1: chip 1 to socket two");
+    US_CHECK_EQ_U(sid.translate(0xd420, chip), 0x00u, "1+1: chip 2 to socket one");
+    US_CHECK_EQ_U(chip, 2u, "still chip 2 after swap");
+
+    c.count = 4;
+    c.base[2] = 0xd440;
+    c.base[3] = 0xd460;
+    c.sids_socket_one = 2;
+    c.sids_socket_two = 2;
+    US_CHECK_EQ_U(sid.translate(0xd400, chip), 0x40u, "2+2: chip 1 to $40");
+    US_CHECK_EQ_U(sid.translate(0xd420, chip), 0x60u, "2+2: chip 2 to $60");
+    US_CHECK_EQ_U(sid.translate(0xd440, chip), 0x00u, "2+2: chip 3 to $00");
+    US_CHECK_EQ_U(sid.translate(0xd460, chip), 0x20u, "2+2: chip 4 to $20");
+
+    c.sids_socket_two = 1;
+    US_CHECK_EQ_U(sid.translate(0xd400, chip), 0x40u, "2+1: chip 1 to $40");
+    US_CHECK_EQ_U(sid.translate(0xd420, chip), 0x00u, "2+1: chip 2 to $00");
+    US_CHECK_EQ_U(sid.translate(0xd440, chip), 0x20u, "2+1: chip 3 to $20");
+    US_CHECK_EQ_U(sid.translate(0xd460, chip), 0x60u, "2+1: chip 4 stays");
+    c.base[2] = 0;
+    c.base[3] = 0;
+    c.count = 2;
+    c.sids_socket_one = 2;
+    c.sids_socket_two = 0;
     c.force_socket_two = false;
 
     /* or an explicit address wins over everything */

@@ -9,12 +9,12 @@ USBSID-Player is a Cycle Exact Commodore64 emulating PSID/RSID & PRG tune player
 - Software audio and netdevice play up to 15 SID chips, a real board (USB, WebUSB or embedded) plays the first 4 sockets
 - `--stereo` pans a multi-SID tune per the v5 panning hint (software audio and WAV only, off by default)
 - FM/OPL playback via Nuked-OPL3-fast for tunes that use the FM/OPL chip of a board
-- Netdevice sends the same requests to a USBSID-Pico and to software servers (sid-device, JSidplay2): batches from half a frame up to 45000 cycles that grow with the measured round trip of the link, idle time on the following write or as `TRY_DELAY` once it fills a batch, chip count, position, model and clock set at the start of a tune
+- Netdevice sends the same requests to a USBSID-Pico and to software servers (sid-device, JSidplay2): batches from half a frame up to 45000 cycles (`-nb` raises ceiling) that grow with the measured round trip of the link, idle time on the following write or as `TRY_DELAY` once it fills a batch, chip count, position, model and clock set at the start of a tune
 - Netdevice sends FM OPL as NSD v5 `TRY_WRITE_EX` writes to `$DF40` (address) and `$DF50` (data), `TRY_SET_FM_OPL` enables/disables FM OPL on the server
 - HVSC Songlengths support, a tune stops when the song ends (a v5 tune uses its embedded song length table when the database has no entry)
 - Muting and solo by chip and voice, subtune switching, PAL/NTSC forcing and a `--trace` mode that records SID register events to a file
 - Logging switches per subsystem (SID/CIA/VIC/CPU reads and writes, banking, instructions, timers) like the old player
-- Embeds into the USBSID-Pico firmware (`ONBOARD_SIDPLAYER=1`, RP2350 only, needs `-O3`), a drop in replacement for the old player
+- Embeds into the USBSID-Pico firmware (`ONBOARD_EMULATOR=1`, RP2040 and RP2350, needs `-O3`), a drop in replacement for the old player
 - Compiles to WebAssembly for the browser, drives a board over WebUSB (cycle exact) or ASID over Web MIDI (a snapshot per frame), the AudioWorklet worker keeps playing in a background tab
 
 # Download & Installation
@@ -22,7 +22,7 @@ The latest release version and development snapshots are available on the [Relea
 You can also find the latest release version from my [CSDB](https://csdb.dk/scener/?id=41623) scener profile.
 
 # Usage
-Output `nsd` and `--net-*` options are only available on Linux and MacOs.
+Output `nsd` and `--net-*` options are available on Linux, macOS and Windows.
 ```shell
 usage: usplayer [options] <file.sid|file.prg|file.p00>
 
@@ -250,7 +250,7 @@ python3 -m http.server 8000
 WebUSB and Web MIDI need a secure context (`https://` or `http://localhost`), see [docs/API_WEB.md](docs/API_WEB.md) for the JavaScript API, the transports and how to embed the player in another page.
 
 ## Embed into the firmware
-The firmware pulls this repository in via `cmake/usbsid-player.cmake` and builds with `ONBOARD_SIDPLAYER=1`. Use the API with `#include <usplayer.h>`:
+The firmware pulls this repository in via `cmake/usbsid-player.cmake` and builds with `ONBOARD_EMULATOR=1`. Use the API with `#include <usplayer.h>`:
 ```c
 load_sidtune(sidfile, sidfile_size, tuneno);
 init_sidplayer();
@@ -285,7 +285,7 @@ cmake -S . -B build_ymfm \
 
 # USBSID-Player is currently used/implemented in
 Embedded player:  
-- [USBSID-Pico firmware](https://github.com/LouDnl/USBSID-Pico) ~ supported by boards with a Pico2  
+- [USBSID-Pico firmware](https://github.com/LouDnl/USBSID-Pico) ~ `_em` builds, Pico and Pico2 based boards  
 
 Web player:  
 - [USBSID-Pico Web configtool](https://usbsid.loudai.nl/)

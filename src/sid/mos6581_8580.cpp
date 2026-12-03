@@ -51,6 +51,35 @@ constexpr addr_t kSidPageFirst = 0xd400;
 constexpr addr_t kSidPageLast  = 0xd7ff;
 } /* namespace */
 
+MirrorState mirror_setup(const SidConfig & config, uint8_t tune_sids, int boards,
+                         bool select_sids, SocketMirror & mirror)
+{
+  mirror.stop();
+  if (!config.mirror_sockets) return MirrorState::NotAsked;
+  if (boards < 1) return MirrorState::NoBoard;
+  if (boards > 1) return MirrorState::ManyBoards;
+  if (config.force_address) return MirrorState::ForcedAddress;
+  if (select_sids) return MirrorState::SelectSids;
+  if (config.sids_socket_two == 0) return MirrorState::NoSocketTwo;
+
+  const uint8_t sids = (tune_sids == 0) ? 1 : tune_sids;
+  if (sids > config.sids_socket_one || sids > config.sids_socket_two) {
+    return MirrorState::TooManySids;
+  }
+  if (config.pairs_share_socket) return MirrorState::SocketPreset;
+
+  /* Keep board FM/OPL SID outside both mirrored ranges */
+  const int fm = config.fmopl_sid - 1;
+  const int one = config.sids_socket_one;
+  if (fm >= 0 && (fm < sids || (fm >= one && fm < one + sids))) return MirrorState::FmOpl;
+
+  const addr_t two = static_cast<addr_t>(one * 0x20);
+  const addr_t first = 0;
+  mirror.start(config.force_socket_two ? two : first,
+               config.force_socket_two ? first : two, sids, config.access_overhead);
+  return MirrorState::Ok;
+}
+
 Mos6581_8580::Mos6581_8580(Bus & bus, SidBackend & backend)
   : bus_(bus), backend_(&backend)
 {

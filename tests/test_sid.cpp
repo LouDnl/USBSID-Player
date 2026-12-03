@@ -696,6 +696,281 @@ int test_trace_fm_read(void)
   return 0;
 }
 
+/* ---- socket mirroring (--mirror) ---------------------------------------- */
+
+/** @brief Route writes through SocketMirror into trace, like board backend */
+class MirrorTrace final : public SidBackend
+{
+  public:
+    MirrorTrace(TraceSidBackend::Event * buffer, size_t capacity) : trace(buffer, capacity) {}
+    void write(addr_t reg, data_t value, uint16_t cycles) override
+    {
+      mirror.write(reg, value, cycles,
+                   [this](addr_t r, data_t v, uint16_t c) { trace.write(r, v, c); });
+    }
+    void reset(void) override { mirror.reset(); }
+
+    TraceSidBackend trace;
+    SocketMirror mirror;
+};
+
+/** @brief Fill socket layout with --mirror, one tune SID per 32 byte block */
+void mirror_layout(SidConfig & c, uint8_t sids, uint8_t one, uint8_t two)
+{
+  c = SidConfig{};
+  c.mirror_sockets = true;
+  c.count = sids;
+  for (uint8_t i = 0; i < sids && i < kMaxSids; i++) {
+    c.base[i] = static_cast<addr_t>(0xd400 + i * 0x20);
+  }
+  c.sids_socket_one = one;
+  c.sids_socket_two = two;
+}
+
+int test_mirror_refusals(void)
+{
+  SidConfig c;
+  SocketMirror m;
+  const auto check = [&](uint8_t sids, int boards, bool select) {
+    return static_cast<unsigned>(mirror_setup(c, sids, boards, select, m));
+  };
+  const auto is = [](MirrorState s) { return static_cast<unsigned>(s); };
+
+  mirror_layout(c, 1, 1, 1);
+  US_CHECK_EQ_U(check(1, 1, false), is(MirrorState::Ok), "1 SID tune on 1+1");
+  US_CHECK(m.active(), "mirror runs");
+  c.mirror_sockets = false;
+  US_CHECK_EQ_U(check(1, 1, false), is(MirrorState::NotAsked), "not asked for");
+  US_CHECK(!m.active(), "and stopped");
+
+  mirror_layout(c, 1, 1, 1);
+  US_CHECK_EQ_U(check(1, 0, false), is(MirrorState::NoBoard), "no board");
+  US_CHECK_EQ_U(check(1, 2, false), is(MirrorState::ManyBoards), "two boards");
+  US_CHECK_EQ_U(check(1, 1, true), is(MirrorState::SelectSids), "--select-sids");
+  c.force_address = true;
+  US_CHECK_EQ_U(check(1, 1, false), is(MirrorState::ForcedAddress), "-fa");
+  c.force_address = false;
+  US_CHECK_EQ_U(check(0, 1, false), is(MirrorState::Ok), "count 0 is one SID");
+  US_CHECK_EQ_U(check(2, 1, false), is(MirrorState::TooManySids), "2 SID tune on 1+1");
+  US_CHECK(!m.active(), "refusal stops earlier mirror");
+
+  mirror_layout(c, 1, 2, 0);
+  US_CHECK_EQ_U(check(1, 1, false), is(MirrorState::NoSocketTwo), "empty socket two");
+  mirror_layout(c, 1, 0, 2);
+  US_CHECK_EQ_U(check(1, 1, false), is(MirrorState::TooManySids), "empty socket one");
+  mirror_layout(c, 2, 2, 1);
+  US_CHECK_EQ_U(check(2, 1, false), is(MirrorState::TooManySids), "2 SID tune on 2+1");
+  mirror_layout(c, 2, 1, 2);
+  US_CHECK_EQ_U(check(2, 1, false), is(MirrorState::TooManySids), "2 SID tune on 1+2");
+  mirror_layout(c, 3, 2, 2);
+  US_CHECK_EQ_U(check(3, 1, false), is(MirrorState::TooManySids), "3 SID tune on 2+2");
+  US_CHECK_EQ_U(check(15, 1, false), is(MirrorState::TooManySids), "15 SID tune");
+
+  mirror_layout(c, 1, 2, 2);
+  c.pairs_share_socket = true;
+  US_CHECK_EQ_U(check(1, 1, false), is(MirrorState::SocketPreset), "quad mixed and flipped");
+
+  /* Check FM/OPL SID, 1 based */
+  mirror_layout(c, 1, 1, 1);
+  c.fmopl_sid = 2;
+  US_CHECK_EQ_U(check(1, 1, false), is(MirrorState::FmOpl), "FM/OPL on copy SID");
+  c.fmopl_sid = 1;
+  US_CHECK_EQ_U(check(1, 1, false), is(MirrorState::FmOpl), "FM/OPL on source SID");
+  mirror_layout(c, 1, 2, 2);
+  c.fmopl_sid = 4;
+  US_CHECK_EQ_U(check(1, 1, false), is(MirrorState::Ok), "FM/OPL outside both ranges");
+  US_CHECK_EQ_U(check(2, 1, false), is(MirrorState::FmOpl), "but not for 2 SIDs");
+  c.fmopl_sid = 2;
+  US_CHECK_EQ_U(check(1, 1, false), is(MirrorState::Ok), "second SID of socket one is free");
+  US_CHECK_EQ_U(check(2, 1, false), is(MirrorState::FmOpl), "until tune uses it");
+  return 0;
+}
+
+int test_mirror_mapping(void)
+{
+  struct Case { uint8_t sids, one, two; bool f; addr_t src[2]; addr_t dst[2]; };
+  static const Case cases[] = {
+    { 1, 1, 1, false, { 0x00, 0 },    { 0x20, 0 } },
+    { 1, 2, 2, false, { 0x00, 0 },    { 0x40, 0 } },
+    { 1, 2, 1, false, { 0x00, 0 },    { 0x40, 0 } },
+    { 1, 1, 2, false, { 0x00, 0 },    { 0x20, 0 } },
+    { 2, 2, 2, false, { 0x00, 0x20 }, { 0x40, 0x60 } },
+    { 1, 1, 1, true,  { 0x20, 0 },    { 0x00, 0 } },
+    { 1, 2, 1, true,  { 0x40, 0 },    { 0x00, 0 } },
+    { 1, 1, 2, true,  { 0x20, 0 },    { 0x00, 0 } },
+    { 2, 2, 2, true,  { 0x40, 0x60 }, { 0x00, 0x20 } },
+  };
+
+  for (const Case & k : cases) {
+    Bus bus;
+    std::vector<TraceSidBackend::Event> buffer(64);
+    MirrorTrace out(buffer.data(), buffer.size());
+    Mos6581_8580 sid(bus, out);
+    mirror_layout(sid.config(), k.sids, k.one, k.two);
+    sid.config().force_socket_two = k.f;
+    US_CHECK(mirror_setup(sid.config(), k.sids, 1, false, out.mirror) == MirrorState::Ok,
+             "layout %u on %u+%u accepted", k.sids, k.one, k.two);
+    out.trace.reset();
+
+    for (uint8_t n = 0; n < k.sids; n++) {
+      out.trace.reset();
+      bus.run(10);
+      sid.io_write(static_cast<addr_t>(0xd405 + n * 0x20), static_cast<data_t>(0x30 + n));
+      US_CHECK_EQ_U(out.trace.count(), 2u, "write and copy");
+      if (out.trace.count() != 2) continue;
+      US_CHECK_EQ_U(out.trace.at(0).reg, k.src[n] + 5u, "source SID");
+      US_CHECK_EQ_U(out.trace.at(1).reg, k.dst[n] + 5u, "SID of other socket");
+      US_CHECK_EQ_U(out.trace.at(1).value, 0x30u + n, "same value");
+      US_CHECK_EQ_U(out.trace.at(1).delta, 0u, "copy follows at once");
+    }
+  }
+  return 0;
+}
+
+int test_mirror_timing_and_paths(void)
+{
+  Bus bus;
+  std::vector<TraceSidBackend::Event> buffer(256);
+  MirrorTrace out(buffer.data(), buffer.size());
+  Mos6581_8580 sid(bus, out);
+  mirror_layout(sid.config(), 1, 2, 2);
+  sid.config().fmopl_sid = 4;
+  mirror_setup(sid.config(), 1, 1, false, out.mirror);
+  sid.resync();
+  out.trace.reset();
+
+  /* Sum board time: every write costs its delta plus one cycle */
+  const auto board_cycles = [&]() {
+    uint64_t total = 0;
+    for (size_t i = 0; i < out.trace.count(); i++) total += out.trace.at(i).delta + 1u;
+    return total;
+  };
+
+  bus.run(100);
+  sid.io_write(0xd400, 1);
+  bus.run(50);
+  sid.io_write(0xd401, 2);
+  US_CHECK_EQ_U(out.trace.count(), 4u, "two writes, two copies");
+  if (out.trace.count() == 4) {
+    US_CHECK_EQ_U(out.trace.at(0).delta, 99u, "first write keeps tune delta");
+    US_CHECK_EQ_U(out.trace.at(2).delta, 48u, "copy cost comes off");
+    US_CHECK_EQ_U(board_cycles(), 150u + 1u, "only last copy is ahead");
+  }
+
+  /* Check consecutive cycles (read modify write): debt waits for gap */
+  bus.run(10);
+  sid.io_write(0xd418, 3);
+  bus.run(1);
+  sid.io_write(0xd418, 4);
+  bus.run(20);
+  sid.io_write(0xd418, 5);
+  US_CHECK_EQ_U(board_cycles(), 181u + 1u, "no drift after consecutive writes");
+
+  /* Check gap past 16 bits */
+  bus.run(0x10005);
+  sid.io_write(0xd418, 6);
+  US_CHECK_EQ_U(out.trace.at(out.trace.count() - 2).delta, 4u, "remainder pays too");
+
+  /* Keep FM/OPL on own SID */
+  out.trace.reset();
+  bus.run(10);
+  sid.io_write(0xdf40, 0x20);
+  US_CHECK_EQ_U(out.trace.count(), 1u, "FM/OPL write is not copied");
+  if (out.trace.count() == 1) US_CHECK_EQ_U(out.trace.at(0).reg, 0x60u, "on board SID 4");
+
+  /* Check voice mute, chip mute and replay on both sockets */
+  const auto pairs = [&](const char * what) {
+    US_CHECK(out.trace.count() > 0 && (out.trace.count() % 2) == 0, "%s writes pairs", what);
+    for (size_t i = 0; i + 1 < out.trace.count(); i += 2) {
+      US_CHECK_EQ_U(out.trace.at(i + 1).reg, out.trace.at(i).reg + 0x40u, what);
+      US_CHECK_EQ_U(out.trace.at(i + 1).value, out.trace.at(i).value, what);
+    }
+  };
+  bus.run(10);
+  out.trace.reset();
+  sid.set_voice_mute(1, 1, true);
+  pairs("voice mute");
+  out.trace.reset();
+  sid.set_voice_mute(1, 1, false);
+  pairs("voice unmute");
+  sid.set_chip_mute(1, true);
+  out.trace.reset();
+  bus.run(10);
+  sid.io_write(0xd400, 7);
+  pairs("chip mute");
+  sid.set_chip_mute(1, false);
+  out.trace.reset();
+  bus.run(10);
+  sid.io_write(0xd400, 8);
+  pairs("chip unmute replay");
+
+  /* Forget debt on reset (subtune change), keep mirroring */
+  bus.run(1);
+  sid.reset();
+  sid.resync();
+  out.trace.reset();
+  bus.run(30);
+  sid.io_write(0xd400, 9);
+  US_CHECK(out.mirror.active(), "reset keeps mirroring");
+  US_CHECK_EQ_U(out.trace.count(), 2u, "still copied");
+  if (out.trace.count() == 2) US_CHECK_EQ_U(out.trace.at(0).delta, 29u, "no old debt");
+  return 0;
+}
+
+int test_mirror_dropped_and_off(void)
+{
+  std::vector<TraceSidBackend::Event> buffer(64);
+  MirrorTrace out(buffer.data(), buffer.size());
+
+  /* Pass every write as is while off */
+  out.write(0x00, 1, 0);
+  out.write(0x20, 2, 1234);
+  out.write(0x1e0, 3, 0xffff);
+  US_CHECK_EQ_U(out.trace.count(), 3u, "off adds no write");
+  if (out.trace.count() == 3) {
+    US_CHECK_EQ_U(out.trace.at(1).reg, 0x20u, "register unchanged");
+    US_CHECK_EQ_U(out.trace.at(1).delta, 1234u, "delta unchanged");
+    US_CHECK_EQ_U(out.trace.at(2).delta, 0xffffu, "full delta unchanged");
+  }
+
+  /* Drop -m 2 of 1 SID tune on 1+1, it aims at copy SID */
+  out.mirror.start(0x00, 0x20, 1, 1);
+  out.trace.reset();
+  out.write(0x26, 0, 10);
+  US_CHECK_EQ_U(out.trace.count(), 0u, "write into copy range is dropped");
+  out.write(0x00, 1, 5);
+  US_CHECK_EQ_U(out.trace.at(0).delta, 16u, "its time moves to following write");
+
+  /* Clamp carried time to 16 bit delta */
+  out.mirror.start(0x00, 0x20, 1, 1);
+  out.trace.reset();
+  out.write(0x26, 0, 0xffff);
+  out.write(0x00, 1, 0xffff);
+  out.write(0x00, 2, 0);
+  US_CHECK_EQ_U(out.trace.at(0).delta, 0xffffu, "clamped");
+  US_CHECK_EQ_U(out.trace.at(2).delta, 0xffffu, "rest follows");
+
+  /* Keep debt away from registers outside board */
+  out.mirror.start(0x00, 0x20, 1, 1);
+  out.write(0x00, 1, 5);
+  out.trace.reset();
+  out.write(0x1f0, 2, 7);
+  US_CHECK_EQ_U(out.trace.at(0).delta, 7u, "parked FM/OPL passes unchanged");
+
+  /* Skip compensation with -oh 0 */
+  out.mirror.start(0x00, 0x20, 1, 0);
+  out.trace.reset();
+  out.write(0x00, 1, 5);
+  out.write(0x00, 2, 5);
+  US_CHECK_EQ_U(out.trace.at(2).delta, 5u, "no compensation");
+
+  out.mirror.stop();
+  out.trace.reset();
+  out.write(0x00, 1, 5);
+  US_CHECK_EQ_U(out.trace.count(), 1u, "stopped");
+  return 0;
+}
+
 /* ---- voice three, the only part of a SID that can be read --------------- */
 
 int test_voice3(void)
@@ -850,6 +1125,10 @@ int us_test_sid(void)
   test_trace_dump();
   test_trace_labels();
   test_trace_fm_read();
+  test_mirror_refusals();
+  test_mirror_mapping();
+  test_mirror_timing_and_paths();
+  test_mirror_dropped_and_off();
   test_voice3();
 
   US_TEST_END("sid/mos6581_8580");

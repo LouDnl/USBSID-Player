@@ -131,6 +131,34 @@ void print_voice_mask(const char * label, const uint8_t mask[kMaxSids])
   printf("%s\n", first ? "nothing" : "");
 }
 
+/** @brief Print one line on --mirror: on, or off with reason */
+void print_mirror(MirrorState state, const SidConfig & config, uint8_t tune_sids)
+{
+  const char * why = nullptr;
+  switch (state) {
+    case MirrorState::NotAsked:
+      return;
+    case MirrorState::Ok:
+      printf("  mirror   : on, %s\n", config.force_socket_two
+             ? "socket two (-f) also plays on socket one"
+             : "socket one also plays on socket two");
+      return;
+    case MirrorState::TooManySids:
+      printf("  mirror   : off, tune uses %u SID%s, each socket needs as many "
+             "(board has %u + %u)\n", tune_sids, tune_sids == 1 ? "" : "s",
+             config.sids_socket_one, config.sids_socket_two);
+      return;
+    case MirrorState::NoBoard:       why = "needs board playback with --output=usbsid, without -n"; break;
+    case MirrorState::ManyBoards:    why = "works with one board only"; break;
+    case MirrorState::ForcedAddress: why = "not usable with -fa"; break;
+    case MirrorState::SelectSids:    why = "not usable with --select-sids"; break;
+    case MirrorState::NoSocketTwo:   why = "socket two holds no SID"; break;
+    case MirrorState::SocketPreset:  why = "not usable with quad mixed and flipped socket preset"; break;
+    case MirrorState::FmOpl:         why = "board FM/OPL occupies SID needed for mirroring"; break;
+  }
+  printf("  mirror   : off, %s\n", why);
+}
+
 /**
  * @brief Read a --select-sids list into a slot indexed array of tune SID numbers, return true if all parsed
  *
@@ -349,6 +377,9 @@ void usage(const char * argv0)
     "  -rr               read the SID back from the chip, not the mirror\n"
     "  -f                force playback into socket two, multi SID\n"
     "                    tunes swap sockets one and two\n"
+    "  --mirror          also play socket one on socket two (--output=usbsid,\n"
+    "                    one board, each socket holds at least as many SIDs as\n"
+    "                    tune uses; not with -fa or -ss; FM/OPL not mirrored)\n"
     "  -fa XX            force everything to physical base $XX (hex)\n"
     "  -ss, --select-sids SPEC\n"
     "                    play only these of the tune's SIDs, on the\n"
@@ -654,6 +685,7 @@ int main(int argc, char ** argv)
   bool no_roms = false;
   bool single = false;
   bool real_reads = false;
+  bool mirror_sockets = false;
   bool force_socket_two = false;
   bool force_address = false;
   data_t forced_address = 0;
@@ -736,6 +768,7 @@ int main(int argc, char ** argv)
     else if (!strcmp(a, "--sidemu-settle") && i + 1 < argc) sidemu_settle = atoi(argv[++i]);
 #endif
     else if (!strcmp(a, "-rr")) real_reads = true;
+    else if (!strcmp(a, "--mirror")) mirror_sockets = true;
     else if (!strcmp(a, "-f")) force_socket_two = true;
     else if (!strcmp(a, "-fa") && i + 1 < argc) {
       force_address = true;
@@ -891,6 +924,7 @@ int main(int argc, char ** argv)
       printf("%s cannot be used with --sidemu-update\n", refused);
       return 2;
     }
+    if (mirror_sockets) printf("  mirror   : off, not used with --sidemu-update\n");
 
     fputs(US_PLAYER_BANNER, stdout);
     Machine machine;
@@ -1063,6 +1097,7 @@ int main(int argc, char ** argv)
       printf("song %u does not exist, the tune has %u\n", song, songs);
       return 2;
     }
+    if (mirror_sockets) printf("  mirror   : off, not used with --output=onboard\n");
     onboard.data = bytes.data();
     onboard.size = bytes.size();
     onboard.is_sid = is_sid;
@@ -1306,6 +1341,7 @@ int main(int argc, char ** argv)
   /* Hardware and access cost, set before loading as the init writes need the same spacing */
   SidConfig & sid_config = machine.sid().config();
   sid_config.real_reads = real_reads;
+  sid_config.mirror_sockets = mirror_sockets;
   sid_config.force_socket_two = force_socket_two;
   sid_config.force_address = force_address;
   sid_config.forced_address = forced_address;
@@ -1314,6 +1350,7 @@ int main(int argc, char ** argv)
   sid_config.sids_socket_one = usb.sids_socket_one();
   sid_config.sids_socket_two = usb.sids_socket_two();
   sid_config.fmopl_sid = usb.fmopl_sid();
+  sid_config.pairs_share_socket = usb.pairs_share_socket();
   /* Several boards without -f/-fa/--select-sids: backend picks the first FM/OPL in --boards order
    * -f/-fa and --select-sids turn that off, FM/OPL is parked (fmopl_sid -1)
    * and only reached through an fm entry */
@@ -1408,6 +1445,18 @@ int main(int argc, char ** argv)
       }
     }
     print_voice_mask("solo", mask);
+  }
+
+  /* Set up --mirror before init writes go out, count program as one SID */
+  const uint8_t tune_sids = is_sid ? info.sid_count : 1;
+  const auto mirror_apply = [&]() {
+    return mirror_setup(sid_config, tune_sids, usb.is_open() ? usb.num_boards() : 0,
+                        select_sids_spec != nullptr, usb.mirror());
+  };
+  const MirrorState mirror_state = mirror_apply();
+  print_mirror(mirror_state, sid_config, tune_sids);
+  if (mirror_state == MirrorState::Ok && is_sid && info.has_fm_opl) {
+    printf("  mirror   : FM/OPL is not mirrored\n");
   }
 
   Player player(machine);
@@ -1552,9 +1601,11 @@ int main(int argc, char ** argv)
     }
   }
 
-  /* Require SID in socket two of board 1 for swap, -fa pins address and wins */
+  /* Require SID in socket two of board 1 for swap, -fa pins address and wins
+   * Disable while mirroring: both sockets carry same data */
   const bool swap_key = output == OutputMode::USBSID && !no_device && usb.is_open() &&
-                        usb.sids_socket_two() > 0 && !force_address;
+                        usb.sids_socket_two() > 0 && !force_address &&
+                        !usb.mirror().active();
 
   if (keys) {
     printf("  keys     : space pause, n/right p/left change subtune, r restart song,\n"
@@ -1669,6 +1720,7 @@ int main(int argc, char ** argv)
   /* New song (n, p or r): clock, display anchor and pacer restart, pause is lifted
    * Not while seeking, the fast-forward exit restores the chip */
   const auto song_started = [&]() {
+    mirror_apply();
     song_frame0 = frame;
     disp_anchor(0);
     if (!no_device) pacer.rebase(frame);
@@ -1917,6 +1969,7 @@ int main(int argc, char ** argv)
         if (over) {
           if (more) {
             player.next_subtune();
+            mirror_apply();
             song_frame0 = frame;
             disp_anchor(0);
             if (!no_device) pacer.rebase(frame);

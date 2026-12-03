@@ -100,6 +100,8 @@ struct SidConfig {
   uint8_t sids_socket_two = 0;
   int8_t  fmopl_sid = -1;       /* which chip answers $df40/$df50, 1 based */
 
+  bool mirror_sockets = false;  /* --mirror asked for, see mirror_setup() */
+  bool pairs_share_socket = false; /* quad mixed and flipped: SID n, n+2 on one socket */
   bool force_socket_two = false;
   bool force_address = false;
   data_t forced_address = 0;    /* the physical base to force writes to */
@@ -110,6 +112,35 @@ struct SidConfig {
    * before sending. Measured for USBSID-Pico, a field to allow checking a board without rebuild */
   uint8_t access_overhead = 1;
 };
+
+/** @brief Result of mirror_setup(), Ok or reason for no mirroring */
+enum class MirrorState : uint8_t {
+  Ok,
+  NotAsked,
+  NoBoard,        /* other output, -n or no board found */
+  ManyBoards,
+  ForcedAddress,  /* -fa */
+  SelectSids,     /* --select-sids */
+  NoSocketTwo,
+  TooManySids,    /* socket holds fewer SIDs than tune uses */
+  SocketPreset,   /* source and copy would share one socket */
+  FmOpl,          /* board FM/OPL sits on needed SID */
+};
+
+/**
+ * @brief Start or stop socket mirroring for tune
+ *
+ * Play tune chip n on SID n of both sockets, -f makes socket two source
+ *
+ * @param config       socket layout, FM/OPL SID, -f, -fa and --mirror
+ * @param tune_sids    number of SIDs of tune, 0 counts as 1
+ * @param boards       boards open for playback, 0 without any
+ * @param select_sids  true with --select-sids
+ * @param mirror       started on Ok, stopped otherwise
+ * @return MirrorState::Ok or first reason found
+ */
+MirrorState mirror_setup(const SidConfig & config, uint8_t tune_sids, int boards,
+                         bool select_sids, SocketMirror & mirror);
 
 class Mos6581_8580 final : public IoDevice, public VicFrameObserver
 {

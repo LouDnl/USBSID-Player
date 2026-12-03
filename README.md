@@ -121,6 +121,9 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
   -rr               read the SID back from the chip, not the mirror
   -f                force playback into socket two, multi SID
                     tunes swap sockets one and two
+  --mirror          also play socket one on socket two (--output=usbsid,
+                    one board, each socket holds at least as many SIDs as
+                    tune uses; not with -fa or -ss; FM/OPL not mirrored)
   -fa XX            force everything to physical base $XX (hex)
   -ss, --select-sids SPEC
                     play only these of the tune's SIDs, on the
@@ -183,7 +186,7 @@ While tune plays and stdin is terminal, single key presses work without Enter (l
 | 1 2 3 | toggle mute of that voice on selected SID | yes | yes |
 | c | select SID addressed by voice keys (cycles chips) | yes | yes |
 | m | toggle mono/stereo, prints `audio    : stereo`, `mono`, `switch locked` or `switch unavailable` | `--output=usbsid`, board of PCB v1.3 or newer | no |
-| x | swap sockets live (toggles `-f` mapping), prints `socket   : two` or `one` | `--output=usbsid`, SID in socket two of first board, not with `-fa`, ignored while paused or fast forwarding | no |
+| x | swap sockets live (toggles `-f` mapping), prints `socket   : two` or `one` | `--output=usbsid`, SID in socket two of first board, not with `-fa` or active `--mirror`, ignored while paused or fast forwarding | no |
 | s, q, Esc, ctrl-c | quit | yes | yes |
 
 Keys m and x are listed at start only when they apply. Other output modes (audio, wav, nsd, asid) have normal player keys without m and x.
@@ -224,6 +227,7 @@ Linux example.
 ./usplayer -s 2 -1 -w song2.wav tune.sid  # record subtune 2 only
 ./usplayer --output nsd --net-host 192.168.1.42 tune.sid  # play over a Network SID Device server
 ./usplayer --output nsd --net-host 192.168.1.42 --overhead 1 tune.sid  # USBSID-Pico firmware older than 0.9.1
+./usplayer --mirror tune.sid          # play on both sockets of one board
 ./usplayer -i tune.sid                # print the tune's own info and exit
 ./usplayer -h                         # the full option list
 ```

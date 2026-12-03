@@ -118,6 +118,8 @@ class UsbSidBackend final : public SidBackend
     int num_slots(void) const { return single_ ? 4 : manager_.TotalSIDs(); }
     int sids_socket_one(void) const { return sids_one_; }
     int sids_socket_two(void) const { return sids_two_; }
+    /** @brief Return true on quad mixed and flipped preset, SID n and n+2 share socket */
+    bool pairs_share_socket(void) const { return pairs_share_socket_; }
     /** @brief Slot the FM/OPL answers on, 1 based, -1 for none
      * One board: its FM/OPL SID number. Several: logical slot of the first FM/OPL in board order */
     int fmopl_sid(void) const { return fmopl_sid_; }
@@ -134,6 +136,9 @@ class UsbSidBackend final : public SidBackend
     void reset(void) override;
 
     void mute(bool muted);
+
+    /** @brief Return socket mirror applied to every write(), stopped after open() */
+    SocketMirror & mirror(void) { return mirror_; }
 
     /** @brief Cycles of silence that were not sent, diagnostic */
     uint64_t cycles_waited(void) const { return waited_; }
@@ -175,6 +180,9 @@ class UsbSidBackend final : public SidBackend
      */
     bool remap(addr_t reg, int & logical_sid, uint8_t & board_reg) const;
 
+    /** @brief Hand one write of open device to driver, see write() */
+    void send(addr_t reg, data_t value, uint16_t cycles);
+
     void find_first_fmopl(void);
 
     USBSID_Manager manager_;
@@ -205,6 +213,8 @@ class UsbSidBackend final : public SidBackend
     int fmopl_board_ = -1;
     int pcb_version_ = -1;
     uint64_t waited_ = 0;
+    SocketMirror mirror_;
+    bool pairs_share_socket_ = false;
 
     /* Logical slot (0 based) per tune SID (1 based, index chip - 1), -1 drops it
      * Sized kMaxSids, a selection can name any chip of the tune */

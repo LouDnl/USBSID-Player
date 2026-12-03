@@ -166,6 +166,9 @@ bool UsbSidBackend::open(const std::vector<std::string> & board_order)
   if (board.socketconfig_valid) {
     sids_one_ = socket_num_sids(board.socketconfig, 1);
     sids_two_ = socket_num_sids(board.socketconfig, 2);
+    /* Byte 10: bit 1 flipped, bit 2 mixed */
+    pairs_share_socket_ = sids_one_ == 2 && sids_two_ == 2 &&
+                          (board.socketconfig[10] & 0x06) == 0x06;
   }
   pcb_version_ = board.pcbversion;
   if (single_) {
@@ -193,6 +196,8 @@ void UsbSidBackend::close(void)
   manager_.ResetAllRegistersAll();
   manager_.StartAll();
   manager_.CloseAll();
+  mirror_.stop();
+  pairs_share_socket_ = false;
   open_ = false;
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   sync_ = false;
@@ -308,6 +313,12 @@ bool UsbSidBackend::set_sid_select(const uint8_t * tune_sids, uint8_t count)
 void UsbSidBackend::write(addr_t reg, data_t value, uint16_t cycles)
 {
   if (!open_) return;
+  mirror_.write(reg, value, cycles,
+                [this](addr_t r, data_t v, uint16_t c) { send(r, v, c); });
+}
+
+void UsbSidBackend::send(addr_t reg, data_t value, uint16_t cycles)
+{
   int logical_sid;
   uint8_t board_reg;
   if (!remap(reg, logical_sid, board_reg)) return;
@@ -475,6 +486,7 @@ void UsbSidBackend::flush(void)
 
 void UsbSidBackend::reset(void)
 {
+  mirror_.reset();
   if (!open_) return;
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   /* Send only program writes in sync mode */

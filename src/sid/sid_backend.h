@@ -159,6 +159,85 @@ class NullSidBackend final : public SidBackend
     uint32_t flushes = 0;
 };
 
+/**
+ * @brief Copy board writes of one socket to other socket (--mirror)
+ *
+ * Keep source write delta, send copy with delta 0 and take copy cost off
+ * following deltas. Pass registers at $80 and up unchanged
+ */
+class SocketMirror
+{
+  public:
+    /**
+     * @brief Start copying, both ranges must not overlap
+     *
+     * @param from   first board register written by tune chips
+     * @param to     first board register receiving copies
+     * @param chips  number of tune chips, 0 stops
+     * @param cost   cycles one board write costs
+     */
+    void start(addr_t from, addr_t to, uint8_t chips, uint8_t cost)
+    {
+      from_ = from;
+      to_ = to;
+      span_ = static_cast<addr_t>(chips * 0x20);
+      cost_ = cost;
+      owed_ = 0;
+    }
+    void stop(void) { start(0, 0, 0, 0); }
+    bool active(void) const { return span_ != 0; }
+
+    /** @brief Forget owed cycles, for board reset */
+    void reset(void) { owed_ = 0; }
+
+    /**
+     * @brief Route one board write
+     *
+     * Drop write aimed at copy range and carry its time over
+     *
+     * @param reg     board register
+     * @param value   byte written
+     * @param cycles  cycles since previous event
+     * @param send    callable (reg, value, cycles) doing hardware write
+     */
+    template <typename Send>
+    void write(addr_t reg, data_t value, uint16_t cycles, Send && send)
+    {
+      if (US_LIKELY(span_ == 0) || reg >= kBoardRegs) {
+        send(reg, value, cycles);
+        return;
+      }
+      if (static_cast<addr_t>(reg - to_) < span_) {
+        owed_ -= static_cast<int32_t>(cycles) + cost_;
+        return;
+      }
+      send(reg, value, settle(cycles));
+      if (static_cast<addr_t>(reg - from_) < span_) {
+        send(static_cast<addr_t>(reg - from_ + to_), value, static_cast<uint16_t>(0));
+        owed_ += cost_;
+      }
+    }
+
+  private:
+    /* Cover four SIDs of one board */
+    static constexpr addr_t kBoardRegs = 0x80;
+
+    /** @brief Return delta with owed cycles taken off, rest stays owed */
+    uint16_t settle(uint16_t cycles)
+    {
+      const int32_t left = static_cast<int32_t>(cycles) - owed_;
+      const int32_t delta = (left < 0) ? 0 : ((left > 0xffff) ? 0xffff : left);
+      owed_ = delta - left;
+      return static_cast<uint16_t>(delta);
+    }
+
+    addr_t from_ = 0;
+    addr_t to_ = 0;
+    addr_t span_ = 0;     /* mirrored registers, 0 while off */
+    uint8_t cost_ = 0;
+    int32_t owed_ = 0;    /* negative after dropped writes */
+};
+
 } /* namespace usbsid */
 
 #endif /* _US_SID_SID_BACKEND_H_ */

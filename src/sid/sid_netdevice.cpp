@@ -24,6 +24,7 @@
  *
  */
 
+#include <algorithm>
 #include "sid_netdevice.h"
 
 #include <cstdio>
@@ -216,11 +217,12 @@ bool NetworkSidBackend::request_ok(uint8_t cmd, uint8_t sid_number,
       fail();
       return false;
     }
-    /* Smooth the round trip (1/8 weight), the batch size follows it */
+    /* Smooth the round trip (1/8 weight), the batch size follows it
+     * Take slower reply at once above default batch ceiling (--nsd-batch): fast attack */
     const uint32_t us = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::microseconds>(
       std::chrono::steady_clock::now() - attempt).count());
     const uint32_t old = rtt_us_.load(std::memory_order_relaxed);
-    rtt_us_.store(old + (us / 8) - (old / 8), std::memory_order_relaxed);
+    rtt_us_.store(next_rtt_us(old, us, max_batch_cycles_ > kFlushMaxCycles), std::memory_order_relaxed);
     if (resp == kRespOk) return true;
     if (resp == kRespBusy) {
       if (std::chrono::steady_clock::now() >= deadline) break;
@@ -326,10 +328,22 @@ uint16_t NetworkSidBackend::append_delay_quads(uint32_t total, bool for_ex)
   return static_cast<uint16_t>(total);
 }
 
+void NetworkSidBackend::set_max_packet_bytes(uint32_t bytes)
+{
+  max_packet_bytes_ = (bytes < kDefaultPacketBytes) ? kDefaultPacketBytes
+                    : (bytes > kMaxPacketBytes ? kMaxPacketBytes : bytes);
+}
+
+void NetworkSidBackend::set_max_batch_cycles(uint32_t cycles)
+{
+  max_batch_cycles_ = (cycles < kFlushMaxCycles) ? kFlushMaxCycles
+                    : (cycles > kMaxBatchCycles ? kMaxBatchCycles : cycles);
+}
+
 uint32_t NetworkSidBackend::flush_cycles(void) const
 {
   const uint32_t want = rtt_us_.load(std::memory_order_relaxed) * kFlushCyclesPerRttUs;
-  return (want < kFlushMinCycles) ? kFlushMinCycles : (want > kFlushMaxCycles ? kFlushMaxCycles : want);
+  return (want < kFlushMinCycles) ? kFlushMinCycles : (want > max_batch_cycles_ ? max_batch_cycles_ : want);
 }
 
 uint16_t NetworkSidBackend::max_frames(void) const
@@ -340,9 +354,15 @@ uint16_t NetworkSidBackend::max_frames(void) const
 void NetworkSidBackend::do_flush(void)
 {
   if (pending_quads_.empty()) return;
-  /* sid_number is 0, chip is taken from the register byte of each quad */
-  enqueue(kCmdTryWrite, 0, pending_quads_.data(), static_cast<uint16_t>(pending_quads_.size()),
-          buffered_cycles_);
+  /* sid_number is 0, chip is taken from the register byte of each quad
+   * Split into packets of at most max_quad_bytes(), count all buffered cycles on first one */
+  const size_t max = max_quad_bytes();
+  uint32_t cycles = buffered_cycles_;
+  for (size_t off = 0; off < pending_quads_.size(); off += max) {
+    const size_t n = std::min(max, pending_quads_.size() - off);
+    enqueue(kCmdTryWrite, 0, pending_quads_.data() + off, static_cast<uint16_t>(n), cycles);
+    cycles = 0;
+  }
   pending_quads_.clear();
   buffered_cycles_ = 0;
   frames_since_flush_ = 0;
@@ -351,8 +371,14 @@ void NetworkSidBackend::do_flush(void)
 void NetworkSidBackend::do_flush_ex(void)
 {
   if (pending_ex_.empty()) return;
-  enqueue(kCmdTryWriteEx, 0, pending_ex_.data(), static_cast<uint16_t>(pending_ex_.size()),
-          buffered_cycles_);
+  /* Split into packets of at most max_ex_bytes(), count all buffered cycles on first one */
+  const size_t max = max_ex_bytes();
+  uint32_t cycles = buffered_cycles_;
+  for (size_t off = 0; off < pending_ex_.size(); off += max) {
+    const size_t n = std::min(max, pending_ex_.size() - off);
+    enqueue(kCmdTryWriteEx, 0, pending_ex_.data() + off, static_cast<uint16_t>(n), cycles);
+    cycles = 0;
+  }
   pending_ex_.clear();
   buffered_cycles_ = 0;
   frames_since_flush_ = 0;
@@ -383,7 +409,7 @@ void NetworkSidBackend::handle_fmopl_write(addr_t reg, data_t value, uint16_t cy
   pending_ex_.push_back(value);
   buffered_cycles_ += delay;
 
-  if (pending_ex_.size() >= kMaxExEntriesPerPacket * 5 || buffered_cycles_ >= flush_cycles()) {
+  if (pending_ex_.size() >= max_ex_bytes() || buffered_cycles_ >= flush_cycles()) {
     do_flush_ex();
   }
 }
@@ -592,7 +618,7 @@ void NetworkSidBackend::write(addr_t reg, data_t value, uint16_t cycles)
     pending_ex_.push_back(static_cast<uint8_t>(reg & 0xff));
     pending_ex_.push_back(value);
     buffered_cycles_ += delay;
-    if (pending_ex_.size() >= kMaxExEntriesPerPacket * 5 || buffered_cycles_ >= flush_cycles()) {
+    if (pending_ex_.size() >= max_ex_bytes() || buffered_cycles_ >= flush_cycles()) {
       do_flush_ex();
     }
     return;
@@ -605,7 +631,7 @@ void NetworkSidBackend::write(addr_t reg, data_t value, uint16_t cycles)
   buffered_cycles_ += delay;
 
   /* Send early on the byte limit or buffered tune time */
-  if (pending_quads_.size() >= kMaxQuadsPerPacket * 4 || buffered_cycles_ >= flush_cycles()) {
+  if (pending_quads_.size() >= max_quad_bytes() || buffered_cycles_ >= flush_cycles()) {
     do_flush();
   }
 }
@@ -623,7 +649,7 @@ void NetworkSidBackend::wait(uint16_t cycles)
     enqueue_delay(static_cast<uint16_t>(extra_cycles_));
     extra_cycles_ = 0;
   }
-  if (pending_quads_.size() >= kMaxQuadsPerPacket * 4 || buffered_cycles_ >= flush_cycles()) {
+  if (pending_quads_.size() >= max_quad_bytes() || buffered_cycles_ >= flush_cycles()) {
     do_flush();
   }
 }

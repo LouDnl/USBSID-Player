@@ -115,6 +115,44 @@ class NetworkSidBackend final : public SidBackend
     /** @brief Send what is buffered at once, e.g. for a pause's silence */
     void send_pending(void);
 
+    /**
+     * @brief Set largest TRY_WRITE / TRY_WRITE_EX payload in bytes
+     *
+     * Clamp to kDefaultPacketBytes..kMaxPacketBytes, default kDefaultPacketBytes. TRY_WRITE packets hold
+     * multiples of 4 bytes, TRY_WRITE_EX of 5. Raise only for server accepting larger payloads
+     * @param bytes requested size
+     */
+    void set_max_packet_bytes(uint32_t bytes);
+    /**
+     * @brief Set upper clamp of batch time in cycles
+     *
+     * Clamp to kFlushMaxCycles..kMaxBatchCycles, default kFlushMaxCycles. flush_cycles() grows with round trip
+     * up to this value. Value above kFlushMaxCycles also enables fast attack, see next_rtt_us()
+     * Pair with set_max_packet_bytes() for larger packets. Server answers BUSY past own queue limit
+     * @param cycles requested limit
+     */
+    void set_max_batch_cycles(uint32_t cycles);
+    /**
+     * @brief Compute smoothed round trip in microseconds
+     *
+     * Weigh sample by 1/8. With fast_attack, sample above average replaces it at once
+     * @param old previous average
+     * @param sample measured round trip
+     * @param fast_attack take larger sample as new average
+     * @return updated average
+     */
+    static uint32_t next_rtt_us(uint32_t old, uint32_t sample, bool fast_attack)
+    {
+      if (fast_attack && sample > old) return sample;
+      return old + (sample / 8) - (old / 8);
+    }
+    /** @brief Return smoothed round trip in microseconds, diagnostic */
+    uint32_t rtt_us(void) const { return rtt_us_.load(std::memory_order_relaxed); }
+    /** @brief Return batch cycle ceiling */
+    uint32_t max_batch_cycles(void) const { return max_batch_cycles_; }
+    /** @brief Return packet payload cap in bytes */
+    uint32_t max_packet_bytes(void) const { return max_packet_bytes_; }
+
   private:
     /** @brief Cycles buffered before a send, grows with the measured round trip */
     uint32_t flush_cycles(void) const;
@@ -123,14 +161,25 @@ class NetworkSidBackend final : public SidBackend
 
     /* Ceiling of sid_count_, kMaxSids (15, sidfile.h) */
     static constexpr int kMaxChips = kMaxSids;
-    /* Largest quad count per TRY_WRITE (255 = 1020 B, under NSD_MAX_PAYLOAD). */
-    static constexpr size_t kMaxQuadsPerPacket = 255;
+    /* Bound packet payload cap in bytes: 1020 fits sid-device and USBSID-Pico firmware, 16384 is setter maximum */
+    static constexpr uint32_t kDefaultPacketBytes = 1020;
+    static constexpr uint32_t kMaxPacketBytes = 16384;
+    /** @brief Return largest TRY_WRITE payload in bytes, multiple of 4 */
+    size_t max_quad_bytes(void) const { return max_packet_bytes_ - (max_packet_bytes_ % 4); }
+    /** @brief Return largest TRY_WRITE_EX payload in bytes, multiple of 5 */
+    size_t max_ex_bytes(void) const { return max_packet_bytes_ - (max_packet_bytes_ % 5); }
+    /* Access from emulation thread only, set before play */
+    uint32_t max_packet_bytes_ = kDefaultPacketBytes;
     /* Buffered cycle threshold before write()/wait() force a send, from half a frame to 45000 cycles
      * sid-device reads BUSY past 63*312*10 cycles and starts playback after 63*312*5, the USBSID-Pico
      * server reports BUSY at 63*312*8 cycles. The batch grows with the request round trip to keep the sender
      * thread, one request at a time, at about a quarter of its time waiting (flush_cycles()) */
     static constexpr uint32_t kFlushMinCycles = 9828;
     static constexpr uint32_t kFlushMaxCycles = 45000;
+    /* Cap set_max_batch_cycles() input */
+    static constexpr uint32_t kMaxBatchCycles = 200000;
+    /* Set before play, read by emulation thread (flush_cycles()) and sender thread (request_ok()) */
+    uint32_t max_batch_cycles_ = kFlushMaxCycles;
     /* Batch cycles per microsecond of round trip: four round trips of tune time (PHI2 985248 Hz) */
     static constexpr uint32_t kFlushCyclesPerRttUs = 4;
     /* Frame length in cycles (PAL) */
@@ -253,7 +302,6 @@ class NetworkSidBackend final : public SidBackend
     bool     ex_stream_ = false;
     std::atomic<bool> fm_opl_refused_{false};
     std::vector<uint8_t> pending_ex_;
-    static constexpr size_t kMaxExEntriesPerPacket = 204; /* 5*204 = 1020 B, under NSD_MAX_PAYLOAD */
 };
 
 } /* namespace usbsid */

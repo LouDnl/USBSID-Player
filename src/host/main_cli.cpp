@@ -299,6 +299,11 @@ void usage(const char * argv0)
     "                    --output=nsd (default 127.0.0.1)\n"
     "  -np, --net-port P its TCP port (default 6581)\n"
     "  -ns, --net-sids N SIDs to tell it about (default: the tune's own count)\n"
+    "  -nk, --nsd-packet BYTES  largest TRY_WRITE/_EX payload, 1020-16384 (default\n"
+    "                    1020; raise only for server accepting larger)\n"
+    "  -nb, --nsd-batch CYCLES  batch time ceiling, 45000-200000 (default 45000);\n"
+    "                    server answers BUSY past own queue limit;\n"
+    "                    raised value adds fast attack on slow replies\n"
 #endif
     "  -w,  --wav FILE   write a WAV instead of playing, implies --output=wav.\n"
     "                    A tune with more songs records from the start song\n"
@@ -671,6 +676,8 @@ int main(int argc, char ** argv)
   const char * net_host = "127.0.0.1";
   int net_port = 6581;
   int net_sids = 0; /* 0 means "use the tune's own SID count" */
+  int nsd_batch = 45000; /* Set by --nsd-batch, clamped by backend */
+  int nsd_packet = 1020; /* Set by --nsd-packet, clamped by backend */
 #endif
 
   const char * boards_spec = nullptr;
@@ -792,6 +799,10 @@ int main(int argc, char ** argv)
       net_port = atoi(argv[++i]);
     else if ((!strcmp(a, "-ns") || !strcmp(a, "--net-sids")) && i + 1 < argc)
       net_sids = atoi(argv[++i]);
+    else if ((!strcmp(a, "-nk") || !strcmp(a, "--nsd-packet")) && i + 1 < argc)
+      nsd_packet = atoi(argv[++i]);
+    else if ((!strcmp(a, "-nb") || !strcmp(a, "--nsd-batch")) && i + 1 < argc)
+      nsd_batch = atoi(argv[++i]);
 #endif
     else if ((!strcmp(a, "-ra") || !strcmp(a, "--rate")) && i + 1 < argc)
       soft_rate = static_cast<unsigned>(atoi(argv[++i]));
@@ -1189,6 +1200,8 @@ int main(int argc, char ** argv)
        * --net-sids overrides */
       const uint8_t chips = static_cast<uint8_t>(
         (net_sids > 0) ? net_sids : (is_sid ? info.sid_count : 2));
+      net.set_max_batch_cycles(nsd_batch > 0 ? static_cast<uint32_t>(nsd_batch) : 0);
+      net.set_max_packet_bytes(nsd_packet > 0 ? static_cast<uint32_t>(nsd_packet) : 0);
       net.set_sid_count(chips); /* clamped to kMaxSids (15) internally */
       /* The server takes the access cycle off every delay, no overhead unless --overhead
        * Idle frames are sent as time (SidConfig::render_idle) */

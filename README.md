@@ -112,7 +112,8 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
 
   hardware:
   -rr               read the SID back from the chip, not the mirror
-  -f                force everything into socket two
+  -f                force playback into socket two, multi SID
+                    tunes swap sockets one and two
   -fa XX            force everything to physical base $XX (hex)
   -ss, --select-sids SPEC
                     play only these of the tune's SIDs, on the
@@ -161,6 +162,24 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
 
   -h, --help        this
 ```
+
+## Keys
+While tune plays and stdin is terminal, single key presses work without Enter (lowercase). Available keys are printed at start. Without terminal, keys are off and ctrl-c stops playback. Windows builds always read keys.
+
+| Key | Action | Normal player | `--output=onboard` |
+|---|---|---|---|
+| space | pause or resume | yes | yes |
+| n or right arrow | following subtune (wraps) | yes | yes |
+| p or left arrow | previous subtune (wraps) | yes | yes |
+| r | restart song | yes | yes |
+| f | toggle fast forward | yes | yes |
+| 1 2 3 | toggle mute of that voice on selected SID | yes | yes |
+| c | select SID addressed by voice keys (cycles chips) | yes | yes |
+| m | toggle mono/stereo, prints `audio    : stereo`, `mono`, `switch locked` or `switch unavailable` | `--output=usbsid`, board of PCB v1.3 or newer | no |
+| x | swap sockets live (toggles `-f` mapping), prints `socket   : two` or `one` | `--output=usbsid`, SID in socket two of first board, not with `-fa`, ignored while paused or fast forwarding | no |
+| s, q, Esc, ctrl-c | quit | yes | yes |
+
+Keys m and x are listed at start only when they apply. Other output modes (audio, wav, nsd, asid) have normal player keys without m and x.
 
 ## Onboard player
 `--output=onboard` does not emulate anything on the host. It uploads the tune to the player that runs on the board itself (firmware built with `ONBOARD_EMULATOR=1`, the `_em` builds) and follows it: the play time is polled from the board, the same keys work (pause, subtune, restart, fast forward, voice mute) and the song ends by the Songlengths database like the normal player. `--detach` sends, starts and exits, the tune keeps playing. The `--board-stop`, `--board-pause`, `--board-next` and `--board-prev` options need no file. `-` as the file reads the tune from stdin. `-s`, `-1`, `-t`, `-f`, `-m`, `-b` (exactly one board, serial or index from `--list-boards`), `-sl` and `-nsl` apply, `-T -S -ms -ss -fa -w` are refused.

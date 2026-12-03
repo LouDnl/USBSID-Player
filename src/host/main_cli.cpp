@@ -345,7 +345,8 @@ void usage(const char * argv0)
     "\n"
     "  hardware:\n"
     "  -rr               read the SID back from the chip, not the mirror\n"
-    "  -f                force everything into socket two\n"
+    "  -f                force playback into socket two, multi SID\n"
+    "                    tunes swap sockets one and two\n"
     "  -fa XX            force everything to physical base $XX (hex)\n"
     "  -ss, --select-sids SPEC\n"
     "                    play only these of the tune's SIDs, on the\n"
@@ -1540,10 +1541,25 @@ int main(int argc, char ** argv)
   /* Status line and log lines cannot share a terminal, logs win */
   const bool status_line = keys && !us_log.timers && !us_log.memstate;
 
+  /* Require open board of PCB v1.3 or newer for mono/stereo switch */
+  bool stereo_key = false;
+  if (output == OutputMode::USBSID && !no_device && usb.is_open()) {
+    for (const auto & b : usb.manager().Boards()) {
+      if (b.pcbversion >= 13) stereo_key = true;
+    }
+  }
+
+  /* Require SID in socket two of board 1 for swap, -fa pins address and wins */
+  const bool swap_key = output == OutputMode::USBSID && !no_device && usb.is_open() &&
+                        usb.sids_socket_two() > 0 && !force_address;
+
   if (keys) {
     printf("  keys     : space pause, n/right p/left change subtune, r restart song,\n"
            "             f fast forward, 1/2/3 toggle mute of a voice, c select sid,\n"
-           "             s/q/Esc/ctrl-c quit\n");
+           "%s%s"
+           "             s/q/Esc/ctrl-c quit\n",
+           stereo_key ? "             m toggle mono/stereo,\n" : "",
+           swap_key ? "             x swap sockets,\n" : "");
   } else {
     printf("  press ctrl-c to stop\n");
   }
@@ -1582,6 +1598,22 @@ int main(int argc, char ** argv)
     usb.mute(false);
     for (data_t r = 0; r <= 0x18; r++)
       usb.write(machine.sid().physical_reg(r), machine.sid().peek(r), 4);
+    usb.flush();
+  };
+
+  /* Unmute, then restore every tune chip on current socket mapping */
+  const auto restore_all_chips = [&]() {
+    if (no_device) return;
+    usb.mute(false);
+    const uint8_t chips = (sid_config.count == 0) ? 1 : sid_config.count;
+    for (uint8_t c = 0; c < chips; c++) {
+      const addr_t base = static_cast<addr_t>(c * 0x20);
+      for (data_t r = 0; r <= 0x18; r++) {
+        const addr_t phys = machine.sid().physical_reg(static_cast<addr_t>(base + r));
+        if (phys == kSidNotMapped) continue;
+        usb.write(phys, machine.sid().peek(static_cast<addr_t>(base + r)), 4);
+      }
+    }
     usb.flush();
   };
 
@@ -1739,6 +1771,41 @@ int main(int argc, char ** argv)
         case 'c': {
           const uint8_t count = (sid_config.count == 0) ? 1 : sid_config.count;
           mute_chip = static_cast<uint8_t>((mute_chip % count) + 1);
+          break;
+        }
+        /* Set all v1.3+ boards opposite to first readable one
+         * Read state back, locked board ignores request */
+        case 'm': {
+          if (!stereo_key) break;
+          int ref = -1;
+          const auto & boards = usb.manager().Boards();
+          for (size_t b = 0; b < boards.size() && ref < 0; b++) {
+            if (boards[b].pcbversion >= 13 && usb.manager().GetStereo(static_cast<int>(b)) >= 0)
+              ref = static_cast<int>(b);
+          }
+          const int before = (ref >= 0) ? usb.manager().GetStereo(ref) : -1;
+          const char * msg;
+          if (before < 0) {
+            msg = "switch unavailable";
+          } else {
+            usb.manager().SetStereoAll(before ? 0 : 1);
+            const int after = usb.manager().GetStereo(ref);
+            if (after < 0)            msg = "switch unavailable";
+            else if (after == before) msg = "switch locked";
+            else                      msg = after ? "stereo" : "mono";
+          }
+          /* Overwrite status line, later status print repaints it */
+          printf("\r  audio    : %s\033[K\n", msg);
+          break;
+        }
+        /* Toggle -f live: silence, flip mapping, restore all chips */
+        case 'x': {
+          if (!swap_key || paused || fast) break;
+          silence();
+          SidConfig & cfg = machine.sid().config();
+          cfg.force_socket_two = !cfg.force_socket_two;
+          restore_all_chips();
+          printf("\r  socket   : %s\033[K\n", cfg.force_socket_two ? "two" : "one");
           break;
         }
         case 's': g_stop = 1; break;

@@ -104,13 +104,25 @@ addr_t Mos6581_8580::socket_offset(void) const
 }
 
 /**
- * @brief Shift a tune chip register by the forced socket offset
+ * @brief Map tune chip register to forced socket or address
  *
  * @param logical  register in the tune chip layout, (chip - 1) * 0x20
  * Return the board register, kSidNotMapped when the shift pushes it past the last real chip
  */
 addr_t Mos6581_8580::physical_reg(addr_t logical) const
 {
+  /* -f, populated socket two: rotate board chips by socket one size */
+  if (config_.force_socket_two && !config_.force_address &&
+      config_.sids_socket_two > 0) {
+    const addr_t one = static_cast<addr_t>(config_.sids_socket_one * 0x20);
+    const addr_t all = static_cast<addr_t>(one + config_.sids_socket_two * 0x20);
+    /* Keep chips past last board chip in place */
+    if (logical >= all) {
+      return (logical < kFmOplParkBase) ? logical : kSidNotMapped;
+    }
+    return static_cast<addr_t>((logical + one) % all);
+  }
+
   const addr_t reg = static_cast<addr_t>(logical + socket_offset());
   return (reg < kFmOplParkBase) ? reg : kSidNotMapped;
 }

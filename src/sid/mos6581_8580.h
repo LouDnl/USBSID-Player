@@ -147,7 +147,7 @@ class Mos6581_8580 final : public IoDevice, public VicFrameObserver
     addr_t socket_offset(void) const US_RAM_ATTR;
 
     /**
-     * @brief Shift a tune chip register by socket_offset()
+     * @brief Map tune chip register: -f swaps or shifts, -fa shifts
      *
      * @param logical  (chip - 1) * 0x20 + register
      * Return the board register, kSidNotMapped past the last real chip

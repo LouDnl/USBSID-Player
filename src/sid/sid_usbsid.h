@@ -125,6 +125,7 @@ class UsbSidBackend final : public SidBackend
     int fmopl_board(void) const { return fmopl_board_; }
     int pcb_version(void) const { return pcb_version_; }
     const USBSID_Manager & manager(void) const { return manager_; }
+    USBSID_Manager & manager(void) { return manager_; }
 
     void write(addr_t reg, data_t value, uint16_t cycles) override;
     data_t read(addr_t reg, uint16_t cycles) override;

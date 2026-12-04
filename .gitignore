@@ -66,6 +66,12 @@
 # different depending on where it is played.
 !lib/nukedopl
 !lib/nukedopl/**
+# RtMidi 6.0.0, MIDI backend of --output=asid, vendored for same reason as
+# reSIDfp: CMake leaves ASID output out when lib/rtmidi is missing. RtMidi.cpp
+# carries local changes (backend selection, UNIX_COMPILE and WINDOWS_COMPILE),
+# pristine upstream copy is not equivalent.
+!lib/rtmidi
+!lib/rtmidi/**
 # ymfm (BSD-3-Clause), the opt-in FM/OPL engine of for local build test, pinned
 # by lib/ymfm/PINNED_COMMIT. The .ipp template implementation is included by
 # ymfm_opl.cpp.

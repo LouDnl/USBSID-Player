@@ -438,6 +438,11 @@ if(US_HAVE_FM)
   ### ymfm is upstream C++, own warning set
   set_source_files_properties(${US_YMFM_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
 endif()
+if(US_HAVE_RTMIDI)
+  ### RtMidi is vendored third party C++ with local changes, own warning set
+  ### Name RtMidi.cpp only, US_RTMIDI_SOURCES also gets sid_asid.cpp further down
+  set_source_files_properties(${US_RTMIDI_DIR}/RtMidi.cpp PROPERTIES COMPILE_OPTIONS "-w")
+endif()
 if(US_HAVE_RESIDFP)
   set_source_files_properties(${US_RESIDFP_SOURCES} PROPERTIES COMPILE_OPTIONS "-w;-fexceptions")
   ### Filter tables on one thread in every build (USP_NO_THREADS vendor patch in FilterModelConfig*.cpp)

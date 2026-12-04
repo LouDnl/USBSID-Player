@@ -234,7 +234,7 @@ Linux example.
 ```
 Needs `libusb-1.0` + `libusb-1.0-0-dev` and on Linux `libudev` + `libudev-dev` for USB access, found via `pkg-config`. `-dev` is for building, the other for running.
 
-Output `asid` is built only when [RtMidi](https://github.com/thestk/rtmidi) sources (`RtMidi.cpp` and its headers) are in `lib/rtmidi`, repository does not include them. On Linux such build also needs ALSA development files (`libasound2-dev`, found via `pkg-config`).
+Output `asid` uses [RtMidi](https://github.com/thestk/rtmidi), vendored in `lib/rtmidi`. Linux desktop builds need ALSA development files (`libasound2-dev`, found via `pkg-config`), configure fails without them. Running such build needs `libasound2`.
 
 ## Build the WebAssembly player
 Linux example.  

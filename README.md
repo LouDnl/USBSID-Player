@@ -264,7 +264,7 @@ The firmware pulls this repository in via `cmake/usbsid-player.cmake` and builds
 load_sidtune(sidfile, sidfile_size, tuneno);
 init_sidplayer();
 start_sidplayer(false);
-while (playing) loop_sidplayer();   /* one frame per call */
+while (usplayer_playing()) loop_sidplayer();   /* one frame per call */
 stop_sidplayer();
 ```
 See [docs/API_EMBEDDED.md](docs/API_EMBEDDED.md) for the full API.

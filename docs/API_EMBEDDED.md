@@ -1,12 +1,12 @@
 ## The embedded API
 
-`#include <usplayer.h>` and call what the firmware calls today:
+`#include <usplayer.h>`. With whole file in one buffer (USBSID-Pico firmware uses [streaming upload](#streaming-upload) instead):
 
 ```c
 load_sidtune(sidfile, sidfile_size, tuneno);   /* the buffer may be freed right after */
 init_sidplayer();
 start_sidplayer(false);
-while (playing) loop_sidplayer();              /* one frame per call */
+while (usplayer_playing()) loop_sidplayer();   /* one frame per call */
 stop_sidplayer();
 next_subtune(); previous_subtune(); force_socktwo();
 ```
@@ -39,7 +39,7 @@ usplayer_upload_finish_tune(subtune);
 
 | Function | What it does |
 |---|---|
-| `void init_sidplayer(void)` | Boot the machine, relocate the PSID driver, enter it. The slow call, see "Starting a tune is the slow part" below |
+| `void init_sidplayer(void)` | Reset machine, apply recorded KERNAL boot state, relocate PSID driver, enter it. BASIC RSID boots KERNAL and types RUN instead, KERNAL boot alone is about 1.7 s on device |
 | `void start_sidplayer(bool loop)` | Start playing what `init_sidplayer()` prepared |
 | `void loop_sidplayer(void)` | Run one frame and return when it is over |
 | `bool stop_sidplayer(void)` | Stop, silence the SIDs, report that playback is stopped |
@@ -130,7 +130,7 @@ uint16_t usplayer_cia_latch(uint8_t cia, uint8_t timer);
 The firmware does not need to configure the player. It hands over a file it has not looked inside and does not know the chip count or clock. The player reads the tune header, decides and tells the board. Nothing below has to be called for a tune to play correctly.
 
 - **How many SIDs.** Taken from the tune and not clamped to the board. Writes of a three-SID tune to `$d420` and `$d440` are register writes on the same bus, a chip there or not.
-- **The clock.** Applied at load time through `apply_clockrate()` of the firmware, taken by a weak symbol (used if the firmware links it, else a no-op). `usplayer_set_clock_follows_tune(false)` turns this off.
+- **The clock.** Applied at load time through `apply_clockrate()` of firmware. `EMBEDDED` build takes real addresses of `apply_clockrate()`, `cycled_write_operation()`, `cycled_read_operation()`, `reset_sid()`, `reset_sid_registers()` and `time_us_64()`, link fails if one is missing. `usplayer_set_clock_follows_tune(false)` turns this off.
 
 ```c
 void usplayer_set_sid_config(uint8_t numsids, uint8_t sids_socket_one,

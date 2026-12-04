@@ -61,8 +61,8 @@ void (*us_apply_clockrate)(int, bool) = nullptr;
 
 namespace {
 
-/* SID file is at most a 64 KB payload plus header, copied because usbsid.c
- * frees its buffer before init_sidplayer() */
+/* SID file is at most 64 KB payload plus header. Own buffer: uploads fill it packet by packet,
+ * load_sidtune() callers may free theirs, parsed file keeps pointing into it */
 constexpr size_t kMaxTuneBytes = 0x10000 + 0x100;
 
 /* Declaration order is construction order, player needs the machine */

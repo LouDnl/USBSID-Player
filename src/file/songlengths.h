@@ -83,13 +83,15 @@ SongLengths songlengths_lookup(const char * db, size_t db_len, const char * key)
 /**
  * @brief Find the database on a host with a filesystem, return true if found and readable
  *
- * Search order (.md5 and .md are tried at each place):
- *   1. path from the command line
- *   2. $SONGLENGTHS
- *   3. ~/songlengths.md5
- *   4. $HVSCROOT/DOCUMENTS/Songlengths.md5
- *   5. $HVSC_BASE/DOCUMENTS/Songlengths.md5
- *   6. $HVSCDB, may name the file directly
+ * Search order:
+ *   1. path from command line, used as given, no fallback
+ *   2. $SONGLENGTHS, names file
+ *   3. $HVSCROOT, $HVSC_BASE, $HVSC, $HVSC_ROOT
+ *   4. $HOME, $USERPROFILE
+ *   5. common HVSC locations of OS
+ *   6. $HVSCDB, names file
+ * Each directory of 3 to 5 is tried with DOCUMENTS/ and without, as Songlengths or songlengths,
+ * .md5 before .md (macOS system wide path: DOCUMENTS/Songlengths.md5 only)
  *
  * @param wanted Path from the command line or nullptr
  * @param out Buffer for the path that worked

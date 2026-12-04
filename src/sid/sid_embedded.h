@@ -39,7 +39,7 @@
 
 /* The firmware side of the bridge, USBSID-Pico bus functions reached through pointers
  * Weak symbols are ELF only, macOS/Windows builds fail or collide on them
- * Under EMBEDDED these are initialised to the real addresses in sid_embedded.cpp
+ * Under EMBEDDED these are initialised to real addresses in firmware_hooks.cpp
  * Otherwise null and a test assigns them */
 extern "C" {
   extern void (*us_cycled_write)(uint8_t address, uint8_t data, uint16_t cycles);

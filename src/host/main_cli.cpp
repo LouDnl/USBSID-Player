@@ -704,7 +704,7 @@ int main(int argc, char ** argv)
   SoftSidQuality soft_quality = SoftSidQuality::Good;
   /* Opt in, off unless asked for */
   bool soft_stereo = false;
-  /* Percent 0-300, ResidFpSidBackend/OplChip start at 100/50, the cli at 100/100 */
+  /* Percent, 0 and up (negative becomes 0), ResidFpSidBackend/OplChip start at 100/50, cli at 100/100 */
   int soft_sid_volume = 100;
   int soft_fm_volume = 100;
 

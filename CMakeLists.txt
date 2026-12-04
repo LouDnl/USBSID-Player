@@ -49,7 +49,7 @@ message(STATUS "USBSID-Player version: ${US_PLAYER_VERSION}")
 
 ### Target selection, mutually exclusive
 set(DESKTOP 1 CACHE STRING "Build the desktop command line player")
-set(EMBEDDED 0 CACHE STRING "Build for the RP2350 firmware")
+set(EMBEDDED 0 CACHE STRING "Build for RP2040/RP2350 firmware")
 ### Browser player, a sub variant of DESKTOP (same emulation code, other SID backend)
 ### emcmake cmake -S . -B build-web -DWEB=1 or ./build.sh web, which also copies the result for the config tool
 set(WEB 0 CACHE STRING "Build the WebAssembly player")
@@ -357,7 +357,7 @@ else()
 endif()
 
 ### SID backend the C API is compiled against
-### Embedded binds to firmware bus functions via weak symbols, an undefined weak function is not reliably null under wasm-ld
+### Embedded backend reaches firmware bus functions through function pointers (src/sid/firmware_hooks.cpp)
 ### Web leaves it out, desktop takes both (tests use the web ring natively)
 if(${WEB} EQUAL 1)
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_web.cpp)

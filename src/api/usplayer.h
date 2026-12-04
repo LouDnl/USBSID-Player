@@ -51,7 +51,7 @@ extern void (*us_apply_clockrate)(int n_clock, bool suspend_sids);
  *   load_sidtune(buffer, size, subtune);   // buffer may be freed after this
  *   init_sidplayer();
  *   start_sidplayer(false);
- *   while (playing) loop_sidplayer();      // one frame per call
+ *   while (usplayer_playing()) loop_sidplayer(); // one frame per call
  *   stop_sidplayer();
  * ------------------------------------------------------------------------ */
 
@@ -98,7 +98,7 @@ extern void usplayer_upload_finish_tune(char subt);
 /** @brief Finish an upload as SID tune, song counted from one, 0 is the file default */
 extern void usplayer_upload_finish_song(int song);
 
-/** @brief Boot the machine, relocate the driver and enter it (slow) */
+/** @brief Reset machine, apply recorded KERNAL boot state, relocate driver and enter it. BASIC RSID boots KERNAL and types RUN instead (slow) */
 extern void init_sidplayer(void);
 
 /** @brief Begin playing what init_sidplayer() prepared */

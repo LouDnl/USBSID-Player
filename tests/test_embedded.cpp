@@ -5,11 +5,8 @@
  * test_embedded.cpp
  * C API the firmware calls and the backend that talks to the firmware bus
  *
- * Firmware bus functions are stubbed in this file, declared weak in
- * sid_embedded.h, a strong definition wins ~ the real call path is exercised,
- * nothing is mocked in between
- *
- * Cross compiling for the RP2350 is checked by temp/tools/build_embedded.sh
+ * Firmware bus functions are faked in this file and bound to function pointers
+ * of sid_embedded.h ~ real call path is exercised, nothing is mocked in between
  *
  * This file is part of USBSID-Player (https://github.com/LouDnl/USBSID-Player)
  * File author: LouD

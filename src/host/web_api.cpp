@@ -71,7 +71,7 @@ extern "C" {
 /**
  * @brief Record a board clock change request for the page to pass on
  *
- * No board in this process, defined because an undefined weak is not reliably null under wasm
+ * No board in this process, BindWebClock binds this to us_apply_clockrate
  */
 static void web_apply_clockrate(int n_clock, bool suspend_sids)
 {
@@ -83,7 +83,7 @@ static void web_apply_clockrate(int n_clock, bool suspend_sids)
  * @brief Microseconds since the page loaded
  *
  * emscripten_get_now() is performance.now() (ms)
- * Bound below, Mach-O refuses to link an undefined weak time_us_64
+ * BindWebClock binds this to us_time_us_64, clock of usplayer_benchmark()
  */
 static uint64_t web_time_us_64(void)
 {
@@ -673,8 +673,8 @@ int usp_audio_fm_writes(void)
  * cannot balance one against the other
  * Callable any time, the backend remembers it (see ResidFpSidBackend::set_sid_gain(), CLI -rv/--resid-volume)
  *
- * @param percent 100 is unity, 0 silences the SID side, 300 is the CLI's
- *                suggested ceiling (not enforced)
+ * @param percent 100 is unity, 0 silences SID side, negative becomes 0, no upper limit
+ *                (slider of demo.html stops at 300), loud output clips
  */
 void usp_audio_set_sid_volume(int percent)
 {

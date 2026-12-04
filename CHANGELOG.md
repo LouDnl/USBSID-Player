@@ -11,6 +11,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Update the netdevice tests for the single request profile
 * Document the Network SID Device request profile and --overhead
 * Vendor RtMidi 6.0.0 for ASID output that I forgot for 1.5.0
+* Fix stale source comments
 * Fix embedding text in player docs
 
 #### Version: 1.5.0

@@ -371,7 +371,7 @@ web:
 # One archive per platform: a zip for Windows, a tarball elsewhere.
 # REQUIRE_AUDIO=1 refuses to configure when lib/residfp is missing instead of
 # shipping a player with no --output=audio and no --output=wav.
-# The binary has reSIDfp and miniaudio compiled in, so their licences ship
+# Binary has reSIDfp, miniaudio and RtMidi compiled in, their licences ship
 # with it. A MinGW build needs its runtime DLLs beside it or it will not start
 # on a machine without MSYS2, so the ones it links against are copied too.
 # ============================================================================
@@ -399,6 +399,7 @@ web:
       cp README.md LICENSE stage/ 2>/dev/null || true
       cp lib/residfp/COPYING stage/licenses/reSIDfp-COPYING 2>/dev/null || true
       cp lib/miniaudio/LICENSE stage/licenses/miniaudio-LICENSE 2>/dev/null || true
+      cp lib/rtmidi/LICENSE stage/licenses/RtMidi-LICENSE 2>/dev/null || true
       ls -l stage
       (cd stage && tar -czf "../usbsid-${ASSET}.tar.gz" ./*)
       ls -l "usbsid-${ASSET}.tar.gz"
@@ -459,6 +460,7 @@ release:windows:
       cp README.md LICENSE stage/ 2>/dev/null || true
       cp lib/residfp/COPYING stage/licenses/reSIDfp-COPYING 2>/dev/null || true
       cp lib/miniaudio/LICENSE stage/licenses/miniaudio-LICENSE 2>/dev/null || true
+      cp lib/rtmidi/LICENSE stage/licenses/RtMidi-LICENSE 2>/dev/null || true
       ldd "$SRC" | awk '/ucrt64/ {print $3}' | while read -r dll; do
         if [ -f "$dll" ]; then cp "$dll" stage/; fi
       done

@@ -109,12 +109,13 @@ jobs:
           mkdir -p stage
           cp "$SRC" stage/
           cp repo/README.md repo/LICENSE stage/ 2>/dev/null || true
-          # The binary has reSIDfp and miniaudio compiled into it, so their
+          # Binary has reSIDfp, miniaudio and RtMidi compiled in, their
           # licences ship with it. reSIDfp is GPLv2, the same as this project,
           # and its COPYING has to travel with a binary that contains it.
           mkdir -p stage/licenses
           cp repo/lib/residfp/COPYING stage/licenses/reSIDfp-COPYING 2>/dev/null || true
           cp repo/lib/miniaudio/LICENSE stage/licenses/miniaudio-LICENSE 2>/dev/null || true
+          cp repo/lib/rtmidi/LICENSE stage/licenses/RtMidi-LICENSE 2>/dev/null || true
 
           # A MinGW build needs its runtime beside it or it will not start on a
           # machine without MSYS2. Take whatever it actually links against.

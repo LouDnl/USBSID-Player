@@ -13,6 +13,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Vendor RtMidi 6.0.0 for ASID output that I forgot for 1.5.0
 * Fix stale source comments
 * Fix embedding text in player docs
+* Fix use after free when session output changes
 
 #### Version: 1.5.0
 * Rename CLI player binary usbsid to usplayer

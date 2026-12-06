@@ -380,6 +380,8 @@ void usage(const char * argv0)
     "  --mirror          also play socket one on socket two (--output=usbsid,\n"
     "                    one board, each socket holds at least as many SIDs as\n"
     "                    tune uses; not with -fa or -ss; FM/OPL not mirrored)\n"
+    "                    Doubles SID writes: play speed of write heavy tunes\n"
+    "                    such as HBFS and justinblue varies, likely slow\n"
     "  -fa XX            force everything to physical base $XX (hex)\n"
     "  -ss, --select-sids SPEC\n"
     "                    play only these of the tune's SIDs, on the\n"

@@ -126,6 +126,8 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
   --mirror          also play socket one on socket two (--output=usbsid,
                     one board, each socket holds at least as many SIDs as
                     tune uses; not with -fa or -ss; FM/OPL not mirrored)
+                    Doubles SID writes: play speed of write heavy tunes
+                    such as HBFS and justinblue varies, likely slow
   -fa XX            force everything to physical base $XX (hex)
   -ss, --select-sids SPEC
                     play only these of the tune's SIDs, on the

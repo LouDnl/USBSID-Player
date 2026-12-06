@@ -72,7 +72,11 @@ void Session::set_sink(std::unique_ptr<SessionSink> sink)
 {
   stop();
   std::lock_guard<std::mutex> lk(lock_);
-  if (sink_) sink_->detach(*machine_);
+  if (sink_) {
+    sink_->detach(*machine_);
+    /* Machine must not keep backend of a sink about to be destroyed */
+    machine_->set_sid_backend(seek_backend());
+  }
   sink_ = std::move(sink);
   update_status();
 }

@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "session.h"
+#include "session_audio.h"  /* inline model choice only, no audio device */
 #include "test_common.h"
 #include "tests.h"
 
@@ -204,6 +205,25 @@ int test_program_without_roms(void)
   return 0;
 }
 
+int test_soft_sid_model(void)
+{
+  const SidModel headers[] = {
+    SidModel::Unknown, SidModel::Mos6581, SidModel::Mos8580, SidModel::Any,
+  };
+  for (const SidModel header : headers) {
+    const SoftSidModel follow = (header == SidModel::Mos8580)
+                              ? SoftSidModel::Csg8580 : SoftSidModel::Mos6581;
+    US_CHECK(pick_soft_sid_model(SoftSidModelChoice::Auto, header) == follow,
+             "auto picks 8580 for 8580 header only");
+    US_CHECK(pick_soft_sid_model(SoftSidModelChoice::Mos6581, header) == SoftSidModel::Mos6581,
+             "forced 6581 ignores header");
+    US_CHECK(pick_soft_sid_model(SoftSidModelChoice::Csg8580, header) == SoftSidModel::Csg8580,
+             "forced 8580 ignores header");
+  }
+  US_CHECK(AudioSinkOptions{}.model == SoftSidModelChoice::Auto, "auto is default");
+  return 0;
+}
+
 } /* namespace */
 
 int us_test_session(void)
@@ -214,6 +234,7 @@ int us_test_session(void)
   test_song_end_and_advance();
   test_paced_controls();
   test_program_without_roms();
+  test_soft_sid_model();
 
   US_TEST_END("session");
 }

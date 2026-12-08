@@ -38,11 +38,28 @@
 
 namespace usbsid {
 
+/** @brief Chip model wanted by user, Auto follows tune header */
+enum class SoftSidModelChoice : uint8_t { Auto, Mos6581, Csg8580 };
+
+/**
+ * @brief Chip model to synthesise, for all chips
+ *
+ * @param choice  forced model, or Auto: 8580 only for 8580 header, else 6581
+ * @param header  model of tune header, Unknown for programs
+ */
+inline SoftSidModel pick_soft_sid_model(SoftSidModelChoice choice, SidModel header)
+{
+  if (choice == SoftSidModelChoice::Mos6581) return SoftSidModel::Mos6581;
+  if (choice == SoftSidModelChoice::Csg8580) return SoftSidModel::Csg8580;
+  return (header == SidModel::Mos8580) ? SoftSidModel::Csg8580 : SoftSidModel::Mos6581;
+}
+
 /** @brief Software synthesis settings for AudioSessionSink */
 struct AudioSinkOptions {
   unsigned rate = 48000;                 /* asked of the device, it may differ */
   bool stereo = false;                   /* pan multi-SID tunes per the v5 hint */
   SoftSidQuality quality = SoftSidQuality::Good;
+  SoftSidModelChoice model = SoftSidModelChoice::Auto;
   int sid_volume = 100;                  /* percent, 0-300 */
   int fm_volume = 100;                   /* percent, 0-300 */
   unsigned buffer_ms = 120;              /* ring between emulation and device */

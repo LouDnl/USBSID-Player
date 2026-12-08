@@ -88,9 +88,9 @@ bool AudioSessionSink::attach(Machine & machine)
 
 bool AudioSessionSink::prepare(Machine & machine, const SidFile * tune)
 {
-  /* Model and chip count from the file, a program gets two chips (as the command line) */
-  const SoftSidModel model = (tune != nullptr && tune->sid_model == SidModel::Mos8580)
-                           ? SoftSidModel::Csg8580 : SoftSidModel::Mos6581;
+  /* Chip count and Auto model from file, programs get two chips (as command line) */
+  const SoftSidModel model = pick_soft_sid_model(
+    options_.model, (tune != nullptr) ? tune->sid_model : SidModel::Unknown);
   const uint8_t chips = static_cast<uint8_t>((tune != nullptr) ? tune->sid_count : 2);
   const uint32_t clock_hz = machine.vic().timing().clock_hz;
 

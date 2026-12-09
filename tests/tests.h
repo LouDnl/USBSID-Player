@@ -49,9 +49,15 @@ int us_test_netdevice(void);
 int us_test_asid(void);
 int us_test_onboard(void);
 int us_test_vdrive(void);
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+#if (defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE) || (defined(US_C64_DISPLAY) && US_C64_DISPLAY)
 int us_test_screen_text(void);
+#endif
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
 int us_test_sidemu_update(void);
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+int us_test_c64_view(void);
+int us_test_midi_in(void);
 #endif
 
 /* Standalone main, defined by each test source under US_TEST_STANDALONE */

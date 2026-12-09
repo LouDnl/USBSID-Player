@@ -61,9 +61,15 @@ const TestEntry kTests[] = {
   { "asid", us_test_asid },
   { "onboard", us_test_onboard },
   { "vdrive", us_test_vdrive },
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+#if (defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE) || (defined(US_C64_DISPLAY) && US_C64_DISPLAY)
   { "screen_text", us_test_screen_text },
+#endif
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   { "sidemu_update", us_test_sidemu_update },
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  { "c64_view", us_test_c64_view },
+  { "midi_in", us_test_midi_in },
 #endif
 };
 

@@ -152,6 +152,27 @@ inline int console_key(void)
 #endif
 }
 
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+/**
+ * @brief Read raw input byte, kNoKey if none, never waits
+ *
+ * No folding: escape sequences and Windows two byte keys (prefix 0 or 224)
+ * come byte by byte
+ */
+inline int console_byte(void)
+{
+#if defined(_WIN32)
+  if (!_kbhit()) return kNoKey;
+  return _getch() & 0xff;
+#else
+  if (!console_raw()) return kNoKey;
+  unsigned char c = 0;
+  if (read(STDIN_FILENO, &c, 1) != 1) return kNoKey;
+  return static_cast<int>(c);
+#endif
+}
+#endif
+
 } /* namespace usbsid */
 
 #endif /* _US_HOST_CONSOLE_H_ */

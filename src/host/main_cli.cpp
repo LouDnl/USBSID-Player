@@ -61,6 +61,14 @@
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
 #include "sidemu_update.h"
 #endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#include "c64_view.h"
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY && US_HAVE_RTMIDI
+#include <memory>
+#include "cart/MC68B50.h"
+#include "midi_in.h"
+#endif
 
 /* Set by CMakeLists.txt from .version */
 #ifndef US_PLAYER_VERSION
@@ -77,6 +85,9 @@ void on_signal(int)
 {
   /* Restore the terminal first, destructors do not run in a handler */
   console_restore();
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  live_view_signal_restore();
+#endif
   g_stop = 1;
 }
 
@@ -417,6 +428,31 @@ void usage(const char * argv0)
     "  -nsl, --no-songlengths\n"
     "                    ignore it even when one is found\n"
     "\n"
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    "  C64 screen:\n"
+    "  --display         live C64 text screen with debug footer, needs\n"
+    "                    terminal on stdin and stdout; with -n or -o wav\n"
+    "                    runs in real time. Tab toggles player keys and\n"
+    "                    C64 keyboard, Ctrl-C quits in both\n"
+    "  --display-fps N   redraw limit of --display, default 20\n"
+    "  --display-dump FILE\n"
+    "                    write C64 text screen to FILE at exit, - for stdout\n"
+    "  --display-at N    write it at frame N instead of at exit\n"
+    "  --display-ansi    dump with 24-bit colors and border (default plain)\n"
+    "  --type TEXT       type TEXT into C64 after program start; \\n or \\r\n"
+    "                    for RETURN, \\\\ for backslash\n"
+    "  --expect TEXT     exit 0 once TEXT shows on screen, checked after\n"
+    "                    --type text is typed; exit 1 if -t limit, song end\n"
+    "                    or Ctrl-C comes first. Case sensitive, uppercase in\n"
+    "                    default charset\n"
+#if US_HAVE_RTMIDI
+    "  --midi-in PORT    host MIDI input into emulated Datel MIDI cartridge\n"
+    "                    (MC68B50 ACIA on IO1: status $DE06, data $DE07);\n"
+    "                    PORT is index or part of name, list shows ports.\n"
+    "                    With or without --display, runs in real time\n"
+#endif
+    "\n"
+#endif
     "  logging, to stdout, same switches as old player:\n"
     "  -srw              SID reads and writes\n"
     "  -sidr / -sidw     SID reads or SID writes only\n"
@@ -727,6 +763,18 @@ int main(int argc, char ** argv)
   std::string sidemu_files;           /* --sidemu-files LIST, hidden: comma separated PRG names */
   bool sidemu_sync = false;           /* --sidemu-sync, hidden: blocking cycled writes, no ring */
 #endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  const char * display_dump_path = nullptr; /* --display-dump FILE, - for stdout */
+  long long display_at = 0;                 /* --display-at N, 0: dump at exit */
+  bool display_ansi = false;                /* --display-ansi */
+  const char * type_text = nullptr;         /* --type TEXT */
+  const char * expect_text = nullptr;       /* --expect TEXT */
+  bool display_live = false;                /* --display */
+  long display_fps = 0;                     /* --display-fps N, 0: default */
+#if US_HAVE_RTMIDI
+  const char * midi_in_spec = nullptr;      /* --midi-in PORT or list */
+#endif
+#endif
   bool list_boards = false;
   bool onboard_out = false;     /* -o onboard */
   bool onboard_detach = false;
@@ -770,6 +818,27 @@ int main(int argc, char ** argv)
     else if (!strcmp(a, "--sidemu-files") && i + 1 < argc) sidemu_files = argv[++i];
     else if (!strcmp(a, "--sidemu-trace")) sidemu_trace = true;
     else if (!strcmp(a, "--sidemu-settle") && i + 1 < argc) sidemu_settle = atoi(argv[++i]);
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    else if (!strcmp(a, "--display-dump") && i + 1 < argc) display_dump_path = argv[++i];
+    else if (!strcmp(a, "--display-at") && i + 1 < argc) {
+      display_at = atoll(argv[++i]);
+      if (display_at < 1) { printf("--display-at needs frame number 1 or above\n"); return 2; }
+    }
+    else if (!strcmp(a, "--display-ansi")) display_ansi = true;
+    else if (!strcmp(a, "--type") && i + 1 < argc) type_text = argv[++i];
+    else if (!strcmp(a, "--expect") && i + 1 < argc) expect_text = argv[++i];
+    else if (!strcmp(a, "--display")) display_live = true;
+    else if (!strcmp(a, "--display-fps") && i + 1 < argc) {
+      display_fps = atol(argv[++i]);
+      if (display_fps < 1 || display_fps > 1000) {
+        printf("--display-fps needs value from 1 to 1000\n");
+        return 2;
+      }
+    }
+#if US_HAVE_RTMIDI
+    else if (!strcmp(a, "--midi-in") && i + 1 < argc) midi_in_spec = argv[++i];
+#endif
 #endif
     else if (!strcmp(a, "-rr")) real_reads = true;
     else if (!strcmp(a, "--mirror")) mirror_sockets = true;
@@ -909,6 +978,65 @@ int main(int argc, char ** argv)
       return 2;
     }
   }
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  /* Require playback loop machine for screen options */
+  if ((display_at > 0 || display_ansi) && display_dump_path == nullptr) {
+    printf("--display-at and --display-ansi need --display-dump\n");
+    return 2;
+  }
+  if (display_dump_path != nullptr || type_text != nullptr || expect_text != nullptr ||
+      display_live) {
+    const char * refused = nullptr;
+    if (onboard_out) refused = "-o onboard";
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+    else if (sidemu_dir != nullptr) refused = "--sidemu-update";
+#endif
+    if (refused != nullptr) {
+      printf("%s cannot be used with --display, --display-dump, --type or --expect\n", refused);
+      return 2;
+    }
+  }
+  if (display_fps > 0 && !display_live) {
+    printf("--display-fps needs --display\n");
+    return 2;
+  }
+#if US_HAVE_RTMIDI
+  /* Port picked before tune load, opened right before playback loop */
+  int midi_in_port = -1;
+  if (midi_in_spec != nullptr) {
+    if (!strcmp(midi_in_spec, "list")) { MidiIn::list_ports(); return 0; }
+    const char * refused = nullptr;
+    if (onboard_out) refused = "-o onboard";
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+    else if (sidemu_dir != nullptr) refused = "--sidemu-update";
+#endif
+    if (refused != nullptr) {
+      printf("%s cannot be used with --midi-in\n", refused);
+      return 2;
+    }
+    midi_in_port = midi_port_match(MidiIn::port_names(), midi_in_spec);
+    if (midi_in_port < 0) {
+      printf("--midi-in %s: no such MIDI input port, see --midi-in list\n", midi_in_spec);
+      return 2;
+    }
+  }
+#endif
+  if (display_live) {
+    /* Log lines and mid run stdout dump would land on alternate screen */
+    if (us_log.any()) {
+      printf("logging switches cannot be used with --display\n");
+      return 2;
+    }
+    if (display_at > 0 && !strcmp(display_dump_path, "-")) {
+      printf("--display-at with --display-dump - cannot be used with --display\n");
+      return 2;
+    }
+    if (!LiveView::terminal_ok()) {
+      printf("--display needs terminal on stdin and stdout\n");
+      return 2;
+    }
+  }
+#endif
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   /* Run hidden SIDEmu firmware update PRGs against real board, then exit
    * Self contained: leave normal playback below untouched */
@@ -1595,7 +1723,58 @@ int main(int argc, char ** argv)
   RawConsole console;
   const bool keys = RawConsole::interactive();
   /* Status line and log lines cannot share a terminal, logs win */
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  /* Live view replaces status line, its messages go to footer */
+  const bool status_line = keys && !us_log.timers && !us_log.memstate && !display_live;
+  /* -n and -o wav run flat out, live view wants real time; board and audio ring pace already */
+#if US_HAVE_RTMIDI
+  /* MIDI input comes in real time, emulation follows it like live view */
+  const bool display_pace = display_pacer_on(display_live || midi_in_port >= 0, !no_device,
+                                             output == OutputMode::Audio);
+#else
+  const bool display_pace = display_pacer_on(display_live, !no_device,
+                                             output == OutputMode::Audio);
+#endif
+  LiveView live_view(display_fps > 0 ? static_cast<unsigned>(display_fps) : kDisplayFpsDefault);
+  uint64_t display_late = 0;  /* paced frames that came late, footer */
+  /* Message to footer while view runs, else on its own line */
+  const auto view_message = [&](const char * label, const char * text) -> bool {
+    if (!live_view.active()) return false;
+    live_view.set_message(std::string(label) + " : " + text);
+    return true;
+  };
+  /* Tab with live view open: every key byte goes to C64 until Tab again */
+  bool c64_keys = false;
+  KeyDecoder key_decoder;
+  std::vector<TermKey> key_events;
+  KeyBacklog key_backlog;     /* keys beyond the 32 entry queue, fed as it drains */
+  uint64_t keys_dropped_shown = 0;
+  /* Feed backlog to keyboard queue; once drained, say so if the cap was hit */
+  const auto key_backlog_pump = [&]() {
+    key_backlog.pump(machine.keyboard());
+    if (key_backlog.size() == 0 && key_backlog.dropped() != keys_dropped_shown) {
+      keys_dropped_shown = key_backlog.dropped();
+      const std::string msg = std::to_string(keys_dropped_shown) + " dropped, backlog full";
+      view_message("keys", msg.c_str());
+    }
+  };
+  /* Apply decoded keys, stop at toggle: later bytes belong to player hotkeys */
+  const auto c64_key_events = [&]() {
+    for (const TermKey & e : key_events) {
+      if (e.kind == TermKey::Toggle) {
+        c64_keys = false;
+        key_decoder.reset();
+        view_message("keys", "player hotkeys");
+        return;
+      }
+      if (e.kind == TermKey::Quit) { g_stop = 1; return; }
+      key_backlog.push(e.pos);
+      key_backlog_pump();
+    }
+  };
+#else
   const bool status_line = keys && !us_log.timers && !us_log.memstate;
+#endif
 
   /* Require open board of PCB v1.3 or newer for mono/stereo switch */
   bool stereo_key = false;
@@ -1728,6 +1907,9 @@ int main(int argc, char ** argv)
     song_frame0 = frame;
     disp_anchor(0);
     if (!no_device) pacer.rebase(frame);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    else if (display_pace) pacer.rebase(frame);
+#endif
     if (paused) {
       paused = false;
       player.pause(false);
@@ -1775,9 +1957,65 @@ int main(int argc, char ** argv)
   };
 
   bool net_lost = false; /* the Network SID Device went away: exit status 1 */
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  TypeFeeder type_feeder(type_unescape(type_text));
+  bool expect_hit = false;
+  bool display_at_done = false;
+  bool display_dump_failed = false;  /* dump file not written: exit status 1 */
+#endif
   bool audio_wall = false;    /* audio device stalled: paced on the wall clock */
   uint64_t audio_dropped = 0; /* samples dropped while the device stalled */
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY && US_HAVE_RTMIDI
+  /* --midi-in: Datel MIDI cartridge on IO1, fed from host port; queue outlives port, ACIA dies first */
+  MidiRxQueue midi_queue;
+  MidiIn midi_in;
+  std::unique_ptr<MC68B50> midi_acia;
+  uint64_t midi_dropped_shown = 0;
+  if (midi_in_port >= 0) {
+    midi_acia.reset(new MC68B50(machine.bus()));
+    midi_acia->set_rx_queue(&midi_queue);
+    machine.mmu().attach_io1(midi_acia.get());
+    if (!midi_in.open(midi_in_port, midi_queue)) {
+      printf("  midi     : cannot open input port %d\n", midi_in_port);
+      return 1;
+    }
+    printf("  midi     : in %s\n", midi_in.name().c_str());
+    for (uint8_t c = 0; c < kMaxSids; c++) {
+      if ((sid_config.base[c] & 0xff00) == 0xde00)
+        printf("  midi     : SID at $%04x is behind ACIA on IO1\n", sid_config.base[c]);
+    }
+    if (display_pace && !display_live) pacer.rebase(frame);
+  }
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (display_live) {
+    /* Load and prints since pacer.start() do not count as late */
+    if (display_pace) pacer.rebase(frame);
+    if (!live_view.open()) printf("  display  : cannot open live view\n");
+  }
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY && US_HAVE_RTMIDI
+  if (midi_acia) view_message("midi", ("in " + midi_in.name()).c_str());
+#endif
   while (!g_stop && !limit_reached()) {
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    if (keys && c64_keys) {
+      /* Drain bytes; Esc without follow up for one loop pass is RUN/STOP */
+      bool got = false;
+      int b;
+      while (c64_keys && !g_stop && (b = console_byte()) != kNoKey) {
+        got = true;
+        key_events.clear();
+        key_decoder.feed(static_cast<uint8_t>(b), key_events);
+        c64_key_events();
+      }
+      if (c64_keys && !got && key_decoder.pending()) {
+        key_events.clear();
+        key_decoder.flush(key_events);
+        c64_key_events();
+      }
+    } else
+#endif
     if (keys) {
       const int k = console_key();
       switch (k) {
@@ -1785,6 +2023,9 @@ int main(int argc, char ** argv)
           disp_frames(); /* freeze or resume from what is shown at the moment */
           paused = !paused;
           if (!paused) disp_anchor(disp_last);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+          if (!paused && display_pace) pacer.rebase(frame);
+#endif
           player.pause(paused);
           if (paused) silence(); else restore_registers();
           break;
@@ -1817,6 +2058,9 @@ int main(int argc, char ** argv)
               pacer.rebase(frame);
               restore_registers();
             }
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+            else if (display_pace) pacer.rebase(frame);
+#endif
           }
           break;
         /* Mute a voice of the selected chip, digits address a voice, c moves between chips */
@@ -1854,6 +2098,9 @@ int main(int argc, char ** argv)
             else                      msg = after ? "stereo" : "mono";
           }
           /* Overwrite status line, later status print repaints it */
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+          if (!view_message("audio", msg))
+#endif
           printf("\r  audio    : %s\033[K\n", msg);
           break;
         }
@@ -1864,11 +2111,22 @@ int main(int argc, char ** argv)
           SidConfig & cfg = machine.sid().config();
           cfg.force_socket_two = !cfg.force_socket_two;
           restore_all_chips();
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+          if (!view_message("socket", cfg.force_socket_two ? "two" : "one"))
+#endif
           printf("\r  socket   : %s\033[K\n", cfg.force_socket_two ? "two" : "one");
           break;
         }
         case 's': g_stop = 1; break;
         case 'q': case 27: g_stop = 1; break;
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+        case '\t':
+          if (!live_view.active()) break;
+          c64_keys = true;
+          key_decoder.reset();
+          view_message("keys", "c64 keyboard, Tab returns");
+          break;
+#endif
         default: break;
       }
     }
@@ -1877,6 +2135,18 @@ int main(int argc, char ** argv)
       /* Sleep, there is no pacer without a device */
       if (!no_device && output != OutputMode::NetDevice) pacer.wait_for_frame(frame);
       else std::this_thread::sleep_for(std::chrono::milliseconds(10));
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+      if (display_live) {
+        ViewInfo info;
+        info.frame = frame;
+        info.state = "||";
+        info.late = display_late;
+        info.keys = c64_keys ? "c64" : "player";
+        info.keys_queued = key_backlog.size();
+        info.keys_dropped = key_backlog.dropped();
+        live_view.draw(machine, info);
+      }
+#endif
       if (status_line) {
         const uint64_t shown = disp_frames();
         const uint32_t song_ms = song_length_ms(lengths, player.tune(), player.song(), use_songlengths);
@@ -1897,6 +2167,19 @@ int main(int argc, char ** argv)
 
     player.run_frame();
     ++frame;
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY && US_HAVE_RTMIDI
+    /* Frame boundary drain for IRQ driven programs, poll loops pull on $de06 reads */
+    if (midi_acia) {
+      midi_acia->emulate();
+      if ((frame % 25) == 0 && midi_queue.dropped() != midi_dropped_shown) {
+        midi_dropped_shown = midi_queue.dropped();
+        const std::string msg = std::to_string(midi_dropped_shown) + " dropped, queue full";
+        if (!view_message("midi", msg.c_str()))
+          printf("%s  midi     : %s\033[K\n", status_line ? "\r" : "", msg.c_str());
+      }
+    }
+#endif
 
 #if US_HAVE_RTMIDI
     /* Init sets the CIA timer, play rate is read from CIA1 over the first frames, environment message is only resent on a multiplier change */
@@ -1940,6 +2223,36 @@ int main(int argc, char ** argv)
       }
     }
 
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    /* Queue --type keys as queue frees up, dump at --display-at, check --expect after typing */
+    type_feeder.feed(machine.keyboard());
+    key_backlog_pump();
+    if (display_at > 0 && frame == static_cast<uint64_t>(display_at)) {
+      if (status_line) printf("\n");
+      if (!display_dump(machine, display_dump_path, display_ansi)) {
+        display_dump_failed = true;
+        if (!view_message("display", "cannot write --display-dump file"))
+          fprintf(stderr, "  display  : cannot write %s\n", display_dump_path);
+      }
+      display_at_done = true;
+    }
+    if (expect_text != nullptr && type_feeder.done() && !player.typing() &&
+        screen_contains(machine, expect_text)) {
+      expect_hit = true;
+      break;
+    }
+    if (display_live) {
+      ViewInfo info;
+      info.frame = frame;
+      info.state = fast ? ">>" : " >";
+      info.late = display_late;
+      info.keys = c64_keys ? "c64" : "player";
+      info.keys_queued = key_backlog.size();
+      info.keys_dropped = key_backlog.dropped();
+      live_view.draw(machine, info);
+    }
+#endif
+
     if (status_line && status_due()) print_status();
 
     if (US_UNLIKELY(us_log.timers)) {
@@ -1977,8 +2290,14 @@ int main(int argc, char ** argv)
             song_frame0 = frame;
             disp_anchor(0);
             if (!no_device) pacer.rebase(frame);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+            else if (display_pace) pacer.rebase(frame);
+#endif
           } else {
             if (status_line) print_status();
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+            live_view.close(); /* message belongs on main screen */
+#endif
             printf("\r  done     %s, %s        \n",
                    play_time(disp_frames(), pacer.frame_rate()),
                    single ? "the song has played out" : "the last song has played out");
@@ -1990,6 +2309,12 @@ int main(int argc, char ** argv)
 
     /* Not while seeking */
     if (!no_device && !fast) pace(frame);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    /* Pacer directly, pace() would take network server branch */
+    else if (display_pace && !fast) pacer.wait_for_frame(frame);
+    if (display_live && !fast && (display_pace || !no_device) && pacer.lag_us() > 0)
+      ++display_late;
+#endif
 
     /* Stalled audio device holds nothing back, pace on the wall clock while stalled */
     if (output == OutputMode::Audio && !fast) {
@@ -2003,6 +2328,9 @@ int main(int argc, char ** argv)
     /* Dead server is noticed by the backend and writes are dropped, exit when it is gone, no reconnect */
     if (output == OutputMode::NetDevice && !net.is_connected()) {
       if (status_line) printf("\n");
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+      live_view.close(); /* message belongs on main screen */
+#endif
       printf("  device   : connection to %s:%d lost\n", net_host, net_port);
       net_lost = true;
       break;
@@ -2010,6 +2338,9 @@ int main(int argc, char ** argv)
 #endif
   }
 
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  live_view.close();
+#endif
   player.stop();
   if (status_line) print_status(); /* last status shows the final shown time */
   printf("\n  stopped after %llu frames\n",
@@ -2047,12 +2378,41 @@ int main(int argc, char ** argv)
     delete trace;
   }
 
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY && US_HAVE_RTMIDI
+  if (midi_acia) {
+    printf("  midi     : %llu bytes in, %llu dropped, %zu unread\n",
+           static_cast<unsigned long long>(midi_queue.received()),
+           static_cast<unsigned long long>(midi_queue.dropped()), midi_queue.size());
+  }
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (type_feeder.skipped() > 0)
+    printf("  type     : %zu characters without C64 key skipped\n", type_feeder.skipped());
+  if (expect_text != nullptr) {
+    if (expect_hit) printf("  expect   : \"%s\" seen at frame %llu\n", expect_text,
+                           static_cast<unsigned long long>(frame));
+    else            printf("  expect   : \"%s\" not seen\n", expect_text);
+  }
+  if (display_dump_path != nullptr) {
+    if (display_at > 0 && !display_at_done) {
+      fprintf(stderr, "  display  : frame %lld not reached, no dump\n", display_at);
+    } else if (display_at == 0 && !display_dump(machine, display_dump_path, display_ansi)) {
+      display_dump_failed = true;
+      fprintf(stderr, "  display  : cannot write %s\n", display_dump_path);
+    }
+  }
+#endif
+
   usb.close();
 #if US_HAVE_RTMIDI
   asid.asid_close();
 #endif
 #if US_HAVE_NETDEVICE
   net.disconnect();
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (expect_text != nullptr && !expect_hit) return 1;
+  if (display_dump_failed) return 1;
 #endif
   return net_lost ? 1 : 0;
 }

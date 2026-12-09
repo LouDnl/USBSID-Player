@@ -8,6 +8,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Add SID model choice to audio session sink
 * Add uploaded program support to the embedded C64 app runner
 * Add C64 screen view and host MIDI input to the command line player
+* Add C64_DISPLAY build option for the command line player
 * Fix netdevice option issues and document server limits
 * Swap sockets with -f and add live mono/stereo and swap keys
 * Use one request profile for every Network SID Device server 

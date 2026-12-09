@@ -85,6 +85,15 @@ else()
   set(US_SIDEMU_UPDATE 0)
 endif()
 
+### C64 screen view (--display-*, --type, --expect), command line player only
+set(C64_DISPLAY 0 CACHE STRING "Build C64 screen view (CLI only)")
+### Accept 1 or ON, pass 0 or 1 to compiler
+if(C64_DISPLAY)
+  set(US_C64_DISPLAY 1)
+else()
+  set(US_C64_DISPLAY 0)
+endif()
+
 if(${WEB} EQUAL 1)
   set(DESKTOP 1)
   set(EMBEDDED 0)
@@ -97,6 +106,10 @@ endif()
 
 if(US_SIDEMU_UPDATE AND (${WEB} EQUAL 1 OR ${EMBEDDED} EQUAL 1))
   message(FATAL_ERROR "SIDEMU_UPDATE=1 is for command line player only, not WEB or EMBEDDED! Exiting...")
+endif()
+
+if(US_C64_DISPLAY AND (${WEB} EQUAL 1 OR ${EMBEDDED} EQUAL 1))
+  message(FATAL_ERROR "C64_DISPLAY=1 is for command line player only, not WEB or EMBEDDED! Exiting...")
 endif()
 
 if(${EMBED_ROMS} EQUAL 0 AND ${EMBEDDED} EQUAL 1)
@@ -150,6 +163,7 @@ set(US_COMPILE_DEFS
   US_PROFILE=${PROFILE}
   US_EMBED_ROMS=${EMBED_ROMS}
   US_SIDEMU_UPDATE=${US_SIDEMU_UPDATE}
+  US_C64_DISPLAY=${US_C64_DISPLAY}
 )
 
 ### reSIDfp, vendored in lib/residfp from the libsidplayfp release tarball
@@ -411,11 +425,21 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   list(APPEND US_CORE_INCLUDE_DIRS ${CMAKE_CURRENT_LIST_DIR}/src/host)
 endif()
 
+### Add screen grab sources, shared by SIDEmu firmware update and C64 screen view
+if(US_SIDEMU_UPDATE OR US_C64_DISPLAY)
+  list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/util/screen_text.cpp)
+endif()
+
 ### Add SIDEmu firmware update sources, see SIDEMU_UPDATE above
 if(US_SIDEMU_UPDATE)
-  list(APPEND US_CORE_SOURCES
-    ${CMAKE_CURRENT_LIST_DIR}/src/util/screen_text.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/src/host/sidemu_update.cpp)
+  list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/sidemu_update.cpp)
+endif()
+
+### Add C64 screen view sources, see C64_DISPLAY above
+if(US_C64_DISPLAY)
+  list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/c64_view.cpp)
+  ### Datel MIDI cartridge ACIA for --midi-in, host receive path has no RtMidi dependency
+  list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/cart/MC68B50.cpp)
 endif()
 
 add_library(usbsidcore STATIC ${US_CORE_SOURCES})
@@ -577,6 +601,10 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   if(US_HAVE_RTMIDI)
     list(APPEND US_RTMIDI_SOURCES
       ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_asid.cpp)
+    ### --midi-in, C64 screen builds only
+    if(US_C64_DISPLAY)
+      list(APPEND US_RTMIDI_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/midi_in.cpp)
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
       pkg_check_modules(alsa REQUIRED IMPORTED_TARGET alsa)
       list(APPEND US_LINK_LIBS PkgConfig::alsa)
@@ -761,8 +789,14 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
 
   set(US_TEST_NAMES bus ram cpu mmu cia vic sid player embedded prg keyboard web roms session)
   list(APPEND US_TEST_NAMES netdevice asid onboard vdrive)
+  if(US_SIDEMU_UPDATE OR US_C64_DISPLAY)
+    list(APPEND US_TEST_NAMES screen_text)
+  endif()
   if(US_SIDEMU_UPDATE)
-    list(APPEND US_TEST_NAMES screen_text sidemu_update)
+    list(APPEND US_TEST_NAMES sidemu_update)
+  endif()
+  if(US_C64_DISPLAY)
+    list(APPEND US_TEST_NAMES c64_view midi_in)
   endif()
 
   set(US_TEST_SOURCES "")

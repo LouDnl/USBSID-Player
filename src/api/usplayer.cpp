@@ -218,6 +218,11 @@ bool usplayer_upload_feed(const uint8_t * buf, size_t len)
   return n == len;
 }
 
+void usplayer_upload_trim(size_t len, size_t max_cut)
+{
+  if (len < g_tune_size && g_tune_size - len < max_cut) g_tune_size = len;
+}
+
 void usplayer_upload_finish_tune(char subt)
 {
   irq_reset();
@@ -263,18 +268,18 @@ void usplayer_upload_finish_song(int song)
  *
  * No separate init step, boot, load and RUN all happen in this call (slow), loop is ignored
  */
-void usplayer_upload_finish_prg(bool loop)
+bool usplayer_upload_finish_prg(bool loop)
 {
   irq_reset();
   (void)loop;
   g_is_prg = true;
   g_prepared = false;
 
-  if (g_tune_size < 3) return;
+  if (g_tune_size < 3) return false;
 
   if (!g_player.load_prg(g_tune_bytes, g_tune_size)) {
     g_tune_size = 0;
-    return;
+    return false;
   }
 
   g_backend.reset_hardware();
@@ -288,6 +293,7 @@ void usplayer_upload_finish_prg(bool loop)
   g_prepared = g_player.init_prg();
   /* No separate start call for a program, pacer starts after init */
   g_backend.set_pacing(true);
+  return g_prepared;
 }
 
 void load_sidtune(uint8_t * sidfile, int sidfilesize, char subt)

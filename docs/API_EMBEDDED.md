@@ -30,7 +30,8 @@ usplayer_upload_finish_tune(subtune);
 |---|---|
 | `void usplayer_upload_start(void)` | Reset the upload buffer, call once before the first packet |
 | `bool usplayer_upload_feed(const uint8_t * buf, size_t len)` | Append a packet, returns `false` when the buffer is full. Further bytes are dropped like with an oversized buffer in `load_sidtune()`/`load_prg()` |
-| `void usplayer_upload_finish_prg(bool loop)` | Finish an upload as PRG, same tail as `load_prg()` |
+| `bool usplayer_upload_finish_prg(bool loop)` | Finish an upload as PRG, same tail as `load_prg()`, false if nothing started |
+| `void usplayer_upload_trim(size_t len, size_t max_cut)` | Cut upload buffer back to `len` bytes if fewer than `max_cut` bytes are cut |
 | `void usplayer_upload_finish_tune(char subt)` | Finish an upload as SID tune, same tail as `load_sidtune()` |
 
 `load_sidtune()`/`load_prg()` work as before when you have the whole file in memory. They use these three functions underneath.

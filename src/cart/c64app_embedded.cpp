@@ -70,7 +70,34 @@ const C64App kApps[C64APP_COUNT] = {
 };
 
 usbsid::MC68B50 * g_acia = nullptr;
+/* C64 cycles per run_c64app() call, below one MIDI byte time (320) */
+constexpr usbsid::cycle_t kBatchCycles = 64;
 int g_app = C64APP_COUNT;
+
+/* One ACIA for the life of the firmware, statically allocated */
+usbsid::MC68B50 & acia_instance(usbsid::Machine & machine)
+{
+  static usbsid::MC68B50 acia(machine.bus());
+  return acia;
+}
+
+/* Chip layout of an uploaded program, board SID 1 to 4 */
+const usbsid::addr_t kUploadSids[] = { 0xd400, 0xd420, 0xd440, 0xd460 };
+
+/* Map count chips at bases. A prg load keeps previous layout */
+void set_sid_layout(usbsid::Machine & machine, const usbsid::addr_t * bases, uint8_t count)
+{
+  usbsid::SidConfig & sid = machine.sid().config();
+  sid.count = count;
+  for (uint8_t i = 0; i < usbsid::kMaxSids; i++) sid.base[i] = (i < count) ? bases[i] : 0;
+}
+
+/* Pace every video frame: a silent gap would be waited out at the following SID write.
+ * stop_c64app() turns it off again */
+void pace_every_frame(usbsid::Machine & machine)
+{
+  machine.sid().config().render_idle = true;
+}
 
 } /* namespace */
 
@@ -80,8 +107,7 @@ void start_c64app(int app)
   usbsid::Machine & machine = usbsid::usplayer_machine();
   const C64App & a = kApps[app];
 
-  /* One ACIA for the life of the firmware, statically allocated */
-  static usbsid::MC68B50 acia(machine.bus());
+  usbsid::MC68B50 & acia = acia_instance(machine);
   g_acia = &acia;
   g_acia->reset();
 
@@ -96,12 +122,9 @@ void start_c64app(int app)
     machine.mmu().attach_io1(g_acia);
   }
 
-  /* Chip layout of the app, a prg load keeps the layout of the previous tune */
-  usbsid::SidConfig & sid = machine.sid().config();
-  sid.count = (a.sid2_base != 0) ? 2 : 1;
-  for (uint8_t i = 0; i < usbsid::kMaxSids; i++) sid.base[i] = 0;
-  sid.base[0] = 0xd400;
-  sid.base[1] = a.sid2_base;
+  const usbsid::addr_t bases[] = { 0xd400, a.sid2_base };
+  set_sid_layout(machine, bases, (a.sid2_base != 0) ? 2 : 1);
+  pace_every_frame(machine);
 
   /* Boots the KERNAL, pokes the prg in at its load address and types "run" */
   g_app = app;
@@ -111,20 +134,42 @@ void start_c64app(int app)
   if (drive != nullptr) drive->install();
 }
 
+bool start_c64app_upload(void)
+{
+  usbsid::Machine & machine = usbsid::usplayer_machine();
+  g_acia = &acia_instance(machine);
+  g_acia->reset();
+  g_app = C64APP_COUNT;
+  machine.mmu().attach_io1(g_acia);
+  set_sid_layout(machine, kUploadSids, sizeof(kUploadSids) / sizeof(kUploadSids[0]));
+  pace_every_frame(machine);
+  return usplayer_upload_finish_prg(false); /* Boot, load, RUN or SYS */
+}
+
 void stop_c64app(void)
 {
   stop_sidplayer();
+  /* Free IO1 for following tunes and programs */
+  usbsid::usplayer_machine().mmu().attach_io1(nullptr);
+  usbsid::usplayer_machine().sid().config().render_idle = false;
   g_acia = nullptr;
   g_app = C64APP_COUNT;
 }
 
 unsigned int run_c64app(void)
 {
-  /* One instruction per call, a frame per call delays MIDI bytes by ~20ms and passes one byte per frame.
+  /* Short batch: per call overhead of the caller is too high for one instruction,
+   * a frame per call delays MIDI bytes by ~20ms and passes one byte per frame.
    * Machine::step_instruction() samples IRQ at the instruction boundary like a 6502 */
-  if (g_acia == nullptr) return 0;
-  usbsid::usplayer_machine().step_instruction();
-  g_acia->emulate();
+  usbsid::Machine & machine = usbsid::usplayer_machine();
+  const usbsid::cycle_t start = machine.bus().cycles();
+  do {
+    /* Stop on other core clears g_acia, read it every instruction */
+    usbsid::MC68B50 * acia = *static_cast<usbsid::MC68B50 * volatile *>(&g_acia);
+    if (acia == nullptr) return 0;
+    machine.step_instruction();
+    acia->emulate();
+  } while (machine.bus().cycles() - start < kBatchCycles);
   return 0;
 }
 

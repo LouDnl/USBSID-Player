@@ -28,6 +28,8 @@
 #ifndef _US_CART_C64APP_EMBEDDED_H_
 #define _US_CART_C64APP_EMBEDDED_H_
 
+#include <stdbool.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -41,9 +43,11 @@ typedef enum {
 
 /* Out of range ids start Cynthcart */
 void start_c64app(int app);
+/* Run uploaded program (usplayer_upload_*) with Datel ACIA, drive it with run_c64app(). False: nothing started */
+bool start_c64app_upload(void);
 void stop_c64app(void);
 unsigned int run_c64app(void);
-/* App started last, C64APP_COUNT when none runs */
+/* App started last, C64APP_COUNT when none or an upload runs */
 int running_c64app(void);
 
 #ifdef __cplusplus

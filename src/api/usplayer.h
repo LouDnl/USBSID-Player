@@ -89,8 +89,11 @@ extern void usplayer_upload_start(void);
 /** @brief Append bytes to the upload buffer, returns false when full (extra bytes are dropped) */
 extern bool usplayer_upload_feed(const uint8_t * buf, size_t len);
 
-/** @brief Finish an upload as PRG */
-extern void usplayer_upload_finish_prg(bool loop);
+/** @brief Cut upload buffer back to len bytes if fewer than max_cut bytes are cut */
+extern void usplayer_upload_trim(size_t len, size_t max_cut);
+
+/** @brief Finish an upload as PRG, returns false if nothing started */
+extern bool usplayer_upload_finish_prg(bool loop);
 
 /** @brief Finish an upload as SID tune */
 extern void usplayer_upload_finish_tune(char subt);

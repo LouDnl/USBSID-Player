@@ -46,7 +46,16 @@ MC68B50::MC68B50(Bus & bus)
 void MC68B50::reset(void)
 {
   regs_[STATUS] = TDRE; /* Set TDRE default to empty */
-  bus_.set_irq(IrqSource::Expansion, false);
+  regs_[CONTROL] = 0;   /* Receive interrupt off */
+  update_irq();
+}
+
+void MC68B50::update_irq(void)
+{
+  const bool raise = (regs_[CONTROL] & INTEN) && (regs_[STATUS] & RDRF);
+  if (raise) regs_[STATUS] |= IRQ;
+  else regs_[STATUS] &= ~IRQ;
+  bus_.set_irq(IrqSource::Expansion, raise);
 }
 
 /**
@@ -61,13 +70,17 @@ data_t MC68B50::io_read(addr_t addr)
     case CONTROL: /* $de04 ~ control register ~ write only */
       break;
     case STATUS:  /* $de06 ~ status register  ~ read only */
+#if !(defined(EMBEDDED) && EMBEDDED)
+      /* Poll loop gets next host byte on STATUS read, not one per frame */
+      if (!(regs_[STATUS] & RDRF)) process_midi();
+#endif
       retval = regs_[STATUS];
       break;
     case TXDR:    /* $de05 ~ TX register      ~ write only */
       break;
     case RXDR:    /* $de07 ~ RX register      ~ read only */
-      regs_[STATUS] &= ~(IRQ | RDRF); /* Clear IRQ and RDRF on read */
-      bus_.set_irq(IrqSource::Expansion, false);
+      regs_[STATUS] &= ~RDRF; /* Clear RDRF and IRQ on read */
+      update_irq();
       retval = regs_[RXDR];
       break;
     default:      /* default always returns whatever was last written */
@@ -85,9 +98,10 @@ void MC68B50::io_write(addr_t addr, data_t value)
   const uint8_t r = static_cast<uint8_t>(addr & 0x0f);
   switch (r) {
     case CONTROL: /* $de04 ~ control register ~ write only */
-      regs_[CONTROL] = value;
       /* Only master reset (both counter divide bits set) matters for the Cynthcart 8N1 setup */
       if ((value & CR0CR1SEL) == RES) reset();
+      regs_[CONTROL] = value;
+      update_irq(); /* CR7 may be enabled with a byte already waiting */
       return;
     case STATUS:  /* $de06 ~ status register  ~ read only */
       return;
@@ -107,14 +121,26 @@ inline void MC68B50::process_midi(void)
   if (regs_[STATUS] & RDRF) return; /* data already waiting to be read */
 
   #if defined(EMBEDDED) && EMBEDDED
-  if (!queue_is_empty(&c64midi_queue)) {
+  /* Lock free check, runs every instruction. Remove below takes the lock */
+  if (queue_get_level_unsafe(&c64midi_queue) != 0) {
     c64midi_queue_entry_t cq_entry;
     if (queue_try_remove(&c64midi_queue, &cq_entry)) {
       regs_[RXDR] = cq_entry.data;       /* Add data to the RXDR */
-      regs_[STATUS] |= (IRQ | RDRF);     /* Set IRQ and RDRF for data available */
-      bus_.set_irq(IrqSource::Expansion, true);
+      regs_[STATUS] |= RDRF;             /* Data available */
+      update_irq();
     }
   }
+  #else
+  /* Host: one byte per MIDI byte time at most */
+  if (rx_queue_ == nullptr) return;
+  if (rx_started_ && bus_.cycles() - rx_at_ < kRxByteCycles) return;
+  uint8_t byte = 0;
+  if (!rx_queue_->pop(byte)) return;
+  rx_at_ = bus_.cycles();
+  rx_started_ = true;
+  regs_[RXDR] = byte;
+  regs_[STATUS] |= RDRF;
+  update_irq();
   #endif
 }
 

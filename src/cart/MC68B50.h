@@ -34,6 +34,9 @@
 #include "core/bus.h"
 #include "core/types.h"
 #include "mem/io_device.h"
+#if !(defined(EMBEDDED) && EMBEDDED)
+#include "cart/midi_rx_queue.h"
+#endif
 
 namespace usbsid {
 
@@ -151,6 +154,17 @@ class MC68B50 : protected MC6850BitMasks, public IoDevice
     /* Process Midi data */
     void process_midi(void);
 
+    /* Drive IRQ bit and line from CR7 and RDRF */
+    void update_irq(void);
+
+#if !(defined(EMBEDDED) && EMBEDDED)
+    /* Host receive path: bytes come from rx_queue_, at most one per kRxByteCycles */
+    static constexpr cycle_t kRxByteCycles = 320; /* 31250 baud, 10 bits, ~1 MHz */
+    MidiRxQueue * rx_queue_ = nullptr;
+    cycle_t rx_at_ = 0;      /* bus cycle of last byte into RXDR */
+    bool rx_started_ = false; /* first byte needs no gap */
+#endif
+
   public:
     MC68B50(Bus & bus);
     ~MC68B50(void) override = default;
@@ -161,6 +175,11 @@ class MC68B50 : protected MC6850BitMasks, public IoDevice
     void reset(void);
     /* Drain one queued MIDI byte if room */
     void emulate(void);
+
+#if !(defined(EMBEDDED) && EMBEDDED)
+    /* Host source of received bytes, nullptr: none. STATUS reads and emulate() pull from it */
+    void set_rx_queue(MidiRxQueue * queue) { rx_queue_ = queue; }
+#endif
 
 };
 

@@ -9,6 +9,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Add uploaded program support to the embedded C64 app runner
 * Add C64 screen view and host MIDI input to the command line player
 * Add C64_DISPLAY build option for the command line player
+* Add `--sid-count` to set the SID count of a PRG or P00 in the command line player
 * Fix netdevice option issues and document server limits
 * Swap sockets with -f and add live mono/stereo and swap keys
 * Use one request profile for every Network SID Device server 

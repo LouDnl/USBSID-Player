@@ -394,6 +394,10 @@ void usage(const char * argv0)
     "                    Doubles SID writes: play speed of write heavy tunes\n"
     "                    such as HBFS and justinblue varies, likely slow\n"
     "  -fa XX            force everything to physical base $XX (hex)\n"
+    "  -sc, --sid-count N\n"
+    "                    SIDs a PRG/P00 uses, 1 to 15, at $D400 + n*$20\n"
+    "                    (default: one on the board, two for audio and nsd).\n"
+    "                    A SID file brings its own count: refused for one\n"
     "  -ss, --select-sids SPEC\n"
     "                    play only these of the tune's SIDs, on the\n"
     "                    board's sockets in the order given. SPEC is a comma\n"
@@ -751,6 +755,7 @@ int main(int argc, char ** argv)
   const char * net_host = "127.0.0.1";
   int net_port = 6581;
   int net_sids = 0; /* 0 means "use the tune's own SID count" */
+  int prg_sids = 0; /* -sc, 0 means not given, programs only */
   int nsd_batch = 45000; /* Set by --nsd-batch, clamped by backend */
   int nsd_packet = 1020; /* Set by --nsd-packet, clamped by backend */
 #endif
@@ -804,6 +809,13 @@ int main(int argc, char ** argv)
     else if ((!strcmp(a, "-ms") || !strcmp(a, "--mute-solo")) && i + 1 < argc) mute_solo_spec = argv[++i];
     else if ((!strcmp(a, "-ss") || !strcmp(a, "--select-sids")) && i + 1 < argc)
       select_sids_spec = argv[++i];
+    else if ((!strcmp(a, "-sc") || !strcmp(a, "--sid-count")) && i + 1 < argc) {
+      prg_sids = atoi(argv[++i]);
+      if (prg_sids < 1 || prg_sids > kMaxSids) {
+        printf("-sc needs a SID count from 1 to %d\n", kMaxSids);
+        return 1;
+      }
+    }
     else if (!strcmp(a, "-lb") || !strcmp(a, "--list-boards")) list_boards = true;
     else if (!strcmp(a, "--detach")) onboard_detach = true;
     else if (!strcmp(a, "--board-stop")) board_cmds |= kOnboardStop;
@@ -1192,6 +1204,11 @@ int main(int argc, char ** argv)
     return 1;
   }
 
+  if (prg_sids > 0 && !is_prg) {
+    printf("-sc applies to PRG/P00 files only, a SID file has its own SID count\n");
+    return 1;
+  }
+
   fputs(US_PLAYER_BANNER, stdout);
   printf("%s\n", path);
   if (is_sid) {
@@ -1235,7 +1252,7 @@ int main(int argc, char ** argv)
     onboard.is_sid = is_sid;
     onboard.songs = songs;
     onboard.default_song = is_sid ? info.start_song : 1;
-    onboard.sid_count = is_sid ? info.sid_count : 1;
+    onboard.sid_count = is_sid ? info.sid_count : (prg_sids > 0 ? prg_sids : 1);
     onboard.song = song;
     onboard.seconds = seconds;
     onboard.single = single;
@@ -1372,7 +1389,8 @@ int main(int argc, char ** argv)
       /* A SID file wants a chip count, a program says nothing, assume two
        * --net-sids overrides */
       const uint8_t chips = static_cast<uint8_t>(
-        (net_sids > 0) ? net_sids : (is_sid ? info.sid_count : 2));
+        (net_sids > 0) ? net_sids
+                        : (is_sid ? info.sid_count : (prg_sids > 0 ? prg_sids : 2)));
       net.set_sid_count(chips); /* clamped to kMaxSids (15) internally */
       /* The server takes the access cycle off every delay, no overhead unless --overhead
        * Idle frames are sent as time (SidConfig::render_idle) */
@@ -1409,7 +1427,8 @@ int main(int argc, char ** argv)
     const SoftSidModel model = (is_sid && info.sid_model == SidModel::Mos8580)
                              ? SoftSidModel::Csg8580 : SoftSidModel::Mos6581;
     /* A SID file gives the chip count, a program gets two (spare is silent until written to) */
-    const uint8_t chips = static_cast<uint8_t>(is_sid ? info.sid_count : 2);
+    const uint8_t chips = static_cast<uint8_t>(
+      is_sid ? info.sid_count : (prg_sids > 0 ? prg_sids : 2));
 
     if (!soft.configure(chips, static_cast<double>(clock_hz), rate,
                         soft_quality, model, soft_stereo)) {
@@ -1579,8 +1598,17 @@ int main(int argc, char ** argv)
     print_voice_mask("solo", mask);
   }
 
+  /* -sc: a program has no header, lay the SIDs out from $d400, $20 apart */
+  if (prg_sids > 0) {
+    sid_config.count = static_cast<uint8_t>(prg_sids);
+    for (int i = 0; i < kMaxSids; i++) {
+      sid_config.base[i] = (i < prg_sids) ? static_cast<addr_t>(0xd400 + i * 0x20) : 0;
+    }
+  }
+
   /* Set up --mirror before init writes go out, count program as one SID */
-  const uint8_t tune_sids = is_sid ? info.sid_count : 1;
+  const uint8_t tune_sids = static_cast<uint8_t>(
+    is_sid ? info.sid_count : (prg_sids > 0 ? prg_sids : 1));
   const auto mirror_apply = [&]() {
     return mirror_setup(sid_config, tune_sids, usb.is_open() ? usb.num_boards() : 0,
                         select_sids_spec != nullptr, usb.mirror());

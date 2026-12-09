@@ -129,6 +129,10 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
                     Doubles SID writes: play speed of write heavy tunes
                     such as HBFS and justinblue varies, likely slow
   -fa XX            force everything to physical base $XX (hex)
+  -sc, --sid-count N
+                    SIDs a PRG/P00 uses, 1 to 15, at $D400 + n*$20
+                    (default: one on the board, two for audio and nsd).
+                    A SID file brings its own count: refused for one
   -ss, --select-sids SPEC
                     play only these of the tune's SIDs, on the
                     board's sockets in the order given. SPEC is a comma

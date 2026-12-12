@@ -29,9 +29,11 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <thread>
 #include <vector>
 
+#include "load_meter.h"
 #include "session.h"
 #include "session_audio.h"  /* inline model choice only, no audio device */
 #include "test_common.h"
@@ -312,6 +314,149 @@ int test_soft_sid_model(void)
 
 } /* namespace */
 
+/** @brief Scope ring window ends behind newest frame, gaps read 0 */
+int test_scope_ring(void)
+{
+  ScopeRing ring;
+  int16_t in[64];
+  int16_t out[64];
+  /* Two voices, frame n holds n and -n */
+  const auto fill = [&in](int from, int frames) {
+    for (int i = 0; i < frames; i++) {
+      in[i * 2] = static_cast<int16_t>(from + i);
+      in[i * 2 + 1] = static_cast<int16_t>(-(from + i));
+    }
+  };
+  /* Compare first voice of each frame, check second mirrors it */
+  const auto same = [&out](std::initializer_list<int> want) {
+    size_t i = 0;
+    for (const int w : want) {
+      if (out[i * 2] != w || out[i * 2 + 1] != -w) return false;
+      i++;
+    }
+    return true;
+  };
+
+  ring.configure(2, 8);
+  fill(1, 6);
+  ring.push(in, 6);
+  ring.read(out, 4, 0);
+  US_CHECK(same({ 3, 4, 5, 6 }), "newest frames");
+  ring.read(out, 4, 2);
+  US_CHECK(same({ 1, 2, 3, 4 }), "queued frames are not heard yet");
+  ring.read(out, 4, 4);
+  US_CHECK(same({ 0, 0, 1, 2 }), "before first frame reads 0");
+  ring.read(out, 4, 20);
+  US_CHECK(same({ 0, 0, 0, 0 }), "nothing heard yet");
+
+  fill(7, 6);
+  ring.push(in, 6);
+  ring.read(out, 4, 0);
+  US_CHECK(same({ 9, 10, 11, 12 }), "across wrap");
+  ring.read(out, 6, 4);
+  US_CHECK(same({ 0, 0, 5, 6, 7, 8 }), "overwritten frames read 0");
+  ring.read(out, 4, 9);
+  US_CHECK(same({ 0, 0, 0, 0 }), "window fully overwritten");
+
+  ring.push(nullptr, 2);
+  fill(20, 2);
+  ring.push(in, 2);
+  ring.read(out, 4, 0);
+  US_CHECK(same({ 0, 0, 20, 21 }), "unrecorded frames drop history");
+  ring.read(out, 2, 2);
+  US_CHECK(same({ 0, 0 }), "count carries on");
+
+  fill(30, 20);
+  ring.push(in, 20);
+  ring.read(out, 8, 0);
+  US_CHECK(same({ 42, 43, 44, 45, 46, 47, 48, 49 }), "push longer than ring");
+
+  ring.configure(2, 8);
+  ring.read(out, 2, 0);
+  US_CHECK(same({ 48, 49 }), "same size keeps history");
+  ring.configure(2, 16);
+  ring.read(out, 2, 0);
+  US_CHECK(same({ 0, 0 }), "new size drops it");
+
+  ring.release();
+  US_CHECK_EQ_U(ring.voices(), 0u, "released");
+  ring.push(in, 4);
+  return 0;
+}
+
+/** @brief Load is work over audio, decays over audio time */
+int test_load_meter(void)
+{
+  LoadMeter m;
+  US_CHECK(m.percent() == 0.0f, "starts at 0");
+  m.add(0.010, 0.0);
+  US_CHECK(m.percent() == 0.0f, "work without audio gives no figure");
+  m.add(0.0, 0.020);
+  US_CHECK(m.percent() > 49.0f && m.percent() < 51.0f, "carried work counts: %f", m.percent());
+
+  m.reset();
+  for (int i = 0; i < 50; i++) m.add(0.005, 0.020);
+  US_CHECK(m.percent() > 24.9f && m.percent() < 25.1f, "steady quarter: %f", m.percent());
+
+  for (int i = 0; i < 50; i++) m.add(0.030, 0.020);
+  US_CHECK(m.percent() > 100.0f && m.percent() < 150.0f, "one window later: %f", m.percent());
+  for (int i = 0; i < 500; i++) m.add(0.030, 0.020);
+  US_CHECK(m.percent() > 149.0f && m.percent() < 151.0f, "settles: %f", m.percent());
+
+  m.reset();
+  US_CHECK(m.percent() == 0.0f, "reset");
+  return 0;
+}
+
+/** @brief Counts frame_begin() and frame_done(), both only from engine */
+class FrameOrderSink final : public SessionSink
+{
+  public:
+    const char * name(void) const override { return "order"; }
+    SidBackend & backend(void) override { return null_.backend(); }
+    bool attach(Machine & machine) override { return null_.attach(machine); }
+    bool prepare(Machine & machine, const SidFile * tune) override
+    {
+      return null_.prepare(machine, tune);
+    }
+    void frame_begin(void) override { begun.fetch_add(1); open_ = true; }
+    bool frame_done(const std::atomic<bool> & stopping) override
+    {
+      if (!open_) unpaired.fetch_add(1);
+      open_ = false;
+      done.fetch_add(1);
+      return null_.frame_done(stopping);
+    }
+    bool wall_clock(void) const override { return false; }
+
+    std::atomic<uint32_t> begun{ 0 }, done{ 0 }, unpaired{ 0 };
+
+  private:
+    NullSessionSink null_{ false };
+    bool open_ = false;
+};
+
+/** @brief Every frame_done() follows frame_begin() */
+int test_frame_begin(void)
+{
+  Session s;
+  FrameOrderSink * sink = new FrameOrderSink();
+  s.set_sink(std::unique_ptr<SessionSink>(sink));
+  SessionOptions o;
+  o.default_song_ms = 200;
+  s.set_options(o);
+
+  const std::vector<data_t> tune = three_song_tune();
+  US_CHECK(s.load(tune.data(), tune.size()), "loads");
+  US_CHECK(s.play(), "plays");
+  US_CHECK(wait_for(s, [](const SessionStatus & st) { return st.ended; }), "plays out");
+  s.stop();
+  US_CHECK(sink->done.load() > 20, "frames ran");
+  US_CHECK_EQ_U(sink->unpaired.load(), 0u, "no frame without begin");
+  US_CHECK_EQ_U(sink->begun.load(), sink->done.load(), "one begin per frame");
+  return 0;
+}
+
 int us_test_session(void)
 {
   US_TEST_BEGIN("session");
@@ -322,6 +467,9 @@ int us_test_session(void)
   test_slow_emulation_controls();
   test_program_without_roms();
   test_soft_sid_model();
+  test_scope_ring();
+  test_load_meter();
+  test_frame_begin();
 
   US_TEST_END("session");
 }

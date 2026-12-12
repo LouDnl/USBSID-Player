@@ -306,6 +306,7 @@ class Session
   private:
     void engine(void);
     void join(void);
+    std::unique_lock<std::mutex> lock_as_caller(void) const;
     void run_or_queue(std::function<void(void)> command);
     bool begin(void);
     void after_song_start(void);
@@ -353,6 +354,8 @@ class Session
     std::atomic<bool> running_{false};
     std::atomic<bool> stopping_{false};
     mutable std::mutex lock_;
+    /* Count callers waiting for lock_, engine stands back while any wait */
+    mutable std::atomic<int> waiters_{0};
     std::condition_variable wake_;
     std::deque<std::function<void(void)>> commands_;
     SessionStatus status_;

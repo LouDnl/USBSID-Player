@@ -40,6 +40,8 @@ namespace {
 
 /* Idle engine (paused, ended) sleep between command checks */
 constexpr auto kIdleWait = std::chrono::milliseconds(20);
+/* Engine sleep step while callers wait for lock */
+constexpr auto kYieldStep = std::chrono::microseconds(100);
 
 /** @brief Writes from a seek go nowhere */
 NullSidBackend & seek_backend(void)
@@ -88,20 +90,20 @@ void Session::set_options(const SessionOptions & options)
 
 void Session::set_roms(const data_t * basic, const data_t * kernal, const data_t * chargen)
 {
-  std::lock_guard<std::mutex> lk(lock_);
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
   rom_store_->set(basic, kernal, chargen);
   custom_roms_ = true;
 }
 
 void Session::default_roms(void)
 {
-  std::lock_guard<std::mutex> lk(lock_);
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
   custom_roms_ = false;
 }
 
 void Session::set_song_lengths(const char * text, size_t len)
 {
-  std::lock_guard<std::mutex> lk(lock_);
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
   lengths_db_.assign(text, text + ((text != nullptr) ? len : 0));
 }
 
@@ -254,13 +256,13 @@ void Session::set_mute(uint8_t chip, uint8_t voice, bool muted)
 
 void Session::set_engine_thread_setup(std::function<void(void)> setup)
 {
-  std::lock_guard<std::mutex> lk(lock_);
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
   thread_setup_ = std::move(setup);
 }
 
 SessionStatus Session::status(void) const
 {
-  std::lock_guard<std::mutex> lk(lock_);
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
   SessionStatus s = status_;
   /* Engine can block in frame_done(), keep the shown time moving */
   if (s.playing && !s.paused && sink_ && sink_->lags_audio() && s.frame_rate > 0.0) {
@@ -325,6 +327,8 @@ void Session::engine(void)
       ok = sink_->frame_done(stopping_);
       if (ok && sink_->wall_clock() && !stopping_) pacer_.wait_for_frame(frame_);
     }
+    /* Hand lock to waiting callers: mutex is unfair, frame_done() may not block */
+    while (waiters_.load() > 0 && !stopping_) std::this_thread::sleep_for(kYieldStep);
     lk.lock();
     if (!ok) fail("the output stopped working");
   }
@@ -337,9 +341,18 @@ void Session::join(void)
   running_ = false;
 }
 
+/** @brief Take lock_ from outside engine, engine yields until it is held */
+std::unique_lock<std::mutex> Session::lock_as_caller(void) const
+{
+  ++waiters_;
+  std::unique_lock<std::mutex> lk(lock_);
+  --waiters_;
+  return lk;
+}
+
 void Session::run_or_queue(std::function<void(void)> command)
 {
-  std::lock_guard<std::mutex> lk(lock_);
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
   if (running_) {
     commands_.push_back(std::move(command));
     wake_.notify_all();

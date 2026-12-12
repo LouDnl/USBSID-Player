@@ -177,6 +177,92 @@ int test_paced_controls(void)
   return 0;
 }
 
+/** @brief Burn CPU per write, run emulation slower than real time */
+class SlowSidBackend final : public SidBackend
+{
+  public:
+    void write(addr_t reg, data_t value, uint16_t cycles) override
+    {
+      (void)reg; (void)value; (void)cycles;
+      const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(25);
+      while (std::chrono::steady_clock::now() < until) {}
+    }
+};
+
+/** @brief Unpaced sink over SlowSidBackend, frame_done() never blocks */
+class SlowSessionSink final : public SessionSink
+{
+  public:
+    const char * name(void) const override { return "slow"; }
+    SidBackend & backend(void) override { return backend_; }
+    bool attach(Machine & machine) override
+    {
+      machine.set_sid_backend(backend_);
+      return true;
+    }
+    bool prepare(Machine & machine, const SidFile * tune) override
+    {
+      (void)machine; (void)tune;
+      return true;
+    }
+    bool frame_done(const std::atomic<bool> & stopping) override
+    {
+      (void)stopping;
+      return true;
+    }
+    bool wall_clock(void) const override { return false; }
+
+  private:
+    SlowSidBackend backend_;
+};
+
+/** @brief Return milliseconds a call takes */
+long long time_ms(const std::function<void(void)> & call)
+{
+  const auto t0 = std::chrono::steady_clock::now();
+  call();
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+    std::chrono::steady_clock::now() - t0).count();
+}
+
+int test_slow_emulation_controls(void)
+{
+  Session s;
+  s.set_sink(std::unique_ptr<SessionSink>(new SlowSessionSink()));
+  SessionOptions o;
+  o.default_song_ms = 0;
+  s.set_options(o);
+
+  const std::vector<data_t> tune = three_song_tune();
+  s.load(tune.data(), tune.size());
+  US_CHECK(s.play(), "plays slower than real time");
+  sleep_ms(100);
+
+  long long worst = 0;
+  for (int i = 0; i < 20; i++) {
+    const long long ms = time_ms([&s](void) { (void)s.status(); });
+    if (ms > worst) worst = ms;
+    sleep_ms(5);
+  }
+  US_CHECK(worst < 250, "status stays responsive: worst %lld ms", worst);
+
+  s.select_song(2);
+  long long took = time_ms([&s](void) {
+    wait_for(s, [](const SessionStatus & x) { return x.song == 2; }, 3000);
+  });
+  US_CHECK(s.status().song == 2 && took < 500, "song change taken: %lld ms", took);
+
+  s.set_mute(1, 1, true);
+  took = time_ms([&s](void) {
+    wait_for(s, [](const SessionStatus & x) { return x.voice_mute[0] == 0x01; }, 3000);
+  });
+  US_CHECK(s.status().voice_mute[0] == 0x01 && took < 500, "mute taken: %lld ms", took);
+
+  took = time_ms([&s](void) { s.stop(); });
+  US_CHECK(!s.status().playing && took < 500, "stop taken: %lld ms", took);
+  return 0;
+}
+
 int test_program_without_roms(void)
 {
   Session s;
@@ -233,6 +319,7 @@ int us_test_session(void)
   test_refusals();
   test_song_end_and_advance();
   test_paced_controls();
+  test_slow_emulation_controls();
   test_program_without_roms();
   test_soft_sid_model();
 

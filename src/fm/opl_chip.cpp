@@ -25,6 +25,7 @@
 
 #include "opl_chip.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace usbsid {
@@ -51,6 +52,13 @@ constexpr int32_t kDigiScale = 32;
 constexpr int32_t kNukedNativeRate = 49716;
 constexpr int kNukedRsmFrac = 10;
 #endif
+
+/** @brief Saturate to int16 */
+int16_t clamp16(int32_t v)
+{
+  return static_cast<int16_t>((v > 32767) ? 32767 : (v < -32768) ? -32768 : v);
+}
+
 } /* namespace */
 
 void OplChip::chip_reset_(void)
@@ -141,7 +149,7 @@ void OplChip::bus_write(uint8_t reg, uint8_t value)
   writes_++;
 }
 
-void OplChip::mix_into(int16_t * out, size_t count)
+void OplChip::mix_into(int16_t * out, size_t count, int16_t * tap)
 {
   if (!ready_ || out == nullptr || count == 0) return;
 
@@ -151,6 +159,7 @@ void OplChip::mix_into(int16_t * out, size_t count)
     const int32_t sample = static_cast<int32_t>(digi_value_[0]) +
                             static_cast<int32_t>(digi_value_[1]);
     const int32_t scaled = static_cast<int32_t>(std::lround(sample * gain_));
+    if (tap != nullptr) std::fill(tap, tap + count, clamp16(scaled));
     for (size_t i = 0; i < count; i++) {
       int32_t v = static_cast<int32_t>(out[i]) + scaled;
       if (v > 32767) { v = 32767; clipped_++; }
@@ -166,6 +175,7 @@ void OplChip::mix_into(int16_t * out, size_t count)
 #if defined(US_FM_YMFM) && US_FM_YMFM
     for (size_t i = 0; i < n; i++) {
       const int32_t scaled = static_cast<int32_t>(std::lround(chip_sample_() * gain_));
+      if (tap != nullptr) tap[done + i] = clamp16(scaled);
       int32_t v = static_cast<int32_t>(out[done + i]) + scaled;
       if (v > 32767) { v = 32767; clipped_++; }
       else if (v < -32768) { v = -32768; clipped_++; }
@@ -178,6 +188,7 @@ void OplChip::mix_into(int16_t * out, size_t count)
       const int32_t mono = (static_cast<int32_t>(scratch_[i * 2]) +
                             static_cast<int32_t>(scratch_[i * 2 + 1])) / 2;
       const int32_t scaled = static_cast<int32_t>(std::lround(mono * gain_));
+      if (tap != nullptr) tap[done + i] = clamp16(scaled);
       int32_t v = static_cast<int32_t>(out[done + i]) + scaled;
       if (v > 32767) { v = 32767; clipped_++; }
       else if (v < -32768) { v = -32768; clipped_++; }

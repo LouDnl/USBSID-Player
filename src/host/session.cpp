@@ -293,6 +293,7 @@ void Session::engine(void)
       continue;
     }
 
+    sink_->frame_begin();
     player_.run_frame();
     ++frame_;
 

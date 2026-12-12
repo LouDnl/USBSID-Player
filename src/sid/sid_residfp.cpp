@@ -120,6 +120,7 @@ bool ResidFpSidBackend::configure(uint8_t chips, double clock_hz,
   out_.clear();
   taken_ = 0;
   scope_.clear();
+  scope_fm_.clear();
   scope_taken_ = 0;
   produced_ = 0;
   clipped_ = 0;
@@ -256,6 +257,7 @@ void ResidFpSidBackend::advance(uint32_t cycles)
     if (scope_on_ && n > 0) {
       scope_base = scope_.size();
       scope_.resize(scope_base + static_cast<size_t>(n) * scope_voices(), 0);
+      scope_fm_.resize(scope_fm_.size() + static_cast<size_t>(n), 0);
       store_scope_(0, n, scope_base);
     }
     if (stereo_) {
@@ -313,6 +315,10 @@ void ResidFpSidBackend::advance(uint32_t cycles)
       if (fm_.ready()) {
         std::fill(fm_scratch_.begin(), fm_scratch_.begin() + n, 0);
         fm_.mix_into(fm_scratch_.data(), static_cast<size_t>(n));
+        if (scope_on_) {
+          std::copy(fm_scratch_.begin(), fm_scratch_.begin() + n,
+                    scope_fm_.end() - n);
+        }
         for (int s = 0; s < n; s++) {
           const size_t li = before + static_cast<size_t>(s) * 2;
           const int32_t add = fm_scratch_[static_cast<size_t>(s)];
@@ -334,7 +340,12 @@ void ResidFpSidBackend::advance(uint32_t cycles)
         out_.push_back(static_cast<int16_t>(v));
       }
       /* Sum FM onto the SID voices, built once a tune writes to it */
-      if (fm_.ready()) fm_.mix_into(out_.data() + before, static_cast<size_t>(n));
+      if (fm_.ready()) {
+        /* FM trace of this step sits at end of scope_fm_ */
+        int16_t * tap = scope_on_ ? scope_fm_.data() + (scope_fm_.size() - static_cast<size_t>(n))
+                                  : nullptr;
+        fm_.mix_into(out_.data() + before, static_cast<size_t>(n), tap);
+      }
     }
     produced_ += static_cast<uint64_t>(n);
   }
@@ -355,6 +366,8 @@ void ResidFpSidBackend::advance(uint32_t cycles)
     if (scope_taken_ > 4096 && scope_taken_ * v >= scope_.size() / 2) {
       scope_.erase(scope_.begin(),
                    scope_.begin() + static_cast<long>(scope_taken_ * v));
+      scope_fm_.erase(scope_fm_.begin(),
+                      scope_fm_.begin() + static_cast<long>(scope_taken_));
       scope_taken_ = 0;
     }
   }
@@ -377,11 +390,15 @@ void ResidFpSidBackend::set_scope(bool on)
   if (on == scope_on_) return;
   scope_on_ = on;
   scope_.clear();
+  scope_fm_.clear();
   scope_taken_ = 0;
   if (on) {
     tap_.assign(kMaxDelta * 3, 0);
     /* Silent scope frame per rendered frame not yet taken, keeps take_scope() in line with take() */
-    if (ready_) scope_.assign(available() * scope_voices(), 0);
+    if (ready_) {
+      scope_.assign(available() * scope_voices(), 0);
+      scope_fm_.assign(available(), 0);
+    }
     return;
   }
   for (uint8_t i = 0; i < kMaxSoftSids; i++) {
@@ -389,9 +406,11 @@ void ResidFpSidBackend::set_scope(bool on)
   }
   std::vector<int16_t>().swap(tap_);
   std::vector<int16_t>().swap(scope_);
+  std::vector<int16_t>().swap(scope_fm_);
 }
 
-size_t ResidFpSidBackend::take_scope(int16_t * out, size_t frames, unsigned voices)
+size_t ResidFpSidBackend::take_scope(int16_t * out, size_t frames, unsigned voices,
+                                     int16_t * fm)
 {
   const unsigned all = scope_voices();
   if (out == nullptr || frames == 0 || all == 0 || !scope_on_) return 0;
@@ -401,6 +420,10 @@ size_t ResidFpSidBackend::take_scope(int16_t * out, size_t frames, unsigned voic
   const int16_t * src = scope_.data() + scope_taken_ * all;
   for (size_t f = 0; f < n; f++, src += all, out += voices) {
     std::copy(src, src + voices, out);
+  }
+  if (fm != nullptr) {
+    const auto from = scope_fm_.begin() + static_cast<long>(scope_taken_);
+    std::copy(from, from + static_cast<long>(n), fm);
   }
   scope_taken_ += n;
   return n;
@@ -484,6 +507,7 @@ void ResidFpSidBackend::discard(void)
   out_.clear();
   taken_ = 0;
   scope_.clear();
+  scope_fm_.clear();
   scope_taken_ = 0;
 }
 

@@ -622,6 +622,27 @@ int usp_audio_scope_take(int16_t * out, int max, int voices)
 }
 
 /**
+ * @brief usp_audio_scope_take() with FM/OPL trace of same frames
+ *
+ * Call instead of usp_audio_scope_take(), both consume same frames
+ * FM trace is mono, one value per frame, at mix level (FM volume applied)
+ *
+ * @param out     int16 buffer in wasm heap, max * voices long
+ * @param fm      int16 buffer in wasm heap, max long
+ * @param max     most frames to take
+ * @param voices  values per frame to keep in out, first ones
+ */
+int usp_audio_scope_take_fm(int16_t * out, int16_t * fm, int max, int voices)
+{
+  if (!g_soft_on || out == nullptr || fm == nullptr || max <= 0 || voices <= 0) return 0;
+  return static_cast<int>(g_soft.take_scope(out, static_cast<size_t>(max),
+                                            static_cast<unsigned>(voices), fm));
+}
+
+/** @brief Has tune written to FM/OPL? 1 when it has */
+int usp_audio_fm_used(void) { return (g_soft_on && g_soft.fm_used()) ? 1 : 0; }
+
+/**
  * @brief Run the emulation without synthesising anything
  *
  * Runs through a silent lead-in at ~1/10th the cost per frame

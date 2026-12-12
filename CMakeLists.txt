@@ -699,6 +699,7 @@ if(${WEB} EQUAL 1)
     _usp_audio_take
     _usp_audio_discard
     _usp_audio_scope _usp_audio_scope_voices _usp_audio_scope_take
+    _usp_audio_scope_take_fm _usp_audio_fm_used
     _usp_audio_set_stereo _usp_audio_channels
     _usp_audio_set_panning _usp_audio_pan
     _usp_audio_set_filter

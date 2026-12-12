@@ -105,8 +105,9 @@ class OplChip
      *
      * @param out Buffer holding the SID samples
      * @param count Number of samples to add
+     * @param tap Receives OPL samples alone after gain, count values, or nullptr
      */
-    void mix_into(int16_t * out, size_t count);
+    void mix_into(int16_t * out, size_t count, int16_t * tap = nullptr);
 
     /**
      * @brief Set the multiplier the OPL is scaled by before summing

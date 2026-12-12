@@ -30,9 +30,14 @@
 #ifndef _US_HOST_SESSION_AUDIO_H_
 #define _US_HOST_SESSION_AUDIO_H_
 
+#include <atomic>
+#include <chrono>
+#include <mutex>
 #include <vector>
 
 #include "audio_out.h"
+#include "load_meter.h"
+#include "scope_ring.h"
 #include "session.h"
 #include "sid_residfp.h"
 
@@ -65,7 +70,25 @@ struct AudioSinkOptions {
   unsigned buffer_ms = 120;              /* ring between emulation and device */
 };
 
-/** @brief reSIDfp into the default audio device */
+/** @brief Longest window AudioSessionSink::read_scope() returns, in frames */
+inline constexpr size_t kScopeWindowFrames = 8192;
+
+/** @brief Result of AudioSessionSink::read_scope() */
+struct ScopeWindow {
+  size_t frames = 0;    /* written, 0 when scope is off, unprepared or out too small */
+  unsigned voices = 0;  /* values per frame, 3 per chip, 0 before prepare() */
+  unsigned rate = 0;    /* frames per second, 0 before prepare() */
+  unsigned channels = 0;  /* mix values per frame, 1 mono or 2 L/R, 0 before prepare() */
+  bool fm_used = false;   /* tune has written to FM/OPL */
+};
+
+/**
+ * @brief reSIDfp into default audio device
+ *
+ * Scope, filter and panning calls are safe from any thread while sink lives
+ * Settings reach synthesis in prepare(), restore() and frame_done(),
+ * none of which run while session is paused, seeking or ended
+ */
 class AudioSessionSink final : public SessionSink
 {
   public:
@@ -76,6 +99,7 @@ class AudioSessionSink final : public SessionSink
     SidBackend & backend(void) override { return soft_; }
     bool attach(Machine & machine) override;
     bool prepare(Machine & machine, const SidFile * tune) override;
+    void frame_begin(void) override;
     bool frame_done(const std::atomic<bool> & stopping) override;
     /** @brief Wall clock pacing only while the device is stalled */
     bool wall_clock(void) const override { return audio_.stalled(); }
@@ -88,7 +112,80 @@ class AudioSessionSink final : public SessionSink
     /** @brief Device error text after a failed attach() */
     const char * error(void) const { return audio_.error(); }
 
+    /**
+     * @brief Record voice, FM and mix output for read_scope(), or stop, any thread
+     *
+     * @param on  true to record
+     */
+    void set_scope(bool on) { scope_want_.store(on); }
+
+    /** @brief Was scope recording asked for, any thread */
+    bool scope(void) const { return scope_want_.load(); }
+
+    /**
+     * @brief Copy latest scope frames ending at heard position, any thread
+     *
+     * Consumes nothing. Heard position is frames queued for output less frames
+     * still in queue, device latency not counted
+     * out gets frames * voices values, oldest first, chip 1 voices 1-3, chip 2
+     * voices 1-3 and on. Frames without history are 0
+     * fm and mix cover same frames as out. fm is FM/OPL alone at mix level,
+     * mix is final output as queued for device, L, R pairs when stereo
+     * Full scale of fm and mix is output full scale
+     *
+     * @param out       room for capacity values
+     * @param frames    window length, clamped to kScopeWindowFrames and capacity / voices
+     * @param capacity  values out holds
+     * @param fm        room for frames values, or nullptr
+     * @param mix       room for frames * channels values, frames * 2 always fits, or nullptr
+     */
+    ScopeWindow read_scope(int16_t * out, size_t frames, size_t capacity,
+                           int16_t * fm = nullptr, int16_t * mix = nullptr) const;
+
+    /** @brief Has tune written to FM/OPL, as of last frame_done(), any thread */
+    bool fm_used(void) const { return fm_used_.load(); }
+
+    /**
+     * @brief Engine load in percent, any thread
+     *
+     * Emulation and synthesis time over audio time produced, waits on full ring
+     * excluded, smoothed over about one second. Above 100 is too slow
+     * 0 before first frame, keeps last value while paused or seeking
+     */
+    float load(void) const { return load_.percent(); }
+
+    /**
+     * @brief Set filter of every chip, kept over tunes, any thread
+     *
+     * A 6581 curve or range change rebuilds reSIDfp tables on engine thread
+     *
+     * @param filter  new settings
+     */
+    void set_filter(const SoftSidFilter & filter);
+
+    /**
+     * @brief Place chips in stereo mix, kept over tunes, any thread
+     *
+     * Needs AudioSinkOptions::stereo. Until first call, tune hint applies
+     *
+     * @param stereo  false puts every chip Center, true pans
+     * @param layout  v5 panning layout 0-3 for several chips, -1 for tune hint
+     * @param mode    v5 panning mode 0-3 for several chips, -1 for tune hint
+     * @param single  one chip tunes: 0 left, 1 center, 2 right
+     */
+    void set_panning(bool stereo, int layout, int mode, int single);
+
+    /** @brief Stereo position of chip from 1, Center if no such chip, any thread */
+    SidPan pan(uint8_t chip) const;
+
   private:
+    /** @brief Work out chip positions, ctl_lock_ held */
+    void publish_pans_(void);
+    /** @brief Hand settings to synthesis, engine thread */
+    void apply_controls_(void);
+    /** @brief Size or free scope rings to match synthesis, scope_lock_ held */
+    void size_ring_(void);
+
     AudioSinkOptions options_;
     ResidFpSidBackend soft_;
     AudioOut audio_;
@@ -96,6 +193,42 @@ class AudioSessionSink final : public SessionSink
     bool held_ = false;            /* silenced, nothing pushed */
     uint64_t held_since_ = 0;      /* underruns when the hold started */
     uint64_t held_total_ = 0;      /* underruns counted while held */
+
+    /* Scope. scope_lock_ guards rings, scope_voices_, scope_rate_,
+     * scope_channels_ and keeps rings in step with audio queue */
+    std::atomic<bool> scope_want_{ false };
+    mutable std::mutex scope_lock_;
+    ScopeRing ring_;              /* voices */
+    ScopeRing fm_ring_;           /* FM/OPL alone */
+    ScopeRing mix_ring_;          /* final output */
+    unsigned scope_voices_ = 0;
+    unsigned scope_rate_ = 0;
+    unsigned scope_channels_ = 0;
+    std::vector<int16_t> scope_buf_;  /* engine thread only */
+    std::vector<int16_t> fm_buf_;     /* engine thread only */
+    std::atomic<bool> fm_used_{ false };
+
+    /* Engine load, engine thread only apart from load_.percent() */
+    LoadMeter load_;
+    std::chrono::steady_clock::time_point frame_t0_;
+    bool frame_timed_ = false;
+
+    /* Filter and panning. ctl_lock_ guards everything down to single_ */
+    std::mutex ctl_lock_;
+    std::atomic<bool> ctl_dirty_{ false };
+    bool have_filter_ = false;
+    SoftSidFilter filter_;
+    SidPanLayout tune_layout_ = SidPanLayout::Standard;
+    SidPanMode tune_mode_ = SidPanMode::Direct;
+    SidPan tune_pan_[kMaxSids] = {};
+    bool have_pan_ = false;
+    bool pan_stereo_ = false;
+    int layout_ = -1;
+    int mode_ = -1;
+    int single_ = 1;
+    /* Positions in effect, written under ctl_lock_, read from any thread */
+    std::atomic<uint8_t> pan_chips_{ 0 };
+    std::atomic<SidPan> pans_[kMaxSids] = {};
 };
 
 } /* namespace usbsid */

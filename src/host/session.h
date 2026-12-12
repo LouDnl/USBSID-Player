@@ -88,6 +88,9 @@ class SessionSink
      */
     virtual bool prepare(Machine & machine, const SidFile * tune) = 0;
 
+    /** @brief Engine is about to emulate one frame, called with session lock held */
+    virtual void frame_begin(void) {}
+
     /**
      * @brief One frame is emulated, pass on its output, false when the output failed (device gone)
      *

@@ -244,7 +244,26 @@ class ResidFpSidBackend final : public SidBackend
      * @param frames     max frames to take
      * @param voices     values to keep per frame (the first ones), clamped to scope_voices()
      */
-    size_t take_scope(int16_t * out, size_t frames, unsigned voices);
+    size_t take_scope(int16_t * out, size_t frames, unsigned voices)
+    {
+      return take_scope(out, frames, voices, nullptr);
+    }
+
+    /**
+     * @brief Take scope frames together with FM/OPL trace, one call consumes both
+     *
+     * FM trace is mono, one value per frame, at mix level (fm gain applied)
+     * 0 while no FM chip exists
+     *
+     * @param out        room for frames * voices int16_t
+     * @param frames     max frames to take
+     * @param voices     values to keep per frame, clamped to scope_voices()
+     * @param fm         room for frames int16_t, or nullptr
+     */
+    size_t take_scope(int16_t * out, size_t frames, unsigned voices, int16_t * fm);
+
+    /** @brief Has tune written to FM/OPL since configure() or reset()? */
+    bool fm_used(void) const { return fm_writes_ != 0; }
 
     /** @brief Drop everything rendered but not taken. */
     void discard(void);
@@ -374,6 +393,8 @@ class ResidFpSidBackend final : public SidBackend
     std::vector<int16_t> tap_;
     std::vector<int16_t> scope_;
     size_t scope_taken_ = 0;
+    /* FM trace, one value per scope frame, shares scope_taken_ */
+    std::vector<int16_t> scope_fm_;
 };
 
 } /* namespace usbsid */

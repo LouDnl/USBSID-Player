@@ -303,7 +303,7 @@ Embedded player:
 - [USBSID-Pico firmware](https://github.com/LouDnl/USBSID-Pico) ~ `_em` builds, Pico and Pico2 based boards  
 
 Web player:  
-- [USBSID-Pico Web configtool](https://usbsid.loudai.nl/)
+- [USBSID-Pico Web configtool](https://usbsid.nl/)
 - [HippoPlayer](https://hippoplayer.se) ~ a webbased Amiga emulator
 - [Deepsid](https://deepsid.chordian.net)  
 

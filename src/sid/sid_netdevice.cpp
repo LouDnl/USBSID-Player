@@ -344,14 +344,16 @@ void NetworkSidBackend::set_max_packet_bytes(uint32_t bytes)
 
 void NetworkSidBackend::set_max_batch_cycles(uint32_t cycles)
 {
-  max_batch_cycles_ = (cycles < kFlushMaxCycles) ? kFlushMaxCycles
+  if (cycles == 0) cycles = kFlushMaxCycles;
+  max_batch_cycles_ = (cycles < kMinBatchCycles) ? kMinBatchCycles
                     : (cycles > kMaxBatchCycles ? kMaxBatchCycles : cycles);
 }
 
 uint32_t NetworkSidBackend::flush_cycles(void) const
 {
   const uint32_t want = rtt_us_.load(std::memory_order_relaxed) * kFlushCyclesPerRttUs;
-  return (want < kFlushMinCycles) ? kFlushMinCycles : (want > max_batch_cycles_ ? max_batch_cycles_ : want);
+  const uint32_t floor = (kFlushMinCycles > max_batch_cycles_) ? max_batch_cycles_ : kFlushMinCycles;
+  return (want < floor) ? floor : (want > max_batch_cycles_ ? max_batch_cycles_ : want);
 }
 
 uint16_t NetworkSidBackend::max_frames(void) const

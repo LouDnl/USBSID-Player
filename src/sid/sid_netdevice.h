@@ -130,7 +130,7 @@ class NetworkSidBackend final : public SidBackend
     /**
      * @brief Set upper clamp of batch time in cycles
      *
-     * Clamp to kFlushMaxCycles..kMaxBatchCycles, default kFlushMaxCycles. flush_cycles() grows with round trip
+     * Clamp to kMinBatchCycles..kMaxBatchCycles, 0 selects default kFlushMaxCycles. flush_cycles() grows with round trip
      * up to this value. Value above kFlushMaxCycles also enables fast attack, see next_rtt_us()
      * Pair with set_max_packet_bytes() for larger packets. Server answers BUSY past own queue limit
      * Call before connect(), sender thread reads value without lock
@@ -183,7 +183,8 @@ class NetworkSidBackend final : public SidBackend
      * thread, one request at a time, at about a quarter of its time waiting (flush_cycles()) */
     static constexpr uint32_t kFlushMinCycles = 9828;
     static constexpr uint32_t kFlushMaxCycles = 45000;
-    /* Cap set_max_batch_cycles() input */
+    /* Bound set_max_batch_cycles() input, small servers (RP2040) need the low end */
+    static constexpr uint32_t kMinBatchCycles = 4096;
     static constexpr uint32_t kMaxBatchCycles = 200000;
     /* Set before connect(), read by emulation thread (flush_cycles()) and sender thread (request_ok()) */
     uint32_t max_batch_cycles_ = kFlushMaxCycles;

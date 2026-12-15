@@ -342,7 +342,7 @@ void usage(const char * argv0)
     "                    1020). Above 1024 needs server accepting it, Pico W\n"
     "                    takes 1024 at most. sid-device likely fails above\n"
     "                    4092 (untested)\n"
-    "  -nb, --nsd-batch CYCLES  batch time ceiling, 45000-200000 (default 45000);\n"
+    "  -nb, --nsd-batch CYCLES  batch time ceiling, 4096-200000 (default 45000);\n"
     "                    server answers BUSY past own queue limit;\n"
     "                    raised value adds fast attack on slow replies\n"
 #endif

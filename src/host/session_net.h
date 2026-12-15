@@ -45,8 +45,11 @@ class NetSessionSink final : public SessionSink
      * @param host  server name or address
      * @param port  TCP port, 6581 by default
      * @param sids  SIDs to announce, 0 for the tune count
+     * @param max_bytes     payload bytes per write packet, 1020..16384, 0 for default
+     * @param batch_cycles  batch time ceiling in cycles, 4096..200000, 0 for default
      */
-    NetSessionSink(std::string host, uint16_t port = 6581, uint8_t sids = 0);
+    NetSessionSink(std::string host, uint16_t port = 6581, uint8_t sids = 0,
+                   uint32_t max_bytes = 0, uint32_t batch_cycles = 0);
     ~NetSessionSink(void) override;
 
     const char * name(void) const override { return "network"; }

@@ -29,9 +29,13 @@
 
 namespace usbsid {
 
-NetSessionSink::NetSessionSink(std::string host, uint16_t port, uint8_t sids)
+NetSessionSink::NetSessionSink(std::string host, uint16_t port, uint8_t sids,
+                               uint32_t max_bytes, uint32_t batch_cycles)
   : host_(std::move(host)), port_(port), sids_(sids)
 {
+  /* Limits must be set before connect() starts the sender thread */
+  if (max_bytes > 0) net_.set_max_packet_bytes(max_bytes);
+  if (batch_cycles > 0) net_.set_max_batch_cycles(batch_cycles);
 }
 
 NetSessionSink::~NetSessionSink(void)

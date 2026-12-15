@@ -326,10 +326,10 @@ option) any later version (`GPL-2.0-or-later`), see [LICENSE](LICENSE). Vendored
 
 # Disclaimer
 The workings of this player are heavily inspired by and based upon the following fantastic projects:
-- [SidBerry](https://github.com/LouDnl/SidBerry) (USBSID version)
+- [SidBerry](https://github.com/LouDnl/SidBerry_usbsid) (USBSID version)
   * Original by [gianlucag](https://github.com/gianlucag)
   * USBSID version by [LouDnl](https://github.com/LouDnl)
-- [emudore-embedded](https://github.com/LouDnl/emudore-embedded) (USBSID version)
+- [emudore-embedded](https://github.com/LouDnl/emudore_usbsid) (USBSID version)
   * Original by [marioballano](https://github.com/marioballano)
   * USBSID version by [LouDnl](https://github.com/LouDnl)
 - [Vice](https://github.com/VICE-Team/svn-mirror) by [VICE-Team](https://github.com/VICE-Team)

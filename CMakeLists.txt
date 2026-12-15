@@ -584,6 +584,7 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
       ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_residfp.cpp
       ${CMAKE_CURRENT_LIST_DIR}/src/host/audio_out.cpp
       ${CMAKE_CURRENT_LIST_DIR}/src/host/session_audio.cpp
+      ${CMAKE_CURRENT_LIST_DIR}/src/host/session_tee.cpp
       ${US_RESIDFP_SOURCES}
       ${US_FM_SOURCES}
     )
@@ -790,6 +791,10 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
 
   set(US_TEST_NAMES bus ram cpu mmu cia vic sid player embedded prg keyboard web roms session)
   list(APPEND US_TEST_NAMES netdevice asid onboard vdrive)
+  ### Software audio and the scope tee, only with reSIDfp (test_scope_tee needs the usbsidsoft library below)
+  if(US_HAVE_RESIDFP)
+    list(APPEND US_TEST_NAMES scope_tee)
+  endif()
   if(US_SIDEMU_UPDATE OR US_C64_DISPLAY)
     list(APPEND US_TEST_NAMES screen_text)
   endif()
@@ -838,6 +843,29 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
     endforeach()
   endif()
 
+  ### Software audio sources for the scope tee test, the CLI lists the same files in US_SOFTSID_SOURCES
+  ### Same flags as the CLI (miniaudio and reSIDfp do not take the strict set)
+  if(US_HAVE_RESIDFP)
+    add_library(usbsidsoft STATIC
+      ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_residfp.cpp
+      ${CMAKE_CURRENT_LIST_DIR}/src/host/audio_out.cpp
+      ${CMAKE_CURRENT_LIST_DIR}/src/host/session_audio.cpp
+      ${CMAKE_CURRENT_LIST_DIR}/src/host/session_tee.cpp
+      ${US_RESIDFP_SOURCES}
+      ${US_FM_SOURCES})
+    target_link_libraries(usbsidsoft PUBLIC usbsidcore)
+    target_include_directories(usbsidsoft PUBLIC
+      ${CMAKE_CURRENT_LIST_DIR}/lib/miniaudio
+      ${US_RESIDFP_INCLUDE_DIRS}
+      ${US_FM_INCLUDE_DIRS})
+    target_compile_options(usbsidsoft PRIVATE -Wall -fno-rtti)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+      target_link_libraries(usbsidsoft PUBLIC ${CMAKE_DL_LIBS} m)
+    endif()
+    target_link_libraries(test_scope_tee PRIVATE usbsidsoft)
+    target_compile_definitions(test_scope_tee PRIVATE US_TEST_HAVE_SOFTSID=1)
+  endif()
+
   ### Aggregate runner with subcommands
   add_executable(usplayer-test
     ${CMAKE_CURRENT_LIST_DIR}/tests/usbsid_test.cpp
@@ -855,6 +883,10 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
     target_sources(usplayer-test PRIVATE
       ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_asid.cpp)
     target_compile_definitions(usplayer-test PRIVATE US_TEST_HAVE_ASID=1)
+  endif()
+  if(US_HAVE_RESIDFP)
+    target_link_libraries(usplayer-test PRIVATE usbsidsoft)
+    target_compile_definitions(usplayer-test PRIVATE US_TEST_HAVE_SOFTSID=1)
   endif()
   target_link_libraries(usplayer-test PRIVATE Threads::Threads)
   if(WIN32)

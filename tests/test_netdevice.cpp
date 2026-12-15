@@ -416,7 +416,9 @@ int test_netdevice_batch_default(void)
   be.set_max_packet_bytes(16384);
   US_CHECK_EQ_U(be.max_batch_cycles(), 45000, "default batch ceiling 45000");
   be.set_max_batch_cycles(10);
-  US_CHECK_EQ_U(be.max_batch_cycles(), 45000, "clamped up to 45000");
+  US_CHECK_EQ_U(be.max_batch_cycles(), 4096, "clamped up to 4096");
+  be.set_max_batch_cycles(0);
+  US_CHECK_EQ_U(be.max_batch_cycles(), 45000, "0 selects default 45000");
   be.set_max_batch_cycles(900000);
   US_CHECK_EQ_U(be.max_batch_cycles(), 200000, "clamped down to 200000");
   be.set_max_batch_cycles(45000);

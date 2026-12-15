@@ -68,6 +68,7 @@ struct AudioSinkOptions {
   int sid_volume = 100;                  /* percent, 0-300 */
   int fm_volume = 100;                   /* percent, 0-300 */
   unsigned buffer_ms = 120;              /* ring between emulation and device */
+  bool muted = false;                    /* no device, synthesis for the scope only */
 };
 
 /** @brief Longest window AudioSessionSink::read_scope() returns, in frames */
@@ -83,7 +84,7 @@ struct ScopeWindow {
 };
 
 /**
- * @brief reSIDfp into default audio device
+ * @brief reSIDfp into default audio device, or into a null device when muted
  *
  * Scope, filter and panning calls are safe from any thread while sink lives
  * Settings reach synthesis in prepare(), restore() and frame_done(),

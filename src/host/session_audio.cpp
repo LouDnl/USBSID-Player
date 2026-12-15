@@ -92,9 +92,11 @@ bool AudioSessionSink::attach(Machine & machine)
   if (!audio_.is_open()) {
     /* open() replaces queue read_scope() looks at */
     std::lock_guard<std::mutex> lk(scope_lock_);
-    if (!audio_.open(options_.rate, options_.stereo ? 2 : 1, options_.buffer_ms)) {
-      return false;
-    }
+    const unsigned ch = options_.stereo ? 2 : 1;
+    const bool opened = options_.muted
+      ? audio_.open_null(options_.rate, ch)
+      : audio_.open(options_.rate, ch, options_.buffer_ms);
+    if (!opened) return false;
   }
   machine.set_sid_backend(soft_);
   return true;
@@ -188,6 +190,8 @@ bool AudioSessionSink::frame_done(const std::atomic<bool> & stopping)
       }
       at += put;
       if (put == 0) {
+        /* A null device is never full, do not wait on it */
+        if (options_.muted) break;
         /* Ring full, device is the clock */
         if (stopping) return true;
         /* Stalled device, drop the rest and pace on wall_clock() */

@@ -61,6 +61,9 @@ const TestEntry kTests[] = {
   { "asid", us_test_asid },
   { "onboard", us_test_onboard },
   { "vdrive", us_test_vdrive },
+#if defined(US_TEST_HAVE_SOFTSID) && US_TEST_HAVE_SOFTSID
+  { "scope_tee", us_test_scope_tee },
+#endif
 #if (defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE) || (defined(US_C64_DISPLAY) && US_C64_DISPLAY)
   { "screen_text", us_test_screen_text },
 #endif

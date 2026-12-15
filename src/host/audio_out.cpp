@@ -133,6 +133,21 @@ bool AudioOut::open(unsigned rate, unsigned channels, unsigned buffer_ms)
   return true;
 }
 
+bool AudioOut::open_null(unsigned rate, unsigned channels)
+{
+  close();
+  if (rate == 0) { error_ = "sample rate of zero"; return false; }
+  if (channels < 1 || channels > 2) { error_ = "channels must be 1 or 2"; return false; }
+  rate_ = rate;
+  channels_ = channels;
+  underruns_.store(0, std::memory_order_relaxed);
+  last_fill_us_.store(steady_us(), std::memory_order_relaxed);
+  null_ = true;
+  open_ = true;
+  error_ = "";
+  return true;
+}
+
 void AudioOut::close(void)
 {
   if (device_ != nullptr) {
@@ -146,6 +161,7 @@ void AudioOut::close(void)
     }).detach();
   }
   open_ = false;
+  null_ = false;
   ring_.clear();
   head_.store(0, std::memory_order_relaxed);
   tail_.store(0, std::memory_order_relaxed);
@@ -153,6 +169,8 @@ void AudioOut::close(void)
 
 size_t AudioOut::space(void) const
 {
+  /* A null device never fills */
+  if (null_) return static_cast<size_t>(-1);
   if (ring_.empty()) return 0;
   const size_t cap = ring_.size();
   const size_t h = head_.load(std::memory_order_relaxed);
@@ -171,6 +189,7 @@ size_t AudioOut::queued(void) const
 
 size_t AudioOut::push(const int16_t * samples, size_t n)
 {
+  if (null_) return n;
   if (samples == nullptr || ring_.empty()) return 0;
   const size_t cap = ring_.size();
   size_t h = head_.load(std::memory_order_relaxed);
@@ -207,6 +226,8 @@ size_t AudioOut::pop(int16_t * out, size_t n)
 bool AudioOut::stalled(void) const
 {
   if (!open_) return true;
+  /* Nothing calls back on a null device, it is never late */
+  if (null_) return false;
   const int64_t last = last_fill_us_.load(std::memory_order_relaxed);
   return steady_us() - last >= kStallMs * 1000;
 }

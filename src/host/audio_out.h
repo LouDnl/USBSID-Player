@@ -62,6 +62,20 @@ class AudioOut
      */
     bool open(unsigned rate, unsigned channels = 1, unsigned buffer_ms = 120);
 
+    /**
+     * @brief Open a virtual device that plays nothing, always succeeds
+     *
+     * No OS device and no ring, push() takes everything, queued() is 0,
+     * stalled() is false. For synthesis that is only watched (scope tee)
+     *
+     * @param rate      sample rate reported by rate()
+     * @param channels  1 or 2, reported by channels()
+     */
+    bool open_null(unsigned rate, unsigned channels = 1);
+
+    /** @brief True for the virtual device of open_null() */
+    bool is_null(void) const { return null_; }
+
     /** @brief Channels the device was opened with */
     unsigned channels(void) const { return channels_; }
 
@@ -85,6 +99,7 @@ class AudioOut
      *
      * Samples are raw interleaved (n is 2 for one stereo frame), the output shape of
      * ResidFpSidBackend::take(). Returns the accepted count, fewer than n = ring full, retry later
+     * A null device accepts all n and keeps nothing
      */
     size_t push(const int16_t * samples, size_t n);
 
@@ -124,6 +139,7 @@ class AudioOut
     /* Opaque, miniaudio.h (4MB) is included in one translation unit only */
     void * device_ = nullptr;
     bool open_ = false;
+    bool null_ = false;
     unsigned rate_ = 0;
     unsigned channels_ = 1;
     const char * error_ = "";

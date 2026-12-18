@@ -85,6 +85,10 @@ else()
   set(US_SIDEMU_UPDATE 0)
 endif()
 
+### --scope voice view, command line player only, needs software audio (reSIDfp). On by default,
+### the C64 screen view always carries it
+set(SCOPE 1 CACHE STRING "Build --scope (CLI only)")
+
 ### C64 screen view (--display-*, --type, --expect), command line player only
 set(C64_DISPLAY 0 CACHE STRING "Build C64 screen view (CLI only)")
 ### Accept 1 or ON, pass 0 or 1 to compiler
@@ -280,6 +284,13 @@ else()
   message(STATUS "Software audio: OFF, lib/residfp is empty")
 endif()
 
+### --scope, see SCOPE above: command line player only, not WEB or EMBEDDED
+if(${WEB} EQUAL 0 AND ${EMBEDDED} EQUAL 0 AND (US_C64_DISPLAY OR (SCOPE AND US_HAVE_RESIDFP)))
+  set(US_SCOPE 1)
+else()
+  set(US_SCOPE 0)
+endif()
+
 ### Nuked-OPL3-fast (tgies), bit-exact fork of Nuked OPL3 pinned to upstream 1.8 (commit cfedb09)
 ### FM/OPL side of a SID+FM tune. Three files (opl3.c, opl3.h, wf_rom.h), LGPL-2.1-or-later, vendored in lib/nukedopl
 ### CLI and browser run the same engine. Only built beside software audio, embedded sends FM writes to the real chip
@@ -436,10 +447,14 @@ if(US_SIDEMU_UPDATE)
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/sidemu_update.cpp)
 endif()
 
+### Add --scope sources, see SCOPE above (session_tee.cpp comes with software audio)
+if(US_SCOPE)
+  list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/scope_view.cpp)
+endif()
+
 ### Add C64 screen view sources, see C64_DISPLAY above
 if(US_C64_DISPLAY)
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/c64_view.cpp)
-  list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/scope_view.cpp)
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/util/vic_render.cpp)
   ### Datel MIDI cartridge ACIA for --midi-in, host receive path has no RtMidi dependency
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/cart/MC68B50.cpp)
@@ -641,6 +656,7 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
     ${US_RTMIDI_INCLUDE_DIR}
     )
   target_compile_definitions(${EXECUTABLE} PRIVATE US_SOFTSID=${US_HAVE_RESIDFP})
+  target_compile_definitions(${EXECUTABLE} PRIVATE US_SCOPE=${US_SCOPE})
   target_compile_definitions(${EXECUTABLE} PRIVATE US_HAVE_NETDEVICE=${US_HAVE_NETDEVICE})
   target_compile_definitions(${EXECUTABLE} PRIVATE US_HAVE_RTMIDI=${US_HAVE_RTMIDI})
   if(RING_OVERRIDE)  # Accepts 1 or ON
@@ -811,7 +827,10 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
     list(APPEND US_TEST_NAMES sidemu_update)
   endif()
   if(US_C64_DISPLAY)
-    list(APPEND US_TEST_NAMES c64_view scope_view vic_render midi_in)
+    list(APPEND US_TEST_NAMES c64_view vic_render midi_in)
+  endif()
+  if(US_SCOPE)
+    list(APPEND US_TEST_NAMES scope_view)
   endif()
   list(APPEND US_TEST_NAMES cli_help)
 
@@ -845,7 +864,7 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
   target_include_directories(test_cli_help PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/host)
   target_compile_definitions(test_cli_help PRIVATE
     US_PLAYER_VERSION="test" US_HAVE_RTMIDI=${US_HAVE_RTMIDI} US_HAVE_NETDEVICE=${US_HAVE_NETDEVICE}
-    US_C64_DISPLAY=${US_C64_DISPLAY})
+    US_C64_DISPLAY=${US_C64_DISPLAY} US_SCOPE=${US_SCOPE})
 
   ### The network backend is CLI-only and not in usbsidcore
   target_sources(test_netdevice PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_netdevice.cpp)

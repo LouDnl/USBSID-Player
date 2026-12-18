@@ -65,10 +65,14 @@
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
 #include "sidemu_update.h"
 #endif
+#if defined(US_SCOPE) && US_SCOPE
+#include <memory>
+#include "scope_view.h"
+#include "session_tee.h"
+#endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
 #include <memory>
 #include "c64_view.h"
-#include "session_tee.h"
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY && US_HAVE_RTMIDI
 #include <memory>
@@ -185,6 +189,8 @@ void on_signal(int)
   console_restore();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   live_view_signal_restore();
+#endif
+#if defined(US_SCOPE) && US_SCOPE
   scope_overlay_signal_restore();
 #endif
   g_stop = 1;
@@ -739,6 +745,12 @@ int main(int argc, char ** argv)
   std::string sidemu_files;           /* --sidemu-files LIST, hidden: comma separated PRG names */
   bool sidemu_sync = false;           /* --sidemu-sync, hidden: blocking cycled writes, no ring */
 #endif
+#if defined(US_SCOPE) && US_SCOPE
+  bool scope_on = false;                    /* --scope */
+#endif
+#if defined(US_SCOPE) && US_SCOPE && !(defined(US_C64_DISPLAY) && US_C64_DISPLAY)
+  const bool display_live = false;          /* no screen view in this build */
+#endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   const char * display_dump_path = nullptr; /* --display-dump FILE, - for stdout */
   long long display_at = 0;                 /* --display-at N, 0: dump at exit */
@@ -750,7 +762,6 @@ int main(int argc, char ** argv)
   const char * expect_text = nullptr;       /* --expect TEXT */
   bool display_live = false;                /* --display */
   long display_fps = 0;                     /* --display-fps N, 0: default */
-  bool scope_on = false;                     /* --scope */
 #if US_HAVE_RTMIDI
   const char * midi_in_spec = nullptr;      /* --midi-in PORT or list */
 #endif
@@ -814,6 +825,9 @@ int main(int argc, char ** argv)
     else if (!strcmp(a, "--sidemu-trace")) sidemu_trace = true;
     else if (!strcmp(a, "--sidemu-settle") && i + 1 < argc) sidemu_settle = atoi(argv[++i]);
 #endif
+#if defined(US_SCOPE) && US_SCOPE
+    else if (!strcmp(a, "--scope")) scope_on = true;
+#endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
     else if (!strcmp(a, "--display-dump") && i + 1 < argc) display_dump_path = argv[++i];
     else if (!strcmp(a, "--display-at") && i + 1 < argc) {
@@ -833,7 +847,6 @@ int main(int argc, char ** argv)
     else if (!strcmp(a, "--type") && i + 1 < argc) type_text = argv[++i];
     else if (!strcmp(a, "--expect") && i + 1 < argc) expect_text = argv[++i];
     else if (!strcmp(a, "--display")) display_live = true;
-    else if (!strcmp(a, "--scope")) scope_on = true;
     else if (!strcmp(a, "--display-fps") && i + 1 < argc) {
       display_fps = atol(argv[++i]);
       if (display_fps < 1 || display_fps > 1000) {
@@ -1018,12 +1031,6 @@ int main(int argc, char ** argv)
     printf("--display-fps needs --display\n");
     return 2;
   }
-  if (scope_on && !display_live && !ScopeOverlay::terminal_ok()) {
-    printf("--scope needs --display or a terminal on stdin and stdout\n");
-    return 2;
-  }
-  /* Overlay sits from column 83: keep printed lines clear of it */
-  if (scope_on && !display_live && ScopeOverlay::wide_enough()) g_text_cut_cols = kScopeOverlayLeftCols + kScopeGapCols;
 #if US_HAVE_RTMIDI
   /* Port picked before tune load, opened right before playback loop */
   int midi_in_port = -1;
@@ -1060,6 +1067,18 @@ int main(int argc, char ** argv)
       return 2;
     }
   }
+#endif
+#if defined(US_SCOPE) && US_SCOPE
+  if (scope_on && !display_live && !ScopeOverlay::terminal_ok()) {
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    printf("--scope needs --display or a terminal on stdin and stdout\n");
+#else
+    printf("--scope needs a terminal on stdin and stdout\n");
+#endif
+    return 2;
+  }
+  /* Overlay sits from column 83: keep printed lines clear of it */
+  if (scope_on && !display_live && ScopeOverlay::wide_enough()) g_text_cut_cols = kScopeOverlayLeftCols + kScopeGapCols;
 #endif
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   /* Run hidden SIDEmu firmware update PRGs against real board, then exit
@@ -1418,7 +1437,7 @@ int main(int argc, char ** argv)
   SoftSidModel soft_model = SoftSidModel::Mos6581;
   uint32_t soft_clock = 0;
 
-#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#if defined(US_SCOPE) && US_SCOPE
   /* --scope: voice history for the live view, fed from soft or from a muted copy of it */
   ScopeSet scope_set;
   size_t scope_window = 0;                /* frames one scope row covers */
@@ -1604,7 +1623,7 @@ int main(int argc, char ** argv)
     no_device = true;
   }
 
-#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#if defined(US_SCOPE) && US_SCOPE
   if (scope_on) {
     constexpr unsigned kShadowRate = 32000;
     constexpr unsigned kWindowMs = 30;
@@ -1863,7 +1882,7 @@ int main(int argc, char ** argv)
     if (trace != nullptr) machine.set_sid_backend(*trace);
   }
 
-#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#if defined(US_SCOPE) && US_SCOPE
   /* Muted copy: same clock change, then take over register file of init routine */
   if (scope_fan && timing.clock_hz != scope_clock) {
     if (!scope_shadow.configure(scope_chips, static_cast<double>(timing.clock_hz), scope_rate,
@@ -1961,9 +1980,13 @@ int main(int argc, char ** argv)
   LiveView live_view(display_fps > 0 ? static_cast<unsigned>(display_fps) : kDisplayFpsDefault);
   uint64_t display_late = 0;  /* paced frames that came late, footer */
   if (scope_on && display_live && scope_set.voices > 0) live_view.set_scope(&scope_set, scope_window);
+#endif
+#if defined(US_SCOPE) && US_SCOPE
   /* Without --display the scope is drawn over the right columns of the normal output */
   ScopeOverlay scope_overlay;
   if (scope_on && !display_live && scope_set.voices > 0) scope_overlay.set_scope(&scope_set, scope_window);
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   live_view.set_ascii(display_ascii);
   live_view.set_pixels(display_pixels);
   live_view.set_pixel_mode(display_pixel_mode);
@@ -1988,6 +2011,8 @@ int main(int argc, char ** argv)
     live_view.set_logo_info(lines);
   };
   logo_info();
+#endif
+#if defined(US_SCOPE) && US_SCOPE
   /* Move voice and FM frames a backend rendered into history */
   const auto scope_feed = [&](ResidFpSidBackend & backend) {
     const unsigned voices = backend.scope_voices();
@@ -2008,6 +2033,8 @@ int main(int argc, char ** argv)
     }
     scope_set.fm_used = backend.fm_used();
   };
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   /* Message to footer while view runs, else on its own line */
   const auto view_message = [&](const char * label, const char * text) -> bool {
     if (!live_view.active()) return false;
@@ -2061,11 +2088,14 @@ int main(int argc, char ** argv)
                         usb.sids_socket_two() > 0 && !force_address &&
                         !usb.mirror().active();
 
-#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#if defined(US_SCOPE) && US_SCOPE
   const char * scope_key_help = scope_on ? "             o toggle scope,\n" : "";
-  const char * pixel_key_help = display_live ? "             g text or picture screen, v picture mode,\n" : "";
 #else
   const char * scope_key_help = "";
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  const char * pixel_key_help = display_live ? "             g text or picture screen, v picture mode,\n" : "";
+#else
   const char * pixel_key_help = "";
 #endif
   if (keys) {
@@ -2306,6 +2336,8 @@ int main(int argc, char ** argv)
     if (display_pace) pacer.rebase(frame);
     if (!live_view.open()) printf("  display  : cannot open live view\n");
   }
+#endif
+#if defined(US_SCOPE) && US_SCOPE
   if (scope_overlay.open()) {
     printf("  scope    : over the right columns, o toggles\n");
     /* As tall as the player text: banner to here, plus the status line under it */
@@ -2390,7 +2422,7 @@ int main(int argc, char ** argv)
               machine.set_sid_backend(*active_backend);
               pacer.rebase(frame);
               restore_registers();
-#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#if defined(US_SCOPE) && US_SCOPE
               /* Shadow saw nothing during seek, restart its clock */
               if (scope_fan) scope_fan->anchor();
 #endif
@@ -2454,14 +2486,19 @@ int main(int argc, char ** argv)
           printf("\r  socket   : %s\033[K\n", cfg.force_socket_two ? "two" : "one");
           break;
         }
-#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#if defined(US_SCOPE) && US_SCOPE
         case 'o':
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
           if (scope_on && live_view.active()) {
             view_message("scope", live_view.toggle_scope() ? "on" : "off");
-          } else if (scope_overlay.active()) {
+          } else
+#endif
+          if (scope_overlay.active()) {
             printf("\r  scope    : %s\033[K\n", scope_overlay.toggle() ? "on" : "off");
           }
           break;
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
         case 'g':
           if (live_view.active()) {
             const bool picture = live_view.toggle_pixels();
@@ -2506,6 +2543,8 @@ int main(int argc, char ** argv)
         info.keys_dropped = key_backlog.dropped();
         live_view.draw(machine, info);
       }
+#endif
+#if defined(US_SCOPE) && US_SCOPE
       scope_overlay.draw();
 #endif
       if (status_line) {
@@ -2556,7 +2595,7 @@ int main(int argc, char ** argv)
     }
 #endif
 
-#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#if defined(US_SCOPE) && US_SCOPE
     /* Muted copy: clock to end of frame, drop its audio, keep its voices */
     if (scope_fan) {
       scope_fan->catch_up();
@@ -2576,7 +2615,7 @@ int main(int argc, char ** argv)
       size_t frames_got;
       while ((frames_got = soft.take(soft_buf.data(), soft_buf.size() / ch)) != 0) {
         const size_t n = frames_got * ch;
-#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#if defined(US_SCOPE) && US_SCOPE
         if (scope_on) scope_set.mix.push(soft_buf.data(), frames_got);
 #endif
         if (output == OutputMode::Wav) {
@@ -2600,8 +2639,10 @@ int main(int argc, char ** argv)
     }
 
     if (drive) drive->refresh();
-#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#if defined(US_SCOPE) && US_SCOPE
     if (scope_on && soft_active) scope_feed(soft);
+#endif
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
     /* Queue --type keys as queue frees up, dump at --display-at, check --expect after typing */
     type_feeder.feed(machine.keyboard());
     key_backlog_pump();
@@ -2629,6 +2670,8 @@ int main(int argc, char ** argv)
       info.keys_dropped = key_backlog.dropped();
       live_view.draw(machine, info);
     }
+#endif
+#if defined(US_SCOPE) && US_SCOPE
     scope_overlay.draw();
 #endif
 
@@ -2719,6 +2762,8 @@ int main(int argc, char ** argv)
 
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   live_view.close();
+#endif
+#if defined(US_SCOPE) && US_SCOPE
   scope_overlay.close();
 #endif
   player.stop();

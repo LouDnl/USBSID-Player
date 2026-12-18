@@ -3,23 +3,13 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 
 #### Version: Unreleased
 * Fix the scope staying flat with `-f`, `-fa` and the `x` key
-  - feed the scope copy the tune register layout, not the moved board registers
 * Fix key notes of `m`, `x`, `o` and `d` adding a line under `--scope`
-  - show them on the status line, which waits 1.5 seconds
 * Fix `m` key to report a locked audio switch only when the lock flag is set
 * Fix `-rr` to open the board unthreaded, reads work for in-band config of `usbsidcfg.prg`
-  - send a SID register reset from reset() in sync mode
 * Split the command line help into a short default view and one section per item
 * Add D64 disk images to the command line player
-  - add `--disk`, `--d64-file`, key `d`, a virtual drive and an emulated 1541 with `--drive-1541` and `--drive-rom`
 * Add a VIC picture renderer to the command line player
-  - draw per raster line state: FLI, splits, multiplexed sprites, open borders and sprite collisions
-  - add `--display-pixels` with half block, braille and kitty rows, key `g` and `v`
-  - write `.ppm` pictures with `--display-dump`
 * Add `--scope` voice scope to the command line player, with or without `--display`
-  - draw it beside the C64 screen or over the right columns of the normal output
-  - add SCOPE build option, on by default with reSIDfp, `-DC64_DISPLAY=1` keeps it on
-  - add a static logo, VIC mode notes in the footer and the `o` key
 * Add SID SYNTH as second embedded C64 Midi application
 * Add packet size and batch ceiling options to netdevice backend
 * Add `--mirror` to copy socket one writes to socket two

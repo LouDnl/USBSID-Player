@@ -2238,7 +2238,23 @@ int main(int argc, char ** argv)
     if (output == OutputMode::NetDevice) return disp_clock::now() >= disp_status_next;
     return (frame - status_at) >= 5;
   };
+  /* Key notes under --scope without --display stay on the status line: a new line would scroll the
+   * terminal and leave the overlay rows behind. The status print waits a moment so the note can be read */
+  disp_clock::time_point note_hold_until = disp_clock::time_point();
+  const auto note_held = [&]() -> bool { return disp_clock::now() < note_hold_until; };
+  const auto key_note = [&](const char * label, const char * text) {
+#if defined(US_SCOPE) && US_SCOPE
+    if (scope_overlay.active()) {
+      printf("\r  %-9s: %s\033[K", label, text);
+      fflush(stdout);
+      note_hold_until = disp_clock::now() + std::chrono::milliseconds(1500);
+      return;
+    }
+#endif
+    printf("\r  %-9s: %s\033[K\n", label, text);
+  };
   const auto print_status = [&]() {
+    if (note_held()) return;
     status_at = frame;
     disp_status_next = disp_clock::now() + std::chrono::milliseconds(100);
     /* Song length beside the clock when the database knows it */
@@ -2404,7 +2420,7 @@ int main(int argc, char ** argv)
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
             if (!view_message("disk", text))
 #endif
-              printf("\n  disk     : %s\n", text);
+              key_note("disk", text);
           }
           break;
         /* Restart the current song, also works on a single song tune */
@@ -2485,7 +2501,7 @@ int main(int argc, char ** argv)
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
           if (!view_message("audio", msg))
 #endif
-          printf("\r  audio    : %s\033[K\n", msg);
+          key_note("audio", msg);
           break;
         }
         /* Toggle -f live: silence, flip mapping, restore all chips */
@@ -2498,7 +2514,7 @@ int main(int argc, char ** argv)
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
           if (!view_message("socket", cfg.force_socket_two ? "two" : "one"))
 #endif
-          printf("\r  socket   : %s\033[K\n", cfg.force_socket_two ? "two" : "one");
+          key_note("socket", cfg.force_socket_two ? "two" : "one");
           break;
         }
 #if defined(US_SCOPE) && US_SCOPE
@@ -2509,7 +2525,7 @@ int main(int argc, char ** argv)
           } else
 #endif
           if (scope_overlay.active()) {
-            printf("\r  scope    : %s\033[K\n", scope_overlay.toggle() ? "on" : "off");
+            key_note("scope", scope_overlay.toggle() ? "on" : "off");
           }
           break;
 #endif
@@ -2562,7 +2578,7 @@ int main(int argc, char ** argv)
 #if defined(US_SCOPE) && US_SCOPE
       scope_overlay.draw();
 #endif
-      if (status_line) {
+      if (status_line && !note_held()) {
         const uint64_t shown = disp_frames();
         const uint32_t song_ms = song_length_ms(lengths, player.tune(), player.song(), use_songlengths);
         if (song_ms > 0) {
@@ -2591,7 +2607,7 @@ int main(int argc, char ** argv)
         midi_dropped_shown = midi_queue.dropped();
         const std::string msg = std::to_string(midi_dropped_shown) + " dropped, queue full";
         if (!view_message("midi", msg.c_str()))
-          printf("%s  midi     : %s\033[K\n", status_line ? "\r" : "", msg.c_str());
+          key_note("midi", msg.c_str());
       }
     }
 #endif

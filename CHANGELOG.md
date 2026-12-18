@@ -2,6 +2,8 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Fix key notes of `m`, `x`, `o` and `d` adding a line under `--scope`
+  - show them on the status line, which waits 1.5 seconds
 * Fix `m` key to report a locked audio switch only when the lock flag is set
 * Fix `-rr` to open the board unthreaded, reads work for in-band config of `usbsidcfg.prg`
   - send a SID register reset from reset() in sync mode

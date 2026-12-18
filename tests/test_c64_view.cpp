@@ -195,6 +195,14 @@ void test_footer(void)
   if (pasted.size() == 4) US_CHECK_EQ_STR(pasted[3].c_str(), "keys : 150 queued, 12 dropped", "dropped only if cap hit");
   info.keys_queued = 0;
   US_CHECK_EQ_U(split_lines(view_footer(m, info, "")).size(), 3u, "empty backlog shows message again");
+
+  /* A VIC mode note uses the message row: four lines, same as with a message */
+  m.vic().io_write(0x11, 0x3b);
+  const std::vector<std::string> noted = split_lines(view_footer(m, info, ""));
+  US_CHECK_EQ_U(noted.size(), kFooterRows, "mode note keeps the footer height");
+  if (noted.size() == kFooterRows) US_CHECK(noted[3].compare(0, 7, "mode : ") == 0, "mode note text");
+  US_CHECK_EQ_U(split_lines(view_footer(m, info, "audio : stereo")).size(), kFooterRows,
+                "message row has same height");
 }
 
 /* Expected event: kind plus matrix place for C64 keys */

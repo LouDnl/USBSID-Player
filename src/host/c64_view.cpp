@@ -27,9 +27,11 @@
 
 #include "c64_view.h"
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
+#include <cstring>
 
 #if defined(_WIN32)
   #ifndef WIN32_LEAN_AND_MEAN
@@ -44,6 +46,7 @@
     #define ENABLE_VIRTUAL_TERMINAL_PROCESSING 0x0004
   #endif
 #else
+  #include <sys/ioctl.h>
   #include <unistd.h>
 #endif
 
@@ -103,9 +106,9 @@ bool screen_contains(Machine & machine, const std::string & text)
   return screen_grab(machine, false).find(text) != std::string::npos;
 }
 
-bool display_dump(Machine & machine, const char * path, bool ansi)
+bool display_dump(Machine & machine, const char * path, bool ansi, bool ascii)
 {
-  const std::string screen = screen_grab(machine, ansi);
+  const std::string screen = screen_grab(machine, ansi, ascii);
   const bool to_stdout = path[0] == '-' && path[1] == '\0';
   FILE * out = to_stdout ? stdout : fopen(path, "w");
   if (out == nullptr) return false;
@@ -193,6 +196,11 @@ std::string view_footer(Machine & machine, const ViewInfo & info, const std::str
     std::string pasted = "keys : " + std::to_string(info.keys_queued) + " queued";
     if (info.keys_dropped > 0) pasted += ", " + std::to_string(info.keys_dropped) + " dropped";
     return std::string(buf) + pasted;
+  }
+  /* Mode note takes the message row */
+  if (message.empty()) {
+    const std::string modes = screen_modes(machine);
+    if (!modes.empty()) return std::string(buf) + "mode : " + modes;
   }
   return std::string(buf) + message;
 }
@@ -370,6 +378,24 @@ bool write_all(const char * data, size_t size, bool check_active)
   return true;
 }
 
+/* Terminal size, false when unknown */
+bool term_size(unsigned & cols, unsigned & rows)
+{
+#if defined(_WIN32)
+  CONSOLE_SCREEN_BUFFER_INFO info;
+  if (!GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE), &info)) return false;
+  cols = static_cast<unsigned>(info.srWindow.Right - info.srWindow.Left + 1);
+  rows = static_cast<unsigned>(info.srWindow.Bottom - info.srWindow.Top + 1);
+  return true;
+#else
+  struct winsize ws;
+  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) != 0 || ws.ws_col == 0) return false;
+  cols = ws.ws_col;
+  rows = ws.ws_row;
+  return true;
+#endif
+}
+
 } /* namespace */
 
 bool LiveView::terminal_ok(void)
@@ -431,11 +457,42 @@ bool LiveView::draw(Machine & machine, const ViewInfo & info)
       std::chrono::steady_clock::now().time_since_epoch()).count());
   if (!gate_.due(now_us)) return false;
 
-  std::vector<std::string> next = split_lines(screen_grab(machine, true));
-  for (std::string & line : split_lines(view_footer(machine, info, message_)))
-    next.push_back(std::move(line));
-  /* Empty message line still counts as row, keeps footer height fixed */
-  if (message_.empty()) next.push_back(std::string());
+  unsigned cols = 0, term_rows = 0;
+  term_size(cols, term_rows);
+
+  std::vector<std::string> next;
+  unsigned screen_cols = kScreenViewCols;
+  /* SID files draw no screen under player driver, show logo until something is drawn or typed */
+  const bool forced = logo_forced_ && strcmp(info.keys, "c64") != 0;
+  next = split_lines((forced || screen_idle(machine)) ? screen_logo(machine, logo_info_)
+                                          : screen_grab(machine, true, ascii_));
+  const size_t screen_rows = next.size();
+  std::vector<std::string> footer = split_lines(view_footer(machine, info, message_));
+  /* Empty message row still counts, a fixed height keeps scope rows in place */
+  if (footer.size() < kFooterRows) footer.resize(kFooterRows);
+  for (std::string & line : footer) next.push_back(std::move(line));
+
+  if (scope_shown()) {
+    const size_t footer_rows = next.size() - screen_rows;
+    /* Text screen rows are 40 columns plus a border of 2 each side */
+    const ScopeLayout layout = scope_layout(cols, term_rows, scope_->voices, scope_->extra_rows(),
+                                            screen_cols, static_cast<unsigned>(screen_rows),
+                                            static_cast<unsigned>(footer_rows));
+    if (layout.voices > 0) {
+      /* Beside: panel as tall as screen rows the terminal shows */
+      unsigned height = static_cast<unsigned>(screen_rows);
+      if (term_rows > 0) height = std::min(height, term_rows);
+      const std::vector<std::string> panel = scope_set_grid(
+        *scope_, layout, scope_window_, true, layout.beside ? height : 0u);
+      if (layout.beside) {
+        const std::string gap(kScopeGapCols, ' ');
+        for (size_t i = 0; i < panel.size() && i < screen_rows; i++) next[i] += gap + panel[i];
+      } else {
+        next.push_back(std::string());
+        for (const std::string & row : panel) next.push_back(row);
+      }
+    }
+  }
 
   const std::string bytes = frame_diff(shown_, next);
   if (bytes.empty()) return false;

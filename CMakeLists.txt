@@ -438,6 +438,7 @@ endif()
 ### Add C64 screen view sources, see C64_DISPLAY above
 if(US_C64_DISPLAY)
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/c64_view.cpp)
+  list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/scope_view.cpp)
   ### Datel MIDI cartridge ACIA for --midi-in, host receive path has no RtMidi dependency
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/cart/MC68B50.cpp)
 endif()

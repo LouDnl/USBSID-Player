@@ -25,6 +25,7 @@
  *
  */
 
+#include <algorithm>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -62,13 +63,106 @@
 #include "sidemu_update.h"
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#include <memory>
 #include "c64_view.h"
+#include "session_tee.h"
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY && US_HAVE_RTMIDI
 #include <memory>
 #include "cart/MC68B50.h"
 #include "midi_in.h"
 #endif
+
+#include <cstdarg>
+
+namespace {
+/* Lines the player printed since its banner: --scope without --display covers as many rows */
+unsigned g_player_lines = 0;
+
+/* Visible columns kept for printed text while the scope overlay draws beside it, 0 is off */
+unsigned g_text_cut_cols = 0;
+
+/* Column state of the line being printed, kept across printf calls: lines are often built
+ * from several pieces. Lines past cols visible columns end in "...", whole UTF-8 characters.
+ * Lines holding an escape or carriage return (status line, messages) are left alone */
+struct LineCut {
+  unsigned col = 0;          /* visible characters written on this line */
+  bool plain = true;         /* no escape or CR seen on this line */
+  bool dropping = false;     /* "..." written, rest of line dropped */
+  std::string held;          /* last 3 columns, written once the line ends or is cut */
+  unsigned held_chars = 0;
+};
+LineCut g_line_cut;
+
+std::string cut_stream(const std::string & text, unsigned cols)
+{
+  LineCut & st = g_line_cut;
+  std::string out;
+  size_t i = 0;
+  while (i < text.size()) {
+    const unsigned char c = static_cast<unsigned char>(text[i]);
+    if (c == '\n') {
+      out += st.held;
+      out += '\n';
+      st = LineCut();
+      i++;
+      continue;
+    }
+    if (c == 0x1b || c == '\r') {
+      st.plain = false;
+      out += st.held;
+      st.held.clear();
+      st.held_chars = 0;
+    }
+    /* One whole character */
+    size_t len = 1;
+    if (c >= 0xf0) len = 4; else if (c >= 0xe0) len = 3; else if (c >= 0xc0) len = 2;
+    len = std::min(len, text.size() - i);
+    const std::string ch = text.substr(i, len);
+    i += len;
+    if (!st.plain) { out += ch; continue; }
+    if (st.dropping) continue;
+    if (st.col < cols - 3) { out += ch; st.col++; continue; }
+    /* Last 3 columns wait: more text turns them into dots */
+    if (st.col < cols) { st.held += ch; st.held_chars++; st.col++; continue; }
+    out += "...";
+    st.held.clear();
+    st.held_chars = 0;
+    st.dropping = true;
+  }
+  return out;
+}
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 1, 2)))
+#endif
+int counted_printf(const char * fmt, ...)
+{
+  va_list ap, copy;
+  va_start(ap, fmt);
+  va_copy(copy, ap);
+  char small[512];
+  const int n = vsnprintf(small, sizeof(small), fmt, copy);
+  va_end(copy);
+  if (n > 0) {
+    std::string text(small);
+    if (static_cast<size_t>(n) >= sizeof(small)) {
+      text.resize(static_cast<size_t>(n) + 1);
+      va_list again;
+      va_copy(again, ap);
+      vsnprintf(&text[0], text.size(), fmt, again);
+      va_end(again);
+      text.resize(static_cast<size_t>(n));
+    }
+    for (const char c : text) if (c == '\n') g_player_lines++;
+    if (g_text_cut_cols > 0) text = cut_stream(text, g_text_cut_cols);
+    fwrite(text.data(), 1, text.size(), stdout);
+  }
+  va_end(ap);
+  return n;
+}
+} /* namespace */
+#define printf counted_printf
 
 /* Set by CMakeLists.txt from .version */
 #ifndef US_PLAYER_VERSION
@@ -87,6 +181,7 @@ void on_signal(int)
   console_restore();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   live_view_signal_restore();
+  scope_overlay_signal_restore();
 #endif
   g_stop = 1;
 }
@@ -519,6 +614,32 @@ const char * play_time(uint64_t frames, double rate)
   return buf;
 }
 
+/* Print a label/value line wrapped at width columns, continuation lines start under the value.
+ * indent is the label width including its colon and space */
+void print_wrapped(const std::string & line, size_t indent, size_t width)
+{
+  std::string cur = line.substr(0, std::min(indent, line.size()));
+  size_t pos = cur.size();
+  bool empty_line = true;
+  while (pos < line.size()) {
+    while (pos < line.size() && line[pos] == ' ') pos++;
+    size_t end = line.find(' ', pos);
+    if (end == std::string::npos) end = line.size();
+    if (end == pos) break;
+    const std::string word = line.substr(pos, end - pos);
+    if (!empty_line && cur.size() + 1 + word.size() > width) {
+      printf("%s\n", cur.c_str());
+      cur.assign(indent, ' ');
+      empty_line = true;
+    }
+    if (!empty_line) cur += ' ';
+    cur += word;
+    empty_line = false;
+    pos = end;
+  }
+  printf("%s\n", cur.c_str());
+}
+
 void print_tune(const SidFile & t, bool stereo)
 {
   char text[kUtf8FieldSize];
@@ -532,15 +653,23 @@ void print_tune(const SidFile & t, bool stereo)
          t.load_addr, t.load_last_addr, t.init_addr, t.play_addr);
   printf("  video    : %s\n",
          t.video_known ? vic_timing(t.video_model).name : "unspecified");
-  printf("  sids     : %u", t.sid_count);
-  for (uint8_t i = 0; i < t.sid_count; i++) printf(" $%04x", t.sid_addr[i]);
+  /* Long lines wrap under the value, a scope overlay sits right of column 82 */
+  char piece[96];
+  std::string sids_line;
+  snprintf(piece, sizeof(piece), "  sids     : %u", t.sid_count);
+  sids_line = piece;
+  for (uint8_t i = 0; i < t.sid_count; i++) {
+    snprintf(piece, sizeof(piece), " $%04x", t.sid_addr[i]);
+    sids_line += piece;
+  }
   /* Output is not decided yet, warn for both
    * Boards (usbsid/webusb) have 4 sockets, audio/nsd go up to kMaxSids (15) */
   if (t.sid_count > 4) {
-    printf(" (a real board plays the first 4; --output=audio or "
-           "--output=nsd plays all %u)", t.sid_count);
+    snprintf(piece, sizeof(piece), " (a real board plays the first 4; --output=audio or "
+             "--output=nsd plays all %u)", t.sid_count);
+    sids_line += piece;
   }
-  printf("\n");
+  print_wrapped(sids_line, 13, 80);
 
   if (t.version == 5) {
     if (t.sid_count > 1) {
@@ -559,14 +688,15 @@ void print_tune(const SidFile & t, bool stereo)
         default: break;
       }
       /* Only honoured with --stereo on audio/wav, a board ignores it */
-      printf("  panning  : %s/%s, %s:", layout, mode,
-             stereo ? "honoured on --output=audio/wav (--stereo)"
-                    : "hint only, this player mixes to one channel");
+      std::string pan_line = std::string("  panning  : ") + layout + "/" + mode + ", " +
+        (stereo ? "honoured on --output=audio/wav (--stereo)"
+                : "hint only, this player mixes to one channel") + ":";
       /* t.sid_pan[] is kMaxSids sized, same as t.sid_count */
       for (uint8_t i = 0; i < t.sid_count; i++) {
-        printf(" %c", t.sid_pan[i] == SidPan::Left ? 'L' : t.sid_pan[i] == SidPan::Right ? 'R' : 'C');
+        pan_line += ' ';
+        pan_line += t.sid_pan[i] == SidPan::Left ? 'L' : t.sid_pan[i] == SidPan::Right ? 'R' : 'C';
       }
-      printf("\n");
+      print_wrapped(pan_line, 13, 80);
     }
     if (t.has_fm_opl) printf("  FM/OPL   : yes, SFX Sound Expander / FM YAM compatible\n");
     if (t.has_embedded_song_lengths) {
@@ -772,10 +902,12 @@ int main(int argc, char ** argv)
   const char * display_dump_path = nullptr; /* --display-dump FILE, - for stdout */
   long long display_at = 0;                 /* --display-at N, 0: dump at exit */
   bool display_ansi = false;                /* --display-ansi */
+  bool display_ascii = false;               /* --display-ascii */
   const char * type_text = nullptr;         /* --type TEXT */
   const char * expect_text = nullptr;       /* --expect TEXT */
   bool display_live = false;                /* --display */
   long display_fps = 0;                     /* --display-fps N, 0: default */
+  bool scope_on = false;                     /* --scope */
 #if US_HAVE_RTMIDI
   const char * midi_in_spec = nullptr;      /* --midi-in PORT or list */
 #endif
@@ -838,9 +970,11 @@ int main(int argc, char ** argv)
       if (display_at < 1) { printf("--display-at needs frame number 1 or above\n"); return 2; }
     }
     else if (!strcmp(a, "--display-ansi")) display_ansi = true;
+    else if (!strcmp(a, "--display-ascii")) display_ascii = true;
     else if (!strcmp(a, "--type") && i + 1 < argc) type_text = argv[++i];
     else if (!strcmp(a, "--expect") && i + 1 < argc) expect_text = argv[++i];
     else if (!strcmp(a, "--display")) display_live = true;
+    else if (!strcmp(a, "--scope")) scope_on = true;
     else if (!strcmp(a, "--display-fps") && i + 1 < argc) {
       display_fps = atol(argv[++i]);
       if (display_fps < 1 || display_fps > 1000) {
@@ -996,6 +1130,10 @@ int main(int argc, char ** argv)
     printf("--display-at and --display-ansi need --display-dump\n");
     return 2;
   }
+  if (display_ascii && !display_live && !display_ansi) {
+    printf("--display-ascii needs --display or --display-ansi\n");
+    return 2;
+  }
   if (display_dump_path != nullptr || type_text != nullptr || expect_text != nullptr ||
       display_live) {
     const char * refused = nullptr;
@@ -1012,6 +1150,12 @@ int main(int argc, char ** argv)
     printf("--display-fps needs --display\n");
     return 2;
   }
+  if (scope_on && !display_live && !ScopeOverlay::terminal_ok()) {
+    printf("--scope needs --display or a terminal on stdin and stdout\n");
+    return 2;
+  }
+  /* Overlay sits from column 83: keep printed lines clear of it */
+  if (scope_on && !display_live && ScopeOverlay::wide_enough()) g_text_cut_cols = kScopeOverlayLeftCols + kScopeGapCols;
 #if US_HAVE_RTMIDI
   /* Port picked before tune load, opened right before playback loop */
   int midi_in_port = -1;
@@ -1210,6 +1354,7 @@ int main(int argc, char ** argv)
   }
 
   fputs(US_PLAYER_BANNER, stdout);
+  g_player_lines = 1;
   printf("%s\n", path);
   if (is_sid) {
     print_tune(info, soft_stereo);
@@ -1311,6 +1456,22 @@ int main(int argc, char ** argv)
   uint8_t soft_chips = 0;
   SoftSidModel soft_model = SoftSidModel::Mos6581;
   uint32_t soft_clock = 0;
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  /* --scope: voice history for the live view, fed from soft or from a muted copy of it */
+  ScopeSet scope_set;
+  size_t scope_window = 0;                /* frames one scope row covers */
+  ResidFpSidBackend scope_shadow;         /* hardware outputs: muted reSIDfp beside real backend */
+  std::unique_ptr<ScopeFanOut> scope_fan; /* real backend in front, scope_shadow behind */
+  unsigned scope_rate = 0;
+  uint8_t scope_chips = 0;
+  SoftSidModel scope_model = SoftSidModel::Mos6581;
+  uint32_t scope_clock = 0;
+  std::vector<int16_t> scope_audio;       /* shadow audio, thrown away */
+  std::vector<int16_t> scope_frames;      /* take_scope() voices */
+  std::vector<int16_t> scope_fm;          /* take_scope() FM trace */
+  std::vector<int16_t> scope_lanes;       /* voices then FM, one frame per voices + 1 values */
+#endif
 
   /* Chained in below once the downstream backend is known */
   if (trace_path != nullptr) {
@@ -1428,7 +1589,7 @@ int main(int argc, char ** argv)
                              ? SoftSidModel::Csg8580 : SoftSidModel::Mos6581;
     /* A SID file gives the chip count, a program gets two (spare is silent until written to) */
     const uint8_t chips = static_cast<uint8_t>(
-      is_sid ? info.sid_count : (prg_sids > 0 ? prg_sids : 2));
+      is_sid ? info.sid_count : (prg_sids > 0 ? prg_sids : 1));
 
     if (!soft.configure(chips, static_cast<double>(clock_hz), rate,
                         soft_quality, model, soft_stereo)) {
@@ -1481,6 +1642,55 @@ int main(int argc, char ** argv)
      * Audio ring is the clock (drains at the device rate), a WAV renders as fast as it can */
     no_device = true;
   }
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (scope_on) {
+    constexpr unsigned kShadowRate = 32000;
+    constexpr unsigned kWindowMs = 30;
+    const uint32_t clock_hz = machine.vic().timing().clock_hz;
+    const uint8_t chips = static_cast<uint8_t>(
+      is_sid ? info.sid_count : (prg_sids > 0 ? prg_sids : 2));
+    scope_model = (is_sid && info.sid_model == SidModel::Mos8580)
+                ? SoftSidModel::Csg8580 : SoftSidModel::Mos6581;
+    if (soft_active) {
+      /* Audio and wav: reSIDfp already runs, tap its voices */
+      soft.set_scope(true);
+      scope_rate = soft_out_rate;
+    } else if (active_backend != nullptr) {
+      /* Board, network or asid: muted reSIDfp gets the same writes, access cost and idle time added */
+      if (!scope_shadow.configure(chips, static_cast<double>(clock_hz), kShadowRate,
+                                  SoftSidQuality::Fast, scope_model, false)) {
+        printf("  scope    : reSIDfp would not accept %u Hz at a %u Hz clock\n", kShadowRate, clock_hz);
+        return 1;
+      }
+      scope_shadow.set_scope(true);
+      scope_rate = kShadowRate;
+      scope_chips = scope_shadow.chips();
+      scope_clock = clock_hz;
+      scope_fan.reset(new ScopeFanOut(*active_backend, scope_shadow));
+      scope_fan->bind(&machine);
+      scope_fan->set_shadow(true);
+      scope_fan->anchor();
+      machine.set_sid_backend(*scope_fan);
+      active_backend = scope_fan.get();
+      scope_audio.resize(4096);
+    } else {
+      printf("--scope needs an output, not -n\n");
+      return 2;
+    }
+    unsigned voices = soft_active ? soft.scope_voices() : scope_shadow.scope_voices();
+    /* A PRG or P00 shows one SID unless -sc says more, audio plays its default two anyway */
+    if (!is_sid) voices = std::min(voices, 3u * static_cast<unsigned>(prg_sids > 0 ? prg_sids : 1));
+    /* Mix lanes: mono, or L and R with --stereo */
+    scope_set.reset(voices, soft_active ? soft.channels() : 1u, scope_rate / 5);
+    scope_window = static_cast<size_t>(scope_rate) * kWindowMs / 1000;
+    scope_frames.resize(static_cast<size_t>(voices) * 2048);
+    scope_fm.resize(2048);
+    scope_lanes.resize(static_cast<size_t>(voices + 1) * 2048);
+    printf("  scope    : %u voice%s from %s\n", voices, voices == 1 ? "" : "s",
+           soft_active ? "reSIDfp output" : "muted reSIDfp copy");
+  }
+#endif
 
   /* Chain the trace in front of the playing backend, after attach() */
   if (trace != nullptr) {
@@ -1692,6 +1902,30 @@ int main(int argc, char ** argv)
     if (trace != nullptr) machine.set_sid_backend(*trace);
   }
 
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  /* Muted copy: same clock change, then take over register file of init routine */
+  if (scope_fan && timing.clock_hz != scope_clock) {
+    if (!scope_shadow.configure(scope_chips, static_cast<double>(timing.clock_hz), scope_rate,
+                                SoftSidQuality::Fast, scope_model, false)) {
+      printf("  scope    : reSIDfp would not accept %u Hz at a %u Hz clock\n",
+             scope_rate, timing.clock_hz);
+      return 1;
+    }
+    scope_shadow.set_scope(true);
+    scope_clock = timing.clock_hz;
+    /* attach() makes it machine backend with software SID costs, none reach real output */
+    SidConfig & cfg = machine.sid().config();
+    const uint8_t overhead_kept = cfg.access_overhead;
+    const bool idle_kept = cfg.render_idle;
+    scope_shadow.attach(machine);
+    cfg.access_overhead = overhead_kept;
+    cfg.render_idle = idle_kept;
+    machine.set_sid_backend(trace != nullptr ? static_cast<SidBackend &>(*trace)
+                                             : static_cast<SidBackend &>(*scope_fan));
+    scope_fan->anchor();
+  }
+#endif
+
   /* Mute after load, init_tune() powers the machine on again
    * The mute sits in the SID layer, same for board, speakers and WAV */
   if (mute_spec != nullptr || mute_solo_spec != nullptr) {
@@ -1765,6 +1999,52 @@ int main(int argc, char ** argv)
 #endif
   LiveView live_view(display_fps > 0 ? static_cast<unsigned>(display_fps) : kDisplayFpsDefault);
   uint64_t display_late = 0;  /* paced frames that came late, footer */
+  if (scope_on && display_live && scope_set.voices > 0) live_view.set_scope(&scope_set, scope_window);
+  /* Without --display the scope is drawn over the right columns of the normal output */
+  ScopeOverlay scope_overlay;
+  if (scope_on && !display_live && scope_set.voices > 0) scope_overlay.set_scope(&scope_set, scope_window);
+  live_view.set_ascii(display_ascii);
+  /* Tune info under the logo that SID files show, song changes with n, p and r */
+  const auto logo_info = [&]() {
+    if (!display_live || !is_sid) return;
+    const SidFile & t = player.tune();
+    /* PSID draws no screen of its own, RSID may */
+    live_view.set_logo_forced(!t.is_rsid);
+    char text[kUtf8FieldSize];
+    std::vector<std::string> lines;
+    lines.push_back(win1252_to_utf8(t.name, text, sizeof(text)));
+    lines.push_back(win1252_to_utf8(t.author, text, sizeof(text)));
+    lines.push_back(win1252_to_utf8(t.released, text, sizeof(text)));
+    lines.push_back(std::string());
+    char meta[64];
+    snprintf(meta, sizeof(meta), "song %u/%u  %s  %s  %u SID%s", player.song(), player.songs(),
+             t.is_rsid ? "RSID" : "PSID",
+             t.video_known ? vic_timing(t.video_model).name : "?", t.sid_count,
+             t.sid_count == 1 ? "" : "s");
+    lines.push_back(meta);
+    live_view.set_logo_info(lines);
+  };
+  logo_info();
+  /* Move voice and FM frames a backend rendered into history */
+  const auto scope_feed = [&](ResidFpSidBackend & backend) {
+    const unsigned voices = backend.scope_voices();
+    /* History may hold fewer voices than the backend renders */
+    const unsigned keep = std::min(voices, scope_set.voices);
+    if (voices == 0 || keep == 0 || scope_frames.empty()) return;
+    const size_t cap = std::min(scope_fm.size(), scope_frames.size() / voices);
+    size_t got;
+    while ((got = backend.take_scope(scope_frames.data(), cap, voices, scope_fm.data())) != 0) {
+      /* One lane per voice, FM last */
+      for (size_t f = 0; f < got; f++) {
+        int16_t * dst = scope_lanes.data() + f * (keep + 1);
+        std::copy(scope_frames.begin() + static_cast<long>(f * voices),
+                  scope_frames.begin() + static_cast<long>(f * voices + keep), dst);
+        dst[keep] = scope_fm[f];
+      }
+      scope_set.waves.push(scope_lanes.data(), got);
+    }
+    scope_set.fm_used = backend.fm_used();
+  };
   /* Message to footer while view runs, else on its own line */
   const auto view_message = [&](const char * label, const char * text) -> bool {
     if (!live_view.active()) return false;
@@ -1818,11 +2098,17 @@ int main(int argc, char ** argv)
                         usb.sids_socket_two() > 0 && !force_address &&
                         !usb.mirror().active();
 
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  const char * scope_key_help = scope_on ? "             o toggle scope,\n" : "";
+#else
+  const char * scope_key_help = "";
+#endif
   if (keys) {
     printf("  keys     : space pause, n/right p/left change subtune, r restart song,\n"
            "             f fast forward, 1/2/3 toggle mute of a voice, c select sid,\n"
-           "%s%s"
+           "%s%s%s"
            "             s/q/Esc/ctrl-c quit\n",
+           scope_key_help,
            stereo_key ? "             m toggle mono/stereo,\n" : "",
            swap_key ? "             x swap sockets,\n" : "");
   } else {
@@ -1934,6 +2220,9 @@ int main(int argc, char ** argv)
     mirror_apply();
     song_frame0 = frame;
     disp_anchor(0);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    logo_info();
+#endif
     if (!no_device) pacer.rebase(frame);
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
     else if (display_pace) pacer.rebase(frame);
@@ -2021,6 +2310,14 @@ int main(int argc, char ** argv)
     if (display_pace) pacer.rebase(frame);
     if (!live_view.open()) printf("  display  : cannot open live view\n");
   }
+  if (scope_overlay.open()) {
+    printf("  scope    : over the right columns, o toggles\n");
+    /* As tall as the player text: banner to here, plus the status line under it */
+    scope_overlay.set_height(g_player_lines + 1);
+    /* Panel ends on the row the status line is printed on, beside the text above it */
+    scope_overlay.anchor();
+  }
+  else if (scope_on && !display_live) printf("  scope    : no terminal, scope off\n");
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY && US_HAVE_RTMIDI
   if (midi_acia) view_message("midi", ("in " + midi_in.name()).c_str());
@@ -2085,6 +2382,10 @@ int main(int argc, char ** argv)
               machine.set_sid_backend(*active_backend);
               pacer.rebase(frame);
               restore_registers();
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+              /* Shadow saw nothing during seek, restart its clock */
+              if (scope_fan) scope_fan->anchor();
+#endif
             }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
             else if (display_pace) pacer.rebase(frame);
@@ -2145,6 +2446,15 @@ int main(int argc, char ** argv)
           printf("\r  socket   : %s\033[K\n", cfg.force_socket_two ? "two" : "one");
           break;
         }
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+        case 'o':
+          if (scope_on && live_view.active()) {
+            view_message("scope", live_view.toggle_scope() ? "on" : "off");
+          } else if (scope_overlay.active()) {
+            printf("\r  scope    : %s\033[K\n", scope_overlay.toggle() ? "on" : "off");
+          }
+          break;
+#endif
         case 's': g_stop = 1; break;
         case 'q': case 27: g_stop = 1; break;
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
@@ -2174,6 +2484,7 @@ int main(int argc, char ** argv)
         info.keys_dropped = key_backlog.dropped();
         live_view.draw(machine, info);
       }
+      scope_overlay.draw();
 #endif
       if (status_line) {
         const uint64_t shown = disp_frames();
@@ -2223,6 +2534,18 @@ int main(int argc, char ** argv)
     }
 #endif
 
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    /* Muted copy: clock to end of frame, drop its audio, keep its voices */
+    if (scope_fan) {
+      scope_fan->catch_up();
+      size_t shadow_frames;
+      while ((shadow_frames = scope_shadow.take(scope_audio.data(), scope_audio.size())) != 0) {
+        scope_set.mix.push(scope_audio.data(), shadow_frames);
+      }
+      scope_feed(scope_shadow);
+    }
+#endif
+
     /* Push synthesised audio to the device or file, a full ring means wait, never drop audio */
     if (soft_active) {
       /* take() counts audio frames (mono 1, stereo 2 samples)
@@ -2231,6 +2554,9 @@ int main(int argc, char ** argv)
       size_t frames_got;
       while ((frames_got = soft.take(soft_buf.data(), soft_buf.size() / ch)) != 0) {
         const size_t n = frames_got * ch;
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+        if (scope_on) scope_set.mix.push(soft_buf.data(), frames_got);
+#endif
         if (output == OutputMode::Wav) {
           wav.write(soft_buf.data(), n);
         } else {
@@ -2252,12 +2578,13 @@ int main(int argc, char ** argv)
     }
 
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    if (scope_on && soft_active) scope_feed(soft);
     /* Queue --type keys as queue frees up, dump at --display-at, check --expect after typing */
     type_feeder.feed(machine.keyboard());
     key_backlog_pump();
     if (display_at > 0 && frame == static_cast<uint64_t>(display_at)) {
       if (status_line) printf("\n");
-      if (!display_dump(machine, display_dump_path, display_ansi)) {
+      if (!display_dump(machine, display_dump_path, display_ansi, display_ascii)) {
         display_dump_failed = true;
         if (!view_message("display", "cannot write --display-dump file"))
           fprintf(stderr, "  display  : cannot write %s\n", display_dump_path);
@@ -2279,6 +2606,7 @@ int main(int argc, char ** argv)
       info.keys_dropped = key_backlog.dropped();
       live_view.draw(machine, info);
     }
+    scope_overlay.draw();
 #endif
 
     if (status_line && status_due()) print_status();
@@ -2368,6 +2696,7 @@ int main(int argc, char ** argv)
 
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   live_view.close();
+  scope_overlay.close();
 #endif
   player.stop();
   if (status_line) print_status(); /* last status shows the final shown time */
@@ -2424,7 +2753,7 @@ int main(int argc, char ** argv)
   if (display_dump_path != nullptr) {
     if (display_at > 0 && !display_at_done) {
       fprintf(stderr, "  display  : frame %lld not reached, no dump\n", display_at);
-    } else if (display_at == 0 && !display_dump(machine, display_dump_path, display_ansi)) {
+    } else if (display_at == 0 && !display_dump(machine, display_dump_path, display_ansi, display_ascii)) {
       display_dump_failed = true;
       fprintf(stderr, "  display  : cannot write %s\n", display_dump_path);
     }

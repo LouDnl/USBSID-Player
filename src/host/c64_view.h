@@ -37,6 +37,7 @@
 
 #include "keyboard.h"
 #include "machine.h"
+#include "scope_view.h"
 
 namespace usbsid {
 
@@ -102,9 +103,17 @@ bool screen_contains(Machine & machine, const std::string & text);
  * @param machine  machine to read
  * @param path     file to write, "-" for stdout
  * @param ansi     true: 24-bit colors and border, false: plain text
+ * @param ascii    with ansi: graphics as ASCII
  * @return false if file cannot be written
  */
-bool display_dump(Machine & machine, const char * path, bool ansi);
+bool display_dump(Machine & machine, const char * path, bool ansi, bool ascii = false);
+
+/** @brief Rows view_footer() fills, fixed so rows under it stay put */
+constexpr size_t kFooterRows = 4;
+
+/** @brief Visible columns of a live screen row: 40 text columns and a border of 2 each side */
+
+constexpr unsigned kScreenViewCols = 44;
 
 /** @brief Default redraw limit of live view, --display-fps */
 constexpr unsigned kDisplayFpsDefault = 20;
@@ -324,6 +333,54 @@ class LiveView
     void set_message(const std::string & message) { message_ = message; gate_.force(); }
 
     /**
+     * @brief Show the logo on the text screen whatever the C64 screen holds
+     *
+     * For PSID files: they draw no screen, and their data may sit in screen RAM and
+     * show as noise. Not while the C64 keyboard has focus
+     */
+    void set_logo_forced(bool on) { logo_forced_ = on; gate_.force(); }
+
+    /** @brief Draw graphics as ASCII, for terminals without the Unicode glyphs */
+    void set_ascii(bool ascii) { ascii_ = ascii; gate_.force(); }
+
+    /**
+     * @brief Text lines under the logo, shown while it replaces a screen
+     *
+     * Title, author, released and song of a SID file. Empty vector shows the logo alone
+     */
+    void set_logo_info(const std::vector<std::string> & lines)
+    {
+      logo_info_ = lines;
+      gate_.force();
+    }
+
+    /**
+     * @brief Show voice waves, FM and volume, beside screen or below footer
+     *
+     * Set is read on draw(), same thread as writer. nullptr removes scope
+     *
+     * @param set     frames and flags, outlives the view
+     * @param window  newest frames one scope row covers
+     */
+    void set_scope(const ScopeSet * set, size_t window)
+    {
+      scope_ = set;
+      scope_window_ = window;
+      gate_.force();
+    }
+
+    /** @brief Show or hide the scope, true when shown */
+    bool toggle_scope(void)
+    {
+      scope_shown_ = !scope_shown_;
+      gate_.force();
+      return scope_shown_;
+    }
+
+    /** @brief Is a scope set and shown */
+    bool scope_shown(void) const { return scope_ != nullptr && scope_shown_; }
+
+    /**
      * @brief Redraw if fps limit allows and screen or footer changed
      *
      * @param machine  machine to read
@@ -336,6 +393,12 @@ class LiveView
     RedrawGate gate_;
     std::vector<std::string> shown_;
     std::string message_;
+    bool ascii_ = false;
+    bool logo_forced_ = false;
+    std::vector<std::string> logo_info_;
+    const ScopeSet * scope_ = nullptr;
+    size_t scope_window_ = 0;
+    bool scope_shown_ = true;
 };
 
 /**

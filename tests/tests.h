@@ -66,6 +66,7 @@ int us_test_scope_view(void);
 int us_test_vic_render(void);
 int us_test_midi_in(void);
 #endif
+int us_test_cli_help(void);
 
 /* Standalone main, defined by each test source under US_TEST_STANDALONE */
 #ifdef US_TEST_STANDALONE

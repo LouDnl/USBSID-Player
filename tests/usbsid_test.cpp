@@ -78,6 +78,7 @@ const TestEntry kTests[] = {
   { "vic_render", us_test_vic_render },
   { "midi_in", us_test_midi_in },
 #endif
+  { "cli_help", us_test_cli_help },
 };
 
 constexpr size_t kTestCount = sizeof(kTests) / sizeof(kTests[0]);

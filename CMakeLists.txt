@@ -617,6 +617,7 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
 
   add_executable(${EXECUTABLE}
     ${CMAKE_CURRENT_LIST_DIR}/src/host/main_cli.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/host/cli_help.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/host/onboard_cli.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp
@@ -812,6 +813,7 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
   if(US_C64_DISPLAY)
     list(APPEND US_TEST_NAMES c64_view scope_view vic_render midi_in)
   endif()
+  list(APPEND US_TEST_NAMES cli_help)
 
   set(US_TEST_SOURCES "")
   foreach(t ${US_TEST_NAMES})
@@ -837,6 +839,13 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
   target_include_directories(test_d64 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart ${CMAKE_CURRENT_LIST_DIR}/src/file)
   target_sources(test_drive1541 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp ${CMAKE_CURRENT_LIST_DIR}/src/drive/via6522.cpp ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp)
   target_include_directories(test_drive1541 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart ${CMAKE_CURRENT_LIST_DIR}/src/file ${CMAKE_CURRENT_LIST_DIR}/src/drive)
+
+  ### The command line help is CLI-only and not in usbsidcore, gates follow the CLI build
+  target_sources(test_cli_help PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/host/cli_help.cpp)
+  target_include_directories(test_cli_help PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/host)
+  target_compile_definitions(test_cli_help PRIVATE
+    US_PLAYER_VERSION="test" US_HAVE_RTMIDI=${US_HAVE_RTMIDI} US_HAVE_NETDEVICE=${US_HAVE_NETDEVICE}
+    US_C64_DISPLAY=${US_C64_DISPLAY})
 
   ### The network backend is CLI-only and not in usbsidcore
   target_sources(test_netdevice PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_netdevice.cpp)
@@ -889,6 +898,8 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
   target_compile_definitions(usplayer-test PRIVATE
     US_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/assets")
   target_sources(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_netdevice.cpp)
+  target_sources(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/host/cli_help.cpp)
+  target_include_directories(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/host)
   target_sources(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/drive/via6522.cpp ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp)
   target_include_directories(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart ${CMAKE_CURRENT_LIST_DIR}/src/file)

@@ -66,6 +66,7 @@ class Mmu final : public Memory
     void attach_cia1(Mos6526 * dev) { cia1_ = dev; }
     void attach_cia2(Mos6526 * dev) { cia2_ = dev; }
     void attach_io1(IoDevice * dev) { io1_ = dev; }
+    IoDevice * io1(void) const { return io1_; }
     void attach_io2(Mos6581_8580 * dev) { io2_ = dev; }
 
     /**

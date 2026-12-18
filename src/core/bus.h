@@ -82,6 +82,8 @@ class Bus
     void attach_cia1(ClockedDevice * cia1);
     void attach_cia2(ClockedDevice * cia2);
     void attach_cpu(ClockedDevice * cpu);
+    /** @brief Device clocked after the CPU on every cycle, nullptr for none (floppy drive) */
+    void attach_extra(ClockedDevice * extra) { extra_ = extra; }
 
     /* Reset cycle counter, lines and attached devices */
     void reset(void);
@@ -155,6 +157,7 @@ class Bus
     ClockedDevice * cia1_ = nullptr;
     ClockedDevice * cia2_ = nullptr;
     ClockedDevice * cpu_  = nullptr;
+    ClockedDevice * extra_ = nullptr;
 
     /* Same four by real type, set with a whole machine attached */
     Mos6569 * fast_vic_  = nullptr;

@@ -43,6 +43,8 @@ struct VFile {
   const char * name;   /* PETSCII, upper case as typed on a C64 */
   const uint8_t * data;
   size_t size;
+  uint8_t type = 2;    /* 1 SEQ, 2 PRG, 3 USR, shown in the directory */
+  uint16_t blocks = 0; /* directory block count, 0 counts from size */
 };
 
 /**
@@ -63,6 +65,25 @@ class VirtualDrive : public IoDevice
     /* After the KERNAL boot (it sets $031a-$0333), points the file vectors at the stub */
     void install(void);
     void reset(void);
+
+    /** @brief File calls served, 0 for a program that never used the KERNAL for its disk */
+    unsigned calls(void) const { return calls_; }
+
+    /**
+     * @brief Hook again vectors that went back to the KERNAL
+     *
+     * RESTOR, RUN/STOP-RESTORE and a reset copy the ROM vectors over $031a-$0333. Call
+     * once per frame. A vector a program points elsewhere stays as it is
+     */
+    void refresh(void);
+
+    /**
+     * @brief Swap disk: open files close, file table and directory header change
+     *
+     * @param free_blocks  BLOCKS FREE in directory, -1 counts 664 minus files
+     */
+    void set_disk(const VFile * files, size_t file_count, const char * disk_name,
+                  const char * disk_id, int free_blocks = -1);
 
   private:
     enum Fn : uint8_t { OPEN, CLOSE, CHKIN, CHKOUT, CLRCHN, CHRIN, CHROUT, GETIN, CLALL, LOAD, SAVE, FN_COUNT };
@@ -93,7 +114,7 @@ class VirtualDrive : public IoDevice
     const VFile * find(const char * pattern);
     void build_directory(const char * pattern);
     void set_status(uint8_t code, const char * text);
-    void run_command(const char * cmd);
+    void run_command(const char * cmd, size_t len);
     Channel * channel_for(uint8_t la);
     void finish(bool carry);
 
@@ -103,6 +124,9 @@ class VirtualDrive : public IoDevice
     size_t file_count_;
     const char * disk_name_;
     const char * disk_id_;
+    int free_blocks_ = -1;
+    unsigned calls_ = 0;
+    uint8_t drive_ram_[2048] = {};
 
     data_t regs_[16] = {};
     addr_t rom_[FN_COUNT] = {};

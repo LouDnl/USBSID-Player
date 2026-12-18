@@ -26,6 +26,8 @@
 
 #include "vdrive.h"
 
+#include <algorithm>
+
 #include "mem/ram.h"
 
 namespace usbsid {
@@ -171,6 +173,32 @@ void VirtualDrive::install(void)
   installed_ = true;
 }
 
+void VirtualDrive::refresh(void)
+{
+  if (!installed_) return;
+  for (size_t f = 0; f < FN_COUNT; f++) {
+    const addr_t v = kVectors[f];
+    const addr_t cur = static_cast<addr_t>(ram_.dma_read(v) | (ram_.dma_read(static_cast<addr_t>(v + 1)) << 8));
+    if (cur != rom_[f]) continue;
+    const addr_t entry = static_cast<addr_t>(kStubBase + 3 * f);
+    ram_.dma_write(v, static_cast<data_t>(entry & 0xff));
+    ram_.dma_write(static_cast<addr_t>(v + 1), static_cast<data_t>(entry >> 8));
+  }
+}
+
+void VirtualDrive::set_disk(const VFile * files, size_t file_count, const char * disk_name,
+                            const char * disk_id, int free_blocks)
+{
+  close_all();
+  in_la_ = 0;
+  files_ = files;
+  file_count_ = file_count;
+  disk_name_ = disk_name;
+  disk_id_ = disk_id;
+  free_blocks_ = free_blocks;
+  set_status(kOk, "OK");
+}
+
 data_t VirtualDrive::io_read(addr_t addr)
 {
   const uint8_t off = static_cast<uint8_t>(addr & 0xff);
@@ -244,6 +272,7 @@ void VirtualDrive::execute(uint8_t ret_lo)
     regs_[R_JMPHI] = static_cast<data_t>(rom >> 8);
     return;
   }
+  calls_++;
   finish(carry);
 }
 
@@ -300,8 +329,32 @@ void VirtualDrive::set_status(uint8_t code, const char * text)
   status_len_ = n;
 }
 
-void VirtualDrive::run_command(const char * cmd)
+void VirtualDrive::run_command(const char * cmd, size_t len)
 {
+  /* M-R and M-W reach 2 KB of drive RAM, programs probe it to find a drive. M-E does nothing: code
+   * uploaded to a drive never runs */
+  if (len >= 5 && cmd[0] == 'M' && cmd[1] == '-' && (cmd[2] == 'R' || cmd[2] == 'W' || cmd[2] == 'E')) {
+    const unsigned addr = static_cast<unsigned char>(cmd[3]) | (static_cast<unsigned char>(cmd[4]) << 8);
+    if (cmd[2] == 'R') {
+      size_t count = len > 5 ? static_cast<unsigned char>(cmd[5]) : 1;
+      if (count == 0 || count > sizeof(status_)) count = 1;
+      for (size_t i = 0; i < count; i++) {
+        const unsigned a = addr + static_cast<unsigned>(i);
+        status_[i] = static_cast<char>(a < sizeof(drive_ram_) ? drive_ram_[a] : 0xff);
+      }
+      status_len_ = count;
+    } else if (cmd[2] == 'W' && len > 5) {
+      const size_t count = std::min<size_t>(static_cast<unsigned char>(cmd[5]), len - 6);
+      for (size_t i = 0; i < count; i++) {
+        const unsigned a = addr + static_cast<unsigned>(i);
+        if (a < sizeof(drive_ram_)) drive_ram_[a] = static_cast<uint8_t>(cmd[6 + i]);
+      }
+      set_status(kOk, "OK");
+    } else {
+      set_status(kOk, "OK");
+    }
+    return;
+  }
   switch (cmd[0]) {
     case '\0':
       break;
@@ -338,7 +391,8 @@ void VirtualDrive::build_directory(const char * pattern)
 
   unsigned used = 0;
   for (size_t i = 0; i < file_count_; i++) {
-    const unsigned blocks = static_cast<unsigned>((files_[i].size + 253) / 254);
+    const unsigned blocks = files_[i].blocks != 0 ? files_[i].blocks
+                                                  : static_cast<unsigned>((files_[i].size + 253) / 254);
     used += blocks;
     if (!name_matches(pattern, files_[i].name)) continue;
     line(blocks);
@@ -348,11 +402,13 @@ void VirtualDrive::build_directory(const char * pattern)
     for (const char * s = files_[i].name; *s != '\0'; s++, nl++) put(static_cast<uint8_t>(*s));
     put('"');
     for (; nl < 16; nl++) put(' ');
-    text(" PRG  ");
+    text(files_[i].type == 1 ? " SEQ  " : (files_[i].type == 3 ? " USR  " : " PRG  "));
     put(0);
   }
 
-  line(used < 664 ? 664 - used : 0);
+  const unsigned free_blocks = free_blocks_ >= 0 ? static_cast<unsigned>(free_blocks_)
+                                                  : (used < 664 ? 664 - used : 0);
+  line(free_blocks);
   text("BLOCKS FREE.             ");
   put(0);
   put(0); put(0);
@@ -369,12 +425,12 @@ bool VirtualDrive::op_open(void)
   if (ch == nullptr) { regs_[R_A] = 1; return true; }               /* TOO MANY FILES */
 
   char raw[kNameMax + 1];
-  read_name(raw);
+  const size_t raw_len = read_name(raw);
   ram_.dma_write(kStatus, 0);
   *ch = Channel{ true, la, sa, nullptr, 0, 0 };
 
   if (sa == 15) {
-    run_command(raw);
+    run_command(raw, raw_len);
     return false;
   }
   if (raw[0] == '$') {

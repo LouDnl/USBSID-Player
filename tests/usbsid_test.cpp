@@ -61,6 +61,8 @@ const TestEntry kTests[] = {
   { "asid", us_test_asid },
   { "onboard", us_test_onboard },
   { "vdrive", us_test_vdrive },
+  { "d64", us_test_d64 },
+  { "drive1541", us_test_drive1541 },
 #if defined(US_TEST_HAVE_SOFTSID) && US_TEST_HAVE_SOFTSID
   { "scope_tee", us_test_scope_tee },
 #endif

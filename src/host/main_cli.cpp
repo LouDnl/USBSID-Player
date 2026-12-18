@@ -43,6 +43,7 @@
 #include "pacing.h"
 #include "util/logging.h"
 #include "player.h"
+#include "d64.h"
 #include "prgfile.h"
 #include "sid_trace.h"
 #include "sid_usbsid.h"
@@ -53,6 +54,8 @@
 #include "sid_asid.h"
 #endif
 #include "sidfile.h"
+#include "vdrive.h"
+#include "drive1541.h"
 #include "console.h"
 #include "onboard_cli.h"
 #include "audio_out.h"
@@ -586,6 +589,31 @@ bool read_file(const char * path, std::vector<data_t> & out)
   return got == out.size();
 }
 
+/* 1541 DOS ROM: the given file or folder, else the usual VICE data folders */
+static bool load_drive_rom(const char * option, std::vector<data_t> & rom, std::string & found)
+{
+  static const char * const kName = "dos1541-325302-01+901229-05.bin";
+  std::vector<std::string> tries;
+  if (option != nullptr) {
+    tries.push_back(option);
+    tries.push_back(std::string(option) + "/" + kName);
+    tries.push_back(std::string(option) + "/DRIVES/" + kName);
+  } else {
+    static const char * const kDirs[] = {
+      "/usr/share/vice", "/usr/local/share/vice", "/usr/lib/vice", "/usr/local/lib/vice",
+      "/opt/homebrew/share/vice", "/Applications/VICE.app/Contents/Resources/share/vice",
+    };
+    for (const char * dir : kDirs) tries.push_back(std::string(dir) + "/DRIVES/" + kName);
+    const char * home = getenv("HOME");
+    if (home != nullptr) tries.push_back(std::string(home) + "/.local/share/vice/DRIVES/" + kName);
+  }
+  for (const std::string & path : tries) {
+    rom.clear();
+    if (read_file(path.c_str(), rom) && rom.size() == Drive1541::kRomSize) { found = path; return true; }
+  }
+  return false;
+}
+
 /** @brief Read all of stdin as binary, true when something was read */
 bool read_stdin(std::vector<data_t> & out)
 {
@@ -886,6 +914,10 @@ int main(int argc, char ** argv)
   int net_port = 6581;
   int net_sids = 0; /* 0 means "use the tune's own SID count" */
   int prg_sids = 0; /* -sc, 0 means not given, programs only */
+  std::vector<const char *> extra_disks; /* --disk FILE, more D64 images */
+  const char * d64_file = nullptr;       /* --d64-file NAME */
+  bool drive_1541 = false;               /* --drive-1541: real 1541 instead of the KERNAL level drive */
+  const char * drive_rom = nullptr;      /* --drive-rom FILE */
   int nsd_batch = 45000; /* Set by --nsd-batch, clamped by backend */
   int nsd_packet = 1020; /* Set by --nsd-packet, clamped by backend */
 #endif
@@ -950,6 +982,10 @@ int main(int argc, char ** argv)
         return 1;
       }
     }
+    else if (!strcmp(a, "--disk") && i + 1 < argc) extra_disks.push_back(argv[++i]);
+    else if (!strcmp(a, "--d64-file") && i + 1 < argc) d64_file = argv[++i];
+    else if (!strcmp(a, "--drive-1541")) drive_1541 = true;
+    else if (!strcmp(a, "--drive-rom") && i + 1 < argc) drive_rom = argv[++i];
     else if (!strcmp(a, "-lb") || !strcmp(a, "--list-boards")) list_boards = true;
     else if (!strcmp(a, "--detach")) onboard_detach = true;
     else if (!strcmp(a, "--board-stop")) board_cmds |= kOnboardStop;
@@ -1355,6 +1391,86 @@ int main(int argc, char ** argv)
     return 1;
   }
 
+  /* Names hold PETSCII: shifted letters print as capitals, the rest as ? */
+  const auto shown = [](const char * name) {
+    std::string s;
+    for (const unsigned char * p = reinterpret_cast<const unsigned char *>(name); *p != '\0'; p++) {
+      if (*p >= 0x20 && *p < 0x7f) s += static_cast<char>(*p);
+      else if (*p >= 0xc1 && *p <= 0xda) s += static_cast<char>(*p - 0x80);
+      else s += '?';
+    }
+    return s;
+  };
+
+  /* D64 images: first program starts like a PRG, a virtual drive serves files */
+  std::vector<std::unique_ptr<D64Image>> disks;
+  std::string disk_start;
+  std::string auto_type;  /* LOAD and RUN typed for a D64 on the emulated 1541 */
+  std::vector<data_t> drive_rom_bytes;
+  std::string drive_rom_path;
+  {
+    SidFile probe;
+    if (!from_stdin && D64Image::size_ok(bytes.size()) && !sidfile_parse(bytes.data(), bytes.size(), probe)) {
+      std::unique_ptr<D64Image> disk(new D64Image);
+      std::string why;
+      if (!disk->parse(bytes.data(), bytes.size(), why)) {
+        printf("%s: %s\n", path, why.c_str());
+        return 1;
+      }
+      const VFile * start = d64_file != nullptr ? disk->find_program(d64_file) : disk->first_program();
+      if (start == nullptr) {
+        printf("%s holds no program%s\n", path, d64_file != nullptr ? " with that name" : "");
+        return 1;
+      }
+      disk_start = start->name;
+      if (drive_1541) {
+        /* The drive loads it: boot to BASIC with an empty program, then type the load */
+        static const uint8_t kIdle[] = { 0x01, 0x08, 0x07, 0x08, 0x0a, 0x00, 0x8f, 0x00, 0x00, 0x00 };
+        bytes.assign(kIdle, kIdle + sizeof(kIdle));
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+        if (type_text == nullptr) {
+          auto_type = std::string("LOAD\"") + (d64_file != nullptr ? d64_file : "*") + "\",8,1\\rRUN\\r";
+          type_text = auto_type.c_str();
+        }
+#endif
+      } else {
+        bytes.assign(start->data, start->data + start->size);
+      }
+      disks.push_back(std::move(disk));
+    } else if (d64_file != nullptr) {
+      printf("--d64-file needs a D64 as the file\n");
+      return 2;
+    }
+    for (const char * file : extra_disks) {
+      std::vector<data_t> raw;
+      std::unique_ptr<D64Image> disk(new D64Image);
+      std::string why;
+      if (!read_file(file, raw)) { printf("cannot read %s\n", file); return 1; }
+      if (!disk->parse(raw.data(), raw.size(), why)) { printf("%s: %s\n", file, why.c_str()); return 1; }
+      disks.push_back(std::move(disk));
+    }
+  }
+
+  if (drive_1541) {
+#if !(defined(US_C64_DISPLAY) && US_C64_DISPLAY)
+    printf("--drive-1541 needs a build with C64_DISPLAY=1\n");
+    return 2;
+#endif
+    if (disks.empty()) {
+      printf("--drive-1541 needs a D64 as the file or --disk\n");
+      return 2;
+    }
+    if (!load_drive_rom(drive_rom, drive_rom_bytes, drive_rom_path)) {
+      printf("1541 ROM not found: %s\n", drive_rom != nullptr
+             ? "no 16 KB ROM at the --drive-rom path"
+             : "give it with --drive-rom FILE (VICE: data/DRIVES/dos1541-325302-01+901229-05.bin)");
+      return 1;
+    }
+  } else if (drive_rom != nullptr) {
+    printf("--drive-rom needs --drive-1541\n");
+    return 2;
+  }
+
   /* File type comes from the content, a PSID declares it in the first four bytes */
   SidFile info;
   PrgFile program;
@@ -1372,9 +1488,22 @@ int main(int argc, char ** argv)
     return 1;
   }
 
+  if (!disks.empty() && (is_sid || onboard_out)) {
+    printf("%s\n", is_sid ? "--disk applies to PRG/P00 and D64 files only"
+                           : "D64 disks are not served to the board, use another output");
+    return 1;
+  }
+
   fputs(US_PLAYER_BANNER, stdout);
   g_player_lines = 1;
   printf("%s\n", path);
+  if (drive_1541) printf("  drive    : emulated 1541, ROM %s\n", drive_rom_path.c_str());
+  if (!disks.empty()) {
+    printf("  disk     : %s, %s, %zu files%s%s%s\n", shown(disks[0]->name()).c_str(), shown(disks[0]->id()).c_str(),
+           disks[0]->files().size(),
+           disk_start.empty() ? "" : ", starts ", shown(disk_start.c_str()).c_str(),
+           disks.size() > 1 ? ", key d swaps disks" : "");
+  }
   if (is_sid) {
     print_tune(info, soft_stereo);
   } else {
@@ -2129,9 +2258,10 @@ int main(int argc, char ** argv)
   if (keys) {
     printf("  keys     : space pause, n/right p/left change subtune, r restart song,\n"
            "             f fast forward, 1/2/3 toggle mute of a voice, c select sid,\n"
-           "%s%s%s%s"
+           "%s%s%s%s%s"
            "             s/q/Esc/ctrl-c quit\n",
            scope_key_help, pixel_key_help,
+           disks.size() > 1 ? "             d next disk,\n" : "",
            stereo_key ? "             m toggle mono/stereo,\n" : "",
            swap_key ? "             x swap sockets,\n" : "");
   } else {
@@ -2327,6 +2457,34 @@ int main(int argc, char ** argv)
     if (display_pace && !display_live) pacer.rebase(frame);
   }
 #endif
+  /* Virtual drive for D64 disks: serves device 8 via KERNAL file vectors, IO1 keeps MIDI ACIA */
+  std::unique_ptr<VirtualDrive> drive;
+  std::unique_ptr<Drive1541> drive1541;
+  size_t disk_at = 0;
+  const auto mount = [&](size_t index) {
+    const D64Image & d = *disks[index];
+    if (drive1541) { drive1541->swap(&d); disk_at = index; return; }
+    drive->set_disk(d.files().data(), d.files().size(), d.name(), d.id(), static_cast<int>(d.free_blocks()));
+    disk_at = index;
+  };
+  if (drive_1541) {
+    /* Own 6502 and DOS, wired to CIA2 by the bus clock */
+    drive1541.reset(new Drive1541(machine.cia2(), machine.vic().timing().clock_hz));
+    drive1541->load_rom(drive_rom_bytes.data(), drive_rom_bytes.size());
+    drive1541->insert(disks[0].get());
+    /* DOS needs about a second to start, the C64 boots in the same time */
+    drive1541->warm_up(2000000);
+    machine.bus().attach_extra(drive1541.get());
+  } else if (!disks.empty()) {
+    const D64Image & first = *disks[0];
+    drive.reset(new VirtualDrive(machine.ram(), machine.mmu().io1(), first.files().data(), first.files().size(),
+                                 first.name(), first.id()));
+    mount(0);
+    machine.mmu().attach_io1(drive.get());
+    /* Boot is over: vectors are set. Programs read the device they came from in $BA */
+    drive->install();
+    machine.ram().dma_write(0x00ba, 8);
+  }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   /* A .ppm dump draws from recorded raster lines, they need a finished frame first */
   if (display_dump_path != nullptr && display_dump_is_ppm(display_dump_path)) vic_line_capture(machine, true);
@@ -2389,6 +2547,18 @@ int main(int argc, char ** argv)
           if (player.song() != before) song_started();
           break;
         }
+        /* Next disk, round robin: open files close, directory is of other disk */
+        case 'd':
+          if ((drive || drive1541) && disks.size() > 1) {
+            mount((disk_at + 1) % disks.size());
+            char text[80];
+            snprintf(text, sizeof(text), "%zu of %zu %s", disk_at + 1, disks.size(), shown(disks[disk_at]->name()).c_str());
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+            if (!view_message("disk", text))
+#endif
+              printf("\n  disk     : %s\n", text);
+          }
+          break;
         /* Restart the current song, also works on a single song tune */
         case 'r':
           if (player.restart_song(player.song())) song_started();
@@ -2616,6 +2786,7 @@ int main(int argc, char ** argv)
       }
     }
 
+    if (drive) drive->refresh();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
     if (scope_on && soft_active) scope_feed(soft);
     /* Queue --type keys as queue frees up, dump at --display-at, check --expect after typing */
@@ -2739,6 +2910,10 @@ int main(int argc, char ** argv)
 #endif
   player.stop();
   if (status_line) print_status(); /* last status shows the final shown time */
+  if (drive) {
+    printf("\n  disk     : %u file calls to device 8%s", drive->calls(),
+           (drive->calls() == 0 && disks[0]->files().size() > 1) ? ", this program does not load through the KERNAL (fastloader?)" : "");
+  }
   printf("\n  stopped after %llu frames\n",
          static_cast<unsigned long long>(frame));
 

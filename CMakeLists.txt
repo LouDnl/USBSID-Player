@@ -396,6 +396,7 @@ set(US_CORE_INCLUDE_DIRS
   ${CMAKE_CURRENT_LIST_DIR}/src/core
   ${CMAKE_CURRENT_LIST_DIR}/src/cia
   ${CMAKE_CURRENT_LIST_DIR}/src/cpu
+  ${CMAKE_CURRENT_LIST_DIR}/src/drive
   ${CMAKE_CURRENT_LIST_DIR}/src/io
   ${CMAKE_CURRENT_LIST_DIR}/src/mem
   ${CMAKE_CURRENT_LIST_DIR}/src/mem/roms
@@ -617,6 +618,10 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   add_executable(${EXECUTABLE}
     ${CMAKE_CURRENT_LIST_DIR}/src/host/main_cli.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/host/onboard_cli.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/drive/via6522.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_usbsid.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/host/session_board.cpp
     ${US_NETDEVICE_SOURCES}
@@ -627,6 +632,7 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   )
   target_link_libraries(${EXECUTABLE} PRIVATE usbsidcore ${US_LINK_LIBS})
   target_include_directories(${EXECUTABLE} PRIVATE
+    ${CMAKE_CURRENT_LIST_DIR}/src/cart
     ${US_DRIVER_DIR}
     ${CMAKE_CURRENT_LIST_DIR}/lib/miniaudio
     ${US_RESIDFP_INCLUDE_DIRS}
@@ -792,7 +798,7 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
   enable_testing()
 
   set(US_TEST_NAMES bus ram cpu mmu cia vic sid player embedded prg keyboard web roms session)
-  list(APPEND US_TEST_NAMES netdevice asid onboard vdrive)
+  list(APPEND US_TEST_NAMES netdevice asid onboard vdrive d64 drive1541)
   ### Software audio and the scope tee, only with reSIDfp (test_scope_tee needs the usbsidsoft library below)
   if(US_HAVE_RESIDFP)
     list(APPEND US_TEST_NAMES scope_tee)
@@ -827,6 +833,10 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
   ### The virtual drive is embedded-only and not in usbsidcore
   target_sources(test_vdrive PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp)
   target_include_directories(test_vdrive PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart)
+  target_sources(test_d64 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp)
+  target_include_directories(test_d64 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart ${CMAKE_CURRENT_LIST_DIR}/src/file)
+  target_sources(test_drive1541 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp ${CMAKE_CURRENT_LIST_DIR}/src/drive/via6522.cpp ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp)
+  target_include_directories(test_drive1541 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart ${CMAKE_CURRENT_LIST_DIR}/src/file ${CMAKE_CURRENT_LIST_DIR}/src/drive)
 
   ### The network backend is CLI-only and not in usbsidcore
   target_sources(test_netdevice PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_netdevice.cpp)
@@ -879,8 +889,9 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
   target_compile_definitions(usplayer-test PRIVATE
     US_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/assets")
   target_sources(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_netdevice.cpp)
-  target_sources(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp)
-  target_include_directories(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart)
+  target_sources(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/drive/via6522.cpp ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp)
+  target_include_directories(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart ${CMAKE_CURRENT_LIST_DIR}/src/file)
   if(US_HAVE_RTMIDI)
     target_sources(usplayer-test PRIVATE
       ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_asid.cpp)

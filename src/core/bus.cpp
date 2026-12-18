@@ -121,6 +121,7 @@ void Bus::tick(void)
     }
 
     fast_cpu_->tick();
+    if (US_UNLIKELY(extra_ != nullptr)) extra_->tick();
     ++cycles_;
     in_cycle_ = false;
     return;
@@ -131,6 +132,7 @@ void Bus::tick(void)
   if (cia1_ != nullptr) cia1_->tick();
   if (cia2_ != nullptr) cia2_->tick();
   if (cpu_ != nullptr)  cpu_->tick();
+  if (extra_ != nullptr) extra_->tick();
   ++cycles_;
   in_cycle_ = false;
 }

@@ -49,6 +49,8 @@ int us_test_netdevice(void);
 int us_test_asid(void);
 int us_test_onboard(void);
 int us_test_vdrive(void);
+int us_test_d64(void);
+int us_test_drive1541(void);
 #if defined(US_TEST_HAVE_SOFTSID) && US_TEST_HAVE_SOFTSID
 int us_test_scope_tee(void);
 #endif

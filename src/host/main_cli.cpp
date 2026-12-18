@@ -2463,11 +2463,23 @@ int main(int argc, char ** argv)
           if (before < 0) {
             msg = "switch unavailable";
           } else {
-            usb.manager().SetStereoAll(before ? 0 : 1);
+            const int want = before ? 0 : 1;
+            usb.manager().SetStereoAll(want);
             const int after = usb.manager().GetStereo(ref);
-            if (after < 0)            msg = "switch unavailable";
-            else if (after == before) msg = "switch locked";
-            else                      msg = after ? "stereo" : "mono";
+            if (after < 0) {
+              msg = "switch unavailable";
+            } else if (after != before) {
+              msg = after ? "stereo" : "mono";
+            } else {
+              /* Same state read back: locked, or firmware that always answers mono (before
+               * v0.9.0-20261118), only the lock flag in the config tells them apart */
+              USBSID_NS::USBSID_Class * dev = usb.manager().Board(ref);
+              const int lock = dev ? dev->USBSID_GetAudioLock() : -1;
+              if (lock == 1)      msg = "switch locked";
+              else if (lock == 0) msg = want ? "stereo requested, state not confirmed by firmware"
+                                             : "mono requested, state not confirmed by firmware";
+              else                msg = "switch unavailable";
+            }
           }
           /* Overwrite status line, later status print repaints it */
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY

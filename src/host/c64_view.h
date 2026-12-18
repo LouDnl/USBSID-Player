@@ -38,6 +38,7 @@
 #include "keyboard.h"
 #include "machine.h"
 #include "scope_view.h"
+#include "vic_render.h"
 
 namespace usbsid {
 
@@ -98,10 +99,28 @@ class TypeFeeder
 bool screen_contains(Machine & machine, const std::string & text);
 
 /**
- * @brief Write screen grab to file or stdout
+ * @brief Columns of picture that fit a terminal: steps of 16, at most 320 (braille 160)
+ *
+ * Picture has 5 rows per 16 columns and footer needs kFooterRows below it,
+ * so a short terminal shrinks it too
+ *
+ * @param cols  terminal columns, columns the picture may use
+ * @param rows  terminal rows, 0 when unknown
+ * @param mode  picture mode, sets largest width
+ */
+int picture_width(unsigned cols, unsigned rows = 0, PixelMode mode = PixelMode::Half);
+
+/** @brief Is path a picture file: ends in ".ppm", any case */
+bool display_dump_is_ppm(const char * path);
+
+/**
+ * @brief Write screen grab to file or stdout, or the VIC picture as PPM
+ *
+ * A path ending in ".ppm" writes the rendered picture (vic_render) as binary PPM,
+ * ansi and ascii do not apply to it
  *
  * @param machine  machine to read
- * @param path     file to write, "-" for stdout
+ * @param path     file to write, "-" for stdout (text only)
  * @param ansi     true: 24-bit colors and border, false: plain text
  * @param ascii    with ansi: graphics as ASCII
  * @return false if file cannot be written
@@ -173,6 +192,7 @@ struct ViewInfo {
   const char * keys = "player"; /* key mode: "player" hotkeys or "c64" keyboard */
   size_t keys_queued = 0;      /* pasted keys waiting in KeyBacklog */
   uint64_t keys_dropped = 0;   /* keys KeyBacklog had no room for */
+  bool pixels = false;         /* picture view is drawn: no mode notes needed */
 };
 
 /** @brief Terminal key in C64 mode: C64 key, back to player mode, or quit */
@@ -333,12 +353,46 @@ class LiveView
     void set_message(const std::string & message) { message_ = message; gate_.force(); }
 
     /**
+     * @brief Draw the rendered picture (half blocks) instead of text screen
+     *
+     * Width follows terminal size in steps of 16 and leaves room for a scope. Too narrow for the pixel mode keeps text screen
+     */
+    void set_pixels(bool on) { pixels_ = on; gate_.force(); }
+
+    /** @brief Does terminal have the columns picture needs in this mode */
+    bool picture_fits(void) const;
+
+    /** @brief Draw the picture as half blocks, braille or kitty graphics, auto picks by terminal */
+    void set_pixel_mode(PixelMode mode) { pixel_mode_ = mode; gate_.force(); }
+
+    /** @brief Next mode in auto, half, braille, kitty, returns it */
+    PixelMode cycle_pixel_mode(void)
+    {
+      pixel_mode_ = static_cast<PixelMode>((static_cast<int>(pixel_mode_) + 1) % 4);
+      gate_.force();
+      return pixel_mode_;
+    }
+
+    PixelMode pixel_mode(void) const { return pixel_mode_; }
+
+    /** @brief Mode auto resolves to for a terminal this wide, others stay */
+    static PixelMode resolve_pixel_mode(PixelMode mode, unsigned cols);
+
+    /**
      * @brief Show the logo on the text screen whatever the C64 screen holds
      *
      * For PSID files: they draw no screen, and their data may sit in screen RAM and
      * show as noise. Not while the C64 keyboard has focus
      */
     void set_logo_forced(bool on) { logo_forced_ = on; gate_.force(); }
+
+    /** @brief Switch between picture and text screen, true when picture */
+    bool toggle_pixels(void)
+    {
+      pixels_ = !pixels_;
+      gate_.force();
+      return pixels_;
+    }
 
     /** @brief Draw graphics as ASCII, for terminals without the Unicode glyphs */
     void set_ascii(bool ascii) { ascii_ = ascii; gate_.force(); }
@@ -394,6 +448,10 @@ class LiveView
     std::vector<std::string> shown_;
     std::string message_;
     bool ascii_ = false;
+    bool pixels_ = false;
+    PixelMode pixel_mode_ = PixelMode::Auto;
+    bool kitty_shown_ = false; /* image 1 is on screen */
+    bool capture_on_ = false;  /* VIC records raster lines for the picture */
     bool logo_forced_ = false;
     std::vector<std::string> logo_info_;
     const ScopeSet * scope_ = nullptr;

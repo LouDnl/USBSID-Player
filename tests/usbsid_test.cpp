@@ -73,6 +73,7 @@ const TestEntry kTests[] = {
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   { "c64_view", us_test_c64_view },
   { "scope_view", us_test_scope_view },
+  { "vic_render", us_test_vic_render },
   { "midi_in", us_test_midi_in },
 #endif
 };

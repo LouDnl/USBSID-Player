@@ -45,6 +45,14 @@ namespace usbsid {
 const char * c64_color_name(uint8_t c);
 
 /**
+ * @brief RGB of C64 color in the Pepto palette
+ *
+ * @param c  color, low nybble used
+ * @return pointer to 3 bytes, red green blue
+ */
+const uint8_t * c64_color_rgb(uint8_t c);
+
+/**
  * @brief Grab 40x25 text screen
  *
  * Take screen base from $d018 and VIC bank. Map screen codes to uppercase set,

@@ -1,0 +1,771 @@
+/*
+ * USBSID-Player: a cycle exact C64 SID player for USBSID-Pico,
+ * command line playback, websites and for embedding on RP2040/RP2350.
+ *
+ * test_vic_render.cpp
+ * Tests for the VIC picture renderer
+ *
+ * This file is part of USBSID-Player (https://github.com/LouDnl/USBSID-Player)
+ * File author: LouD
+ *
+ * Copyright (c) 2026 LouD
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program. If not, see <http://www.gnu.org/licenses/>.
+ *
+ */
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "machine.h"
+#include "machine_harness.h"
+#include "player.h"
+#include "sid_backend.h"
+#include "screen_text.h"
+#include "test_common.h"
+#include "tests.h"
+#include "vic_render.h"
+
+using namespace usbsid;
+using namespace us_test;
+
+namespace {
+
+bool starts(const std::string & text, const char * prefix)
+{
+  return text.compare(0, strlen(prefix), prefix) == 0;
+}
+
+/* Pixel of the display window, 0-319 across and 0-199 down */
+uint8_t px(const std::vector<uint8_t> & frame, int x, int y)
+{
+  return frame[static_cast<size_t>(y + kVicBorderY) * kVicFrameW + static_cast<size_t>(x + kVicBorderX)];
+}
+
+/* Machine in text mode: screen $0400, characters and bitmap at $2000, sprites at $3000, no ROMs */
+void setup(Machine & m)
+{
+  for (addr_t a = 0x0400; a < 0x0800; a++) m.ram().dma_write(a, 0);
+  for (addr_t a = 0x2000; a < 0x4000; a++) m.ram().dma_write(a, 0);
+  for (int i = 0; i < 1000; i++) m.ram().write_color(static_cast<addr_t>(i), 0);
+  m.vic().io_write(0x11, 0x1b);
+  m.vic().io_write(0x16, 0xc8);
+  m.vic().io_write(0x18, 0x18);
+  m.vic().io_write(0x15, 0);
+  m.vic().io_write(0x20, 14);
+  m.vic().io_write(0x21, 6);
+  m.vic().io_write(0x22, 3);
+  m.vic().io_write(0x23, 4);
+}
+
+void test_display_off(void)
+{
+  Machine m;
+  setup(m);
+  m.vic().io_write(0x11, 0x0b);
+  const std::vector<uint8_t> f = vic_render(m);
+  US_CHECK_EQ_U(f.size(), static_cast<size_t>(kVicFrameW) * kVicFrameH, "frame size");
+  bool all = true;
+  for (uint8_t c : f) all = all && (c == 14);
+  US_CHECK(all, "display off is all border");
+}
+
+void test_text_modes(void)
+{
+  Machine m;
+  setup(m);
+  const std::vector<uint8_t> blank = vic_render(m);
+  US_CHECK_EQ_U(px(blank, 100, 100), 6u, "blank text is background");
+  US_CHECK_EQ_U(blank[0], 14u, "border color");
+  US_CHECK_EQ_U(blank[static_cast<size_t>(kVicBorderY) * kVicFrameW + kVicBorderX - 1], 14u, "border left of window");
+
+  /* Standard text: glyph 1 line 0 has the leftmost pixel set */
+  m.ram().dma_write(0x0400, 1);
+  m.ram().dma_write(0x2008, 0x80);
+  m.ram().write_color(0, 5);
+  std::vector<uint8_t> f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 5u, "text pixel set is color RAM color");
+  US_CHECK_EQ_U(px(f, 1, 0), 6u, "text pixel clear is background");
+  US_CHECK_EQ_U(px(f, 0, 1), 6u, "line 1 has no bits");
+
+  /* Multicolor text: bit 3 of color RAM marks a multicolor cell */
+  m.vic().io_write(0x16, 0xd8);
+  m.ram().dma_write(0x2008, 0x6c);  /* pairs 01 10 11 00 */
+  m.ram().write_color(0, 8 | 2);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 3u, "01 is $d022");
+  US_CHECK_EQ_U(px(f, 1, 0), 3u, "pixels are two wide");
+  US_CHECK_EQ_U(px(f, 2, 0), 4u, "10 is $d023");
+  US_CHECK_EQ_U(px(f, 4, 0), 2u, "11 is color RAM low three bits");
+  US_CHECK_EQ_U(px(f, 6, 0), 6u, "00 is $d021");
+  m.ram().write_color(0, 2);
+  m.ram().dma_write(0x2008, 0x80);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 2u, "cell with bit 3 clear stays hires");
+  US_CHECK_EQ_U(px(f, 1, 0), 6u, "hires pixel clear");
+  m.vic().io_write(0x16, 0xc8);
+
+  /* ECM: code bits 6 and 7 pick the background */
+  m.vic().io_write(0x11, 0x5b);
+  m.ram().dma_write(0x0400, 0x41);  /* glyph 1, background $d022 */
+  m.ram().write_color(0, 5);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 5u, "ECM glyph from 6 bits");
+  US_CHECK_EQ_U(px(f, 1, 0), 3u, "ECM background 1");
+  m.ram().dma_write(0x0400, 0xc1);  /* background $d024 */
+  m.vic().io_write(0x24, 9);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 1, 0), 9u, "ECM background 3");
+  m.vic().io_write(0x11, 0x1b);
+}
+
+void test_bitmap_modes(void)
+{
+  Machine m;
+  setup(m);
+  m.vic().io_write(0x11, 0x3b);
+  m.ram().dma_write(0x0400, 0x52);  /* foreground 5, background 2 */
+  m.ram().dma_write(0x2000, 0x80);
+  std::vector<uint8_t> f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 5u, "bitmap set pixel is high nybble");
+  US_CHECK_EQ_U(px(f, 1, 0), 2u, "bitmap clear pixel is low nybble");
+
+  m.vic().io_write(0x16, 0xd8);
+  m.ram().dma_write(0x2000, 0x1b);  /* pairs 00 01 10 11 */
+  m.ram().write_color(0, 7);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 6u, "multicolor 00 is $d021");
+  US_CHECK_EQ_U(px(f, 2, 0), 5u, "multicolor 01 is high nybble");
+  US_CHECK_EQ_U(px(f, 4, 0), 2u, "multicolor 10 is low nybble");
+  US_CHECK_EQ_U(px(f, 6, 0), 7u, "multicolor 11 is color RAM");
+  US_CHECK_EQ_U(px(f, 7, 0), 7u, "multicolor pixels are two wide");
+
+  /* Invalid combinations draw black */
+  const data_t invalid[][2] = { { 0x7b, 0xc8 }, { 0x5b, 0xd8 }, { 0x7b, 0xd8 } };
+  for (const auto & mode : invalid) {
+    m.vic().io_write(0x11, mode[0]);
+    m.vic().io_write(0x16, mode[1]);
+    f = vic_render(m);
+    US_CHECK_EQ_U(px(f, 0, 0), 0u, "invalid mode first pixel black");
+    US_CHECK_EQ_U(px(f, 200, 150), 0u, "invalid mode black everywhere");
+  }
+}
+
+void sprite_on(Machine & m, int n, int x, int y)
+{
+  m.vic().io_write(0x15, static_cast<data_t>(m.vic().peek(0x15) | (1 << n)));
+  m.vic().io_write(static_cast<uint8_t>(2 * n), static_cast<data_t>(x & 0xff));
+  m.vic().io_write(static_cast<uint8_t>(2 * n + 1), static_cast<data_t>(y));
+  m.vic().io_write(0x10, static_cast<data_t>((m.vic().peek(0x10) & ~(1 << n)) | ((x & 0x100) ? (1 << n) : 0)));
+  m.ram().dma_write(static_cast<addr_t>(0x07f8 + n), static_cast<data_t>(0xc0 + n));  /* data at $3000 + n * 64 */
+}
+
+void test_sprites(void)
+{
+  Machine m;
+  setup(m);
+  sprite_on(m, 0, 24, 50);
+  m.vic().io_write(0x27, 7);
+  m.ram().dma_write(0x3000, 0x80);  /* row 0, leftmost pixel */
+  m.ram().dma_write(0x3003, 0x80);  /* row 1 */
+  std::vector<uint8_t> f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 7u, "sprite at X 24 Y 50 starts the window");
+  US_CHECK_EQ_U(px(f, 1, 0), 6u, "sprite pixel clear is transparent");
+  US_CHECK_EQ_U(px(f, 0, 1), 7u, "sprite row 1");
+
+  /* Expand */
+  m.vic().io_write(0x1d, 1);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 1, 0), 7u, "X expand doubles width");
+  US_CHECK_EQ_U(px(f, 2, 0), 6u, "X expand ends at two");
+  m.vic().io_write(0x1d, 0);
+  m.vic().io_write(0x17, 1);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 1), 7u, "Y expand doubles height");
+  US_CHECK_EQ_U(px(f, 0, 2), 7u, "Y expand row 1 starts at line 2");
+  US_CHECK_EQ_U(px(f, 0, 4), 6u, "Y expand ends");
+  m.vic().io_write(0x17, 0);
+
+  /* Multicolor: 01 is $d025, 10 own color, 11 $d026 */
+  m.ram().dma_write(0x3000, 0x6c);
+  m.vic().io_write(0x1c, 1);
+  m.vic().io_write(0x25, 1);
+  m.vic().io_write(0x26, 2);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 1u, "sprite 01");
+  US_CHECK_EQ_U(px(f, 1, 0), 1u, "sprite pixels two wide");
+  US_CHECK_EQ_U(px(f, 2, 0), 7u, "sprite 10 own color");
+  US_CHECK_EQ_U(px(f, 4, 0), 2u, "sprite 11");
+  US_CHECK_EQ_U(px(f, 6, 0), 6u, "sprite 00 transparent");
+  m.vic().io_write(0x1c, 0);
+
+  /* X over 255 uses $d010 */
+  sprite_on(m, 1, 24 + 300, 50);
+  m.vic().io_write(0x28, 8);
+  m.ram().dma_write(0x3040, 0x80);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 300, 0), 8u, "sprite X from $d010 bit");
+  US_CHECK_EQ_U(px(f, 300 - 256, 5), 6u, "no copy at X without the bit");
+
+  /* Sprite 0 above sprite 1 where they overlap */
+  sprite_on(m, 1, 24, 50);
+  m.ram().dma_write(0x3040, 0x80);
+  m.ram().dma_write(0x3000, 0x80);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 7u, "sprite 0 on top of sprite 1");
+  m.vic().io_write(0x15, 0x02);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 8u, "sprite 1 alone");
+  m.vic().io_write(0x15, 0x01);
+
+  /* Priority: behind a foreground pixel, in front of background */
+  m.ram().dma_write(0x0400, 1);
+  m.ram().dma_write(0x2008, 0x80);
+  m.ram().write_color(0, 5);
+  m.vic().io_write(0x1b, 1);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 5u, "sprite behind foreground pixel");
+  m.vic().io_write(0x1b, 0);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 7u, "sprite in front");
+  /* Multicolor text 01 counts as background */
+  m.vic().io_write(0x1b, 1);
+  m.vic().io_write(0x16, 0xd8);
+  m.ram().write_color(0, 8 | 2);
+  m.ram().dma_write(0x2008, 0x40);  /* first pair 01 */
+  m.ram().dma_write(0x3000, 0x80);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 7u, "sprite over multicolor 01 pixel");
+}
+
+void test_scroll_and_windows(void)
+{
+  Machine m;
+  setup(m);
+  m.ram().dma_write(0x0400, 1);
+  m.ram().dma_write(0x2008, 0xff);
+  m.ram().write_color(0, 5);
+  std::vector<uint8_t> f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 5u, "unscrolled glyph");
+
+  m.vic().io_write(0x16, 0xca);  /* xscroll 2 */
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 1, 0), 6u, "x scroll leaves background on the left");
+  US_CHECK_EQ_U(px(f, 2, 0), 5u, "x scroll moves graphics right");
+  m.vic().io_write(0x16, 0xc8);
+
+  m.vic().io_write(0x11, 0x1c);  /* yscroll 4, one line down */
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 0, 0), 6u, "y scroll leaves background on top");
+  US_CHECK_EQ_U(px(f, 0, 1), 5u, "y scroll moves graphics down");
+  m.vic().io_write(0x11, 0x1b);
+
+  /* 38 columns hide 7 pixels left and 9 right, 24 rows hide 4 lines top and bottom */
+  sprite_on(m, 0, 24, 50);
+  m.ram().dma_write(0x3000, 0xff);
+  m.vic().io_write(0x27, 7);
+  m.vic().io_write(0x16, 0xc0);
+  f = vic_render(m);
+  US_CHECK_EQ_U(f[static_cast<size_t>(kVicBorderY) * kVicFrameW + kVicBorderX], 14u, "38 columns: left edge is border");
+  US_CHECK_EQ_U(f[static_cast<size_t>(kVicBorderY) * kVicFrameW + kVicBorderX + 6], 14u, "38 columns: 7th pixel border");
+  US_CHECK_EQ_U(px(f, 7, 0), 7u, "38 columns: sprite shows from pixel 7");
+  m.vic().io_write(0x16, 0xc8);
+  m.vic().io_write(0x11, 0x13);
+  f = vic_render(m);
+  US_CHECK_EQ_U(px(f, 8, 3) , 14u, "24 rows: line 3 is border");
+  m.ram().dma_write(0x3000, 0x80);
+  m.vic().io_write(0x11, 0x1b);
+}
+
+void test_output(void)
+{
+  Machine m;
+  setup(m);
+  m.ram().dma_write(0x0400, 1);
+  m.ram().dma_write(0x2008, 0x80);
+  m.ram().write_color(0, 1);
+  const std::vector<uint8_t> f = vic_render(m);
+
+  const std::string ppm = vic_frame_ppm(f);
+  const std::string head = "P6\n384 272\n255\n";
+  US_CHECK(ppm.compare(0, head.size(), head) == 0, "PPM header");
+  US_CHECK_EQ_U(ppm.size(), head.size() + static_cast<size_t>(kVicFrameW) * kVicFrameH * 3, "PPM size");
+  const uint8_t * border = c64_color_rgb(14);
+  US_CHECK(static_cast<uint8_t>(ppm[head.size()]) == border[0] &&
+           static_cast<uint8_t>(ppm[head.size() + 1]) == border[1] &&
+           static_cast<uint8_t>(ppm[head.size() + 2]) == border[2], "PPM first pixel is border color");
+
+  /* Half blocks: one pixel per column, then halved */
+  std::vector<std::string> rows = vic_halfblock(f, 320, 6);
+  US_CHECK_EQ_U(rows.size(), 100u, "320 columns rows");
+  US_CHECK(rows[0].find("\xe2\x96\x80") != std::string::npos, "upper half block");
+  US_CHECK(rows[0].compare(rows[0].size() - 4, 4, "\x1b[0m") == 0, "row ends with a reset");
+  /* Pixel (0,0) white over pixel (0,1) background */
+  US_CHECK(starts(rows[0], "\x1b[38;2;255;255;255m\x1b[48;2;53;40;121m"), "320 columns colors");
+  rows = vic_halfblock(f, 160, 6);
+  US_CHECK_EQ_U(rows.size(), 50u, "160 columns rows");
+  /* One white pixel in a 2x2 block is a quarter: it still shows */
+  US_CHECK(starts(rows[0], "\x1b[38;2;255;255;255m\x1b[48;2;53;40;121m"), "single pixel survives at half size");
+  /* Two white pixels in the block: white wins */
+  m.ram().dma_write(0x2008, 0x80);
+  m.ram().dma_write(0x2009, 0x80);
+  rows = vic_halfblock(vic_render(m), 160, 6);
+  US_CHECK(starts(rows[0], "\x1b[38;2;255;255;255m\x1b[48;2;53;40;121m"), "line of two pixels survives");
+  rows = vic_halfblock(f, 80, 6);
+  US_CHECK_EQ_U(rows.size(), 25u, "80 columns rows");
+  size_t blocks = 0;
+  for (size_t at = rows[0].find("\xe2\x96\x80"); at != std::string::npos; at = rows[0].find("\xe2\x96\x80", at + 1)) blocks++;
+  US_CHECK_EQ_U(blocks, 80u, "80 columns");
+  /* One pixel in a 4x4 box is under a quarter: background wins */
+  rows = vic_halfblock(f, 80, 6);
+  US_CHECK(starts(rows[0], "\x1b[38;2;53;40;121m\x1b[48;2;53;40;121m"), "single pixel is lost at quarter size");
+  rows = vic_halfblock(f, 144, 6);
+  US_CHECK_EQ_U(rows.size(), 45u, "any width keeps the shape");
+  US_CHECK_EQ_U(vic_halfblock(f, 8, 6).size(), 0u, "too narrow gives nothing");
+  US_CHECK_EQ_U(vic_halfblock(f, 400, 6).size(), 0u, "too wide gives nothing");
+}
+
+void test_braille_kitty(void)
+{
+  Machine m;
+  setup(m);
+  m.ram().dma_write(0x0400, 1);
+  m.ram().dma_write(0x2008, 0x80);
+  m.ram().write_color(0, 1);
+  const std::vector<uint8_t> f = vic_render(m);
+
+  /* 160 columns show every pixel: white dot 1 over blue, U+2801 */
+  std::vector<std::string> rows = vic_braille(f, 160, 6);
+  US_CHECK_EQ_U(rows.size(), 50u, "braille 160 columns rows");
+  US_CHECK(starts(rows[0], "\x1b[48;2;53;40;121m\x1b[38;2;255;255;255m\xe2\xa0\x81"), "single pixel is dot 1");
+  US_CHECK(rows[0].compare(rows[0].size() - 4, 4, "\x1b[0m") == 0, "braille row ends with a reset");
+  /* Pixel (1,3) sets the last dot of the first character: U+2881 */
+  m.ram().dma_write(0x200b, 0x40);
+  rows = vic_braille(vic_render(m), 160, 6);
+  US_CHECK(rows[0].find("\xe2\xa2\x81") != std::string::npos, "pixel (1,3) adds dot 8");
+  US_CHECK_EQ_U(vic_braille(f, 48, 6).size(), 15u, "braille 48 columns rows");
+  US_CHECK_EQ_U(vic_braille(f, 8, 6).size(), 0u, "braille too narrow gives nothing");
+  US_CHECK_EQ_U(vic_braille(f, 161, 6).size(), 0u, "braille too wide gives nothing");
+
+  /* Kitty: image on the first row, spaces on all */
+  rows = vic_kitty(f, 160, 2);
+  US_CHECK_EQ_U(rows.size(), 50u, "kitty rows");
+  US_CHECK(starts(rows[0], "\x1b_Ga=T,f=24,s=640,v=400,i=1,p=1,c=160,r=50,C=1,q=2,m=1;"), "kitty header");
+  US_CHECK(rows[0].find("\x1b\\") != std::string::npos, "kitty terminator");
+  US_CHECK(rows[0].compare(rows[0].size() - 160, 160, std::string(160, ' ')) == 0, "kitty row holds spaces");
+  US_CHECK(rows[1] == std::string(160, ' '), "other rows are spaces");
+  US_CHECK_EQ_U(vic_kitty(f, 160, 0).size(), 0u, "kitty scale 0 gives nothing");
+  US_CHECK(vic_kitty_clear().find("a=d") != std::string::npos, "kitty clear");
+
+  PixelMode mode = PixelMode::Auto;
+  US_CHECK(pixel_mode_parse("braille", mode) && mode == PixelMode::Braille, "parse braille");
+  US_CHECK(!pixel_mode_parse("sixel", mode), "unknown mode refused");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_max_cols(PixelMode::Braille)), 160u, "braille cap");
+}
+
+
+/* ---- per raster line capture ---- */
+
+/* Pixel of the whole frame: x 0-383, raster line */
+uint8_t fpx(const std::vector<uint8_t> & frame, int x, int raster)
+{
+  return frame[static_cast<size_t>(raster - 15) * kVicFrameW + static_cast<size_t>(x)];
+}
+
+/* Run the VIC alone until (raster, cycle) is the cycle that runs first */
+void run_to(Machine & m, int raster, int cycle)
+{
+  for (int guard = 0; guard < 400000; guard++) {
+    if (m.vic().raster() == raster && m.vic().cycle_in_line() == cycle) return;
+    m.vic().tick();
+  }
+}
+
+struct Wr { int raster, cycle; uint8_t reg, value; };
+
+/* Repeat writes at fixed positions for a number of frames, ends at the start of a frame */
+void play(Machine & m, int frames, const std::vector<Wr> & writes)
+{
+  for (int f = 0; f < frames; f++) {
+    for (const Wr & w : writes) {
+      run_to(m, w.raster, w.cycle);
+      m.vic().io_write(w.reg, w.value);
+    }
+    m.vic().tick();
+    run_to(m, 0, 1);
+  }
+}
+
+/* Capture on, then run until one complete frame exists */
+void capture_frames(Machine & m)
+{
+  vic_line_capture(m, true);
+  play(m, 3, {});
+}
+
+/* The captured picture of a setup equals the snapshot picture */
+bool same_as_snapshot(Machine & m, const char * what)
+{
+  const std::vector<uint8_t> snap = vic_render(m);
+  capture_frames(m);
+  const std::vector<uint8_t> line = vic_render(m);
+  vic_line_capture(m, false);
+  if (snap == line) return true;
+  size_t at = 0;
+  while (at < snap.size() && snap[at] == line[at]) at++;
+  printf("  mismatch in %s at x %zu y %zu: snapshot %u line %u\n", what, at % kVicFrameW, at / kVicFrameW,
+         snap[at], line[at]);
+  return false;
+}
+
+void test_lines_equal_snapshot(void)
+{
+  { Machine m; setup(m); US_CHECK(same_as_snapshot(m, "blank"), "blank text"); }
+  {
+    Machine m; setup(m);
+    for (int i = 0; i < 1000; i++) {
+      m.ram().dma_write(static_cast<addr_t>(0x0400 + i), static_cast<data_t>(i * 7));
+      m.ram().write_color(static_cast<addr_t>(i), static_cast<data_t>(i & 15));
+    }
+    for (addr_t a = 0x2000; a < 0x2800; a++) m.ram().dma_write(a, static_cast<data_t>(a * 5));
+    US_CHECK(same_as_snapshot(m, "text"), "text screen");
+  }
+  {
+    Machine m; setup(m);
+    for (int i = 0; i < 1000; i++) {
+      m.ram().dma_write(static_cast<addr_t>(0x0400 + i), static_cast<data_t>(i * 7));
+      m.ram().write_color(static_cast<addr_t>(i), static_cast<data_t>(i & 15));
+    }
+    for (addr_t a = 0x2000; a < 0x2800; a++) m.ram().dma_write(a, static_cast<data_t>(a * 5));
+    m.vic().io_write(0x16, 0xd8);
+    US_CHECK(same_as_snapshot(m, "multicolor text"), "multicolor text");
+    m.vic().io_write(0x16, 0xc8);
+    m.vic().io_write(0x11, 0x5b);
+    US_CHECK(same_as_snapshot(m, "ecm"), "ecm text");
+    m.vic().io_write(0x11, 0x3b);
+    m.vic().io_write(0x18, 0x18);
+    US_CHECK(same_as_snapshot(m, "bitmap"), "bitmap");
+    m.vic().io_write(0x16, 0xd8);
+    US_CHECK(same_as_snapshot(m, "multicolor bitmap"), "multicolor bitmap");
+    m.vic().io_write(0x11, 0x7b);
+    US_CHECK(same_as_snapshot(m, "invalid mode"), "invalid mode black");
+  }
+  {
+    Machine m; setup(m);
+    m.ram().dma_write(0x0400, 1);
+    m.ram().dma_write(0x2008, 0xff);
+    m.ram().write_color(0, 5);
+    for (int i = 0; i < 8; i++) {
+      m.vic().io_write(0x16, static_cast<data_t>(0xc8 | i));
+      for (int y = 0; y < 8; y++) {
+        m.vic().io_write(0x11, static_cast<data_t>(0x18 | y));
+        US_CHECK(same_as_snapshot(m, "scroll"), "fine scroll");
+      }
+    }
+    m.vic().io_write(0x11, 0x13);
+    m.vic().io_write(0x16, 0xc0);
+    US_CHECK(same_as_snapshot(m, "38 col 24 rows"), "38 columns 24 rows");
+    m.vic().io_write(0x11, 0x0b);
+    US_CHECK(same_as_snapshot(m, "display off"), "display off");
+  }
+  {
+    Machine m; setup(m);
+    m.ram().dma_write(0x0400, 1);
+    m.ram().dma_write(0x2008, 0x80);
+    m.ram().write_color(0, 5);
+    sprite_on(m, 0, 24, 50);
+    sprite_on(m, 1, 60, 70);
+    sprite_on(m, 2, 24 + 300, 150);
+    m.vic().io_write(0x27, 7);
+    m.vic().io_write(0x28, 8);
+    m.vic().io_write(0x29, 9);
+    for (int i = 0; i < 63; i++) {
+      m.ram().dma_write(static_cast<addr_t>(0x3000 + i), static_cast<data_t>(i * 29 + 3));
+      m.ram().dma_write(static_cast<addr_t>(0x3040 + i), static_cast<data_t>(i * 17 + 5));
+      m.ram().dma_write(static_cast<addr_t>(0x3080 + i), 0xff);
+    }
+    US_CHECK(same_as_snapshot(m, "sprites"), "three sprites");
+    m.vic().io_write(0x1d, 0x05);
+    m.vic().io_write(0x17, 0x03);
+    US_CHECK(same_as_snapshot(m, "expanded sprites"), "expanded sprites");
+    m.vic().io_write(0x1c, 0x03);
+    m.vic().io_write(0x25, 1);
+    m.vic().io_write(0x26, 2);
+    US_CHECK(same_as_snapshot(m, "multicolor sprites"), "multicolor sprites");
+    m.vic().io_write(0x1b, 0x07);
+    US_CHECK(same_as_snapshot(m, "sprites behind"), "sprites behind graphics");
+    m.vic().io_write(0x16, 0xc0);
+    m.vic().io_write(0x11, 0x13);
+    US_CHECK(same_as_snapshot(m, "sprites in small window"), "sprites in 38 columns 24 rows");
+  }
+}
+
+void test_raster_bars(void)
+{
+  Machine m;
+  setup(m);
+  vic_line_capture(m, true);
+  /* Border bar over raster 100-109, background change at 140 and a split in the middle of line 160 */
+  play(m, 3, { { 100, 1, 0x20, 2 }, { 110, 1, 0x20, 14 }, { 140, 1, 0x21, 5 }, { 150, 1, 0x21, 6 },
+               { 160, 30, 0x20, 8 }, { 161, 1, 0x20, 14 } });
+  const std::vector<uint8_t> f = vic_render(m);
+  US_CHECK(m.vic().line_frame() != nullptr, "a captured frame exists");
+  US_CHECK_EQ_U(fpx(f, 0, 99), 14u, "border before the bar");
+  US_CHECK_EQ_U(fpx(f, 0, 100), 2u, "border bar first line");
+  US_CHECK_EQ_U(fpx(f, 383, 105), 2u, "border bar right edge");
+  US_CHECK_EQ_U(fpx(f, 0, 110), 14u, "border bar ends");
+  US_CHECK_EQ_U(px(f, 100, 139 - 51), 6u, "background before the change");
+  US_CHECK_EQ_U(px(f, 100, 140 - 51), 5u, "background bar first line");
+  US_CHECK_EQ_U(px(f, 100, 150 - 51), 6u, "background bar ends");
+  /* Cycle 30 is chunk 18: pixel 144 on, border only shows left and right of the window */
+  US_CHECK_EQ_U(fpx(f, 10, 160), 14u, "split line keeps old border left");
+  US_CHECK_EQ_U(fpx(f, 370, 160), 8u, "split line has new border right");
+  US_CHECK_EQ_U(fpx(f, 370, 161), 14u, "line after split");
+  /* The same frame without capture shows none of it */
+  vic_line_capture(m, false);
+  const std::vector<uint8_t> snap = vic_render(m);
+  US_CHECK_EQ_U(fpx(snap, 0, 105), 14u, "snapshot has no bar");
+}
+
+void test_fli(void)
+{
+  Machine m;
+  setup(m);
+  /* VIC bank 1 has no character ROM overlay: eight screens at $4000-$5c00, bitmap at $6000
+   * Cell 3 of screen k holds foreground k + 1 */
+  m.mmu().set_vic_bank(1);
+  for (addr_t a = 0x4000; a < 0x8000; a++) m.ram().dma_write(a, 0);
+  for (int k = 0; k < 8; k++) {
+    for (int row = 0; row < 25; row++) {
+      m.ram().dma_write(static_cast<addr_t>(0x4000 + k * 0x400 + row * 40 + 3), static_cast<data_t>((k + 1) << 4));
+    }
+  }
+  for (int row = 0; row < 25; row++) {
+    for (int line = 0; line < 8; line++) {
+      m.ram().dma_write(static_cast<addr_t>(0x6000 + (row * 40 + 3) * 8 + line), 0x80);
+    }
+  }
+  m.vic().io_write(0x11, 0x3b);
+  m.vic().io_write(0x18, 0x08);
+  vic_line_capture(m, true);
+  std::vector<Wr> w;
+  for (int l = 51; l < 251; l++) {
+    w.push_back({ l, 10, 0x18, static_cast<uint8_t>((((l - 51) & 7) << 4) | 0x08) });
+    w.push_back({ l, 15, 0x11, static_cast<uint8_t>(0x38 | (l & 7)) });
+  }
+  w.push_back({ 260, 1, 0x11, 0x3b });
+  w.push_back({ 260, 2, 0x18, 0x08 });
+  play(m, 3, w);
+  const std::vector<uint8_t> f = vic_render(m);
+  for (int y = 0; y < 16; y++) {
+    US_CHECK_EQ_U(px(f, 24, y), static_cast<unsigned>((y & 7) + 1), "FLI: screen follows the line");
+    US_CHECK_EQ_U(px(f, 25, y), 0u, "FLI: clear pixel is the low nybble");
+    /* Line 0 starts as a natural bad line, no garbage there */
+    if (y > 0) US_CHECK_EQ_U(px(f, 0, y), 15u, "FLI bug: first columns read garbage");
+  }
+  /* Last bad line is raster $f7 (line 196 of the window), later lines keep its matrix */
+  US_CHECK_EQ_U(px(f, 24, 199), static_cast<unsigned>(((247 - 51) & 7) + 1), "FLI: lines after the last bad line");
+  US_CHECK_EQ_U(px(f, 24, 196), static_cast<unsigned>(((247 - 51) & 7) + 1), "FLI: last bad line");
+  /* Cell 3 of the second row, the row advances every 8 lines even though every line is a bad line */
+  m.ram().dma_write(static_cast<addr_t>(0x6000 + (40 + 3) * 8 + 0), 0x00);
+  m.ram().dma_write(static_cast<addr_t>(0x6000 + (40 + 3) * 8 + 1), 0x80);
+  play(m, 2, w);
+  const std::vector<uint8_t> g = vic_render(m);
+  US_CHECK_EQ_U(px(g, 24, 8), 0u, "FLI: row 1 line 0 reads its own bitmap byte");
+  US_CHECK_EQ_U(px(g, 24, 9), 2u, "FLI: row 1 line 1 reads its own bitmap byte");
+}
+
+void test_sprites_lines(void)
+{
+  /* Multiplexed sprite: one sprite shows twice with other color, X, Y and shape */
+  {
+    Machine m;
+    setup(m);
+    for (int i = 0; i < 63; i++) {
+      m.ram().dma_write(static_cast<addr_t>(0x3000 + i), 0xff);
+      m.ram().dma_write(static_cast<addr_t>(0x3040 + i), 0x0f);
+    }
+    m.vic().io_write(0x15, 1);
+    m.ram().dma_write(0x07f8, 0xc0);
+    vic_line_capture(m, true);
+    play(m, 3, { { 2, 1, 0x00, 24 + 40 }, { 2, 2, 0x01, 60 }, { 2, 3, 0x27, 3 },
+                 { 2, 4, 0x1d, 0 },
+                 { 90, 1, 0x00, 24 + 200 }, { 90, 2, 0x01, 120 }, { 90, 3, 0x27, 4 } });
+    const std::vector<uint8_t> f = vic_render(m);
+    US_CHECK_EQ_U(px(f, 40, 70 - 51), 3u, "multiplexed sprite, first use");
+    US_CHECK_EQ_U(px(f, 200, 130 - 51), 4u, "multiplexed sprite, second use");
+    US_CHECK_EQ_U(px(f, 40, 130 - 51), 6u, "first position is empty later");
+    US_CHECK_EQ_U(px(f, 200, 70 - 51), 6u, "second position is empty earlier");
+    US_CHECK_EQ_U(px(f, 40, 60 + 21 + 1 - 51), 6u, "sprite ends after 21 lines");
+  }
+  /* Sprite in the side border shows only when the border is open */
+  for (int open = 0; open < 2; open++) {
+    Machine m;
+    setup(m);
+    for (int i = 0; i < 63; i++) m.ram().dma_write(static_cast<addr_t>(0x3000 + i), 0xff);
+    sprite_on(m, 0, 350, 99);
+    m.vic().io_write(0x27, 7);
+    vic_line_capture(m, true);
+    std::vector<Wr> w;
+    if (open) {
+      for (int l = 98; l < 125; l++) {
+        w.push_back({ l, 55, 0x16, 0xc0 });
+        w.push_back({ l, 58, 0x16, 0xc8 });
+      }
+    }
+    play(m, 3, w);
+    const std::vector<uint8_t> f = vic_render(m);
+    if (open) {
+      US_CHECK_EQ_U(fpx(f, 362, 105), 7u, "sprite in open side border");
+      US_CHECK_EQ_U(fpx(f, 383, 105), 6u, "open side border shows background");
+      US_CHECK_EQ_U(fpx(f, 5, 106), 6u, "open side border reaches the following line");
+      US_CHECK_EQ_U(fpx(f, 370, 130), 14u, "side border closed again");
+    } else {
+      US_CHECK_EQ_U(fpx(f, 362, 105), 14u, "closed border hides the sprite");
+    }
+  }
+  /* Open bottom border: RSEL 0 after line 248 stops the flip-flop, a sprite lives in the open area */
+  {
+    Machine m;
+    setup(m);
+    for (int i = 0; i < 63; i++) m.ram().dma_write(static_cast<addr_t>(0x3000 + i), 0xff);
+    sprite_on(m, 0, 24 + 100, 252);
+    m.vic().io_write(0x27, 7);
+    vic_line_capture(m, true);
+    play(m, 3, { { 249, 5, 0x11, 0x13 }, { 300, 1, 0x11, 0x1b } });
+    const std::vector<uint8_t> f = vic_render(m);
+    US_CHECK_EQ_U(fpx(f, 10, 250), 6u + 8u, "bottom: last display lines under the border at the sides");
+    US_CHECK_EQ_U(fpx(f, 200, 270), 6u, "open bottom border shows background");
+    US_CHECK_EQ_U(fpx(f, 132 + 4, 260), 7u, "sprite in open bottom border");
+    US_CHECK_EQ_U(fpx(f, 200, 51), 6u, "top line after the window is back");
+  }
+}
+
+void test_collisions(void)
+{
+  Machine m;
+  setup(m);
+  for (int i = 0; i < 63; i++) {
+    m.ram().dma_write(static_cast<addr_t>(0x3000 + i), 0xff);
+    m.ram().dma_write(static_cast<addr_t>(0x3040 + i), 0xff);
+  }
+  sprite_on(m, 0, 24, 100);
+  sprite_on(m, 1, 30, 105);
+  /* Capture off: registers never change */
+  play(m, 2, {});
+  US_CHECK_EQ_U(m.vic().io_read(0x1e), 0u, "no sprite collision without capture");
+  vic_line_capture(m, true);
+  play(m, 3, {});
+  US_CHECK((m.vic().irq_flags() & 0x04) != 0, "sprite-sprite IRQ flag set");
+  US_CHECK_EQ_U(m.vic().io_read(0x1e), 3u, "sprites 0 and 1 collide");
+  US_CHECK_EQ_U(m.vic().io_read(0x1e), 0u, "register clears on read");
+  US_CHECK_EQ_U(m.vic().io_read(0x1f), 0u, "no sprite-data collision on empty background");
+  /* IRQ once: the register was read (zero), a later frame raises the flag again */
+  m.vic().io_write(0x19, 0x0f);
+  US_CHECK_EQ_U(m.vic().irq_flags() & 0x0f, 0u, "IRQ flag acknowledged");
+  play(m, 1, {});
+  US_CHECK((m.vic().irq_flags() & 0x04) != 0, "IRQ again after the register was read");
+  /* Register holds bits: more collisions raise nothing until it is read */
+  m.vic().io_write(0x19, 0x0f);
+  play(m, 2, {});
+  US_CHECK_EQ_U(m.vic().irq_flags() & 0x04, 0u, "no new IRQ while the register holds bits");
+  US_CHECK_EQ_U(m.vic().io_read(0x1e), 3u, "collision bits stay set meanwhile");
+
+  /* Sprite against foreground graphics */
+  m.vic().io_write(0x15, 0x01);
+  m.vic().io_write(0x01, 50);
+  m.ram().dma_write(0x0400, 1);
+  m.ram().dma_write(0x2008, 0x80);
+  m.ram().write_color(0, 5);
+  play(m, 2, {});
+  US_CHECK((m.vic().io_read(0x1f) & 1) != 0, "sprite on foreground sets $d01f");
+  US_CHECK((m.vic().irq_flags() & 0x02) != 0, "sprite-data IRQ flag set");
+  m.vic().io_write(0x01, 150);
+  m.vic().io_read(0x1f);
+  play(m, 2, {});
+  US_CHECK_EQ_U(m.vic().io_read(0x1f), 0u, "sprite on background only");
+}
+
+/* Opt in picture check: US_VIC_PRG=file.prg US_VIC_OUT=out.ppm [US_VIC_FRAMES=n] writes the captured
+ * picture to out.ppm and the snapshot picture to out.ppm.snap.ppm for a look with an image viewer */
+void test_dump_env(void)
+{
+  const char * prg_path = getenv("US_VIC_PRG");
+  const char * out = getenv("US_VIC_OUT");
+  if (prg_path == nullptr || out == nullptr) return;
+  const char * frames_env = getenv("US_VIC_FRAMES");
+  const unsigned frames = frames_env ? static_cast<unsigned>(atoi(frames_env)) : 300;
+  std::vector<data_t> prg;
+  US_CHECK(load_binary(prg_path, prg), "picture check: PRG file reads");
+  TestC64 c64;
+  NullSidBackend backend;
+  c64.machine.set_sid_backend(backend);
+  Player player(c64.machine);
+  US_CHECK(player.load_prg(prg.data(), prg.size()), "picture check: PRG loads");
+  vic_line_capture(c64.machine, true);
+  US_CHECK(player.init_prg(), "picture check: PRG starts");
+  player.run_frames(frames);
+  const std::vector<uint8_t> line = vic_render(c64.machine);
+  /* Cost of capture: 200 more frames with it on and off */
+  const auto timed = [&](bool on) {
+    vic_line_capture(c64.machine, on);
+    const auto t0 = std::chrono::steady_clock::now();
+    player.run_frames(200);
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  };
+  const double on_ms = timed(true);
+  const double off_ms = timed(false);
+  printf("  picture check: 200 frames %.1f ms with capture, %.1f ms without\n", on_ms, off_ms);
+  const std::vector<uint8_t> snap = vic_render(c64.machine);
+  for (int i = 0; i < 2; i++) {
+    const std::string name = i == 0 ? std::string(out) : std::string(out) + ".snap.ppm";
+    FILE * f = fopen(name.c_str(), "wb");
+    US_CHECK(f != nullptr, "picture check: output opens");
+    if (f == nullptr) continue;
+    const std::string ppm = vic_frame_ppm(i == 0 ? line : snap);
+    fwrite(ppm.data(), 1, ppm.size(), f);
+    fclose(f);
+  }
+  printf("  picture check: %s after %u frames, $d011 %02x $d016 %02x $d018 %02x\n", prg_path, frames,
+         c64.machine.vic().peek(0x11), c64.machine.vic().peek(0x16), c64.machine.vic().peek(0x18));
+}
+
+} /* namespace */
+
+int us_test_vic_render(void)
+{
+  US_TEST_BEGIN("util/vic_render");
+
+  test_display_off();
+  test_text_modes();
+  test_bitmap_modes();
+  test_sprites();
+  test_scroll_and_windows();
+  test_output();
+  test_braille_kitty();
+  test_lines_equal_snapshot();
+  test_raster_bars();
+  test_fli();
+  test_sprites_lines();
+  test_collisions();
+  test_dump_env();
+
+  US_TEST_END("util/vic_render");
+}
+
+US_TEST_MAIN(us_test_vic_render)

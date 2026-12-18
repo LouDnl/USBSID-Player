@@ -52,6 +52,7 @@
 
 #include "mos6510.h"
 #include "screen_text.h"
+#include "vic_render.h"
 
 namespace usbsid {
 
@@ -106,11 +107,21 @@ bool screen_contains(Machine & machine, const std::string & text)
   return screen_grab(machine, false).find(text) != std::string::npos;
 }
 
+bool display_dump_is_ppm(const char * path)
+{
+  const size_t len = strlen(path);
+  if (len < 4) return false;
+  const char * ext = path + len - 4;
+  return ext[0] == '.' && (ext[1] | 0x20) == 'p' && (ext[2] | 0x20) == 'p' && (ext[3] | 0x20) == 'm';
+}
+
 bool display_dump(Machine & machine, const char * path, bool ansi, bool ascii)
 {
-  const std::string screen = screen_grab(machine, ansi, ascii);
+  const bool ppm = display_dump_is_ppm(path);
+  const std::string screen = ppm ? vic_frame_ppm(vic_render(machine)) : screen_grab(machine, ansi, ascii);
   const bool to_stdout = path[0] == '-' && path[1] == '\0';
-  FILE * out = to_stdout ? stdout : fopen(path, "w");
+  /* Binary mode: PPM bytes must not get line end changes on Windows */
+  FILE * out = to_stdout ? stdout : fopen(path, ppm ? "wb" : "w");
   if (out == nullptr) return false;
   const bool ok = fwrite(screen.data(), 1, screen.size(), out) == screen.size();
   if (to_stdout) { fflush(out); return ok; }
@@ -198,7 +209,7 @@ std::string view_footer(Machine & machine, const ViewInfo & info, const std::str
     return std::string(buf) + pasted;
   }
   /* Mode note takes the message row */
-  if (message.empty()) {
+  if (message.empty() && !info.pixels) {
     const std::string modes = screen_modes(machine);
     if (!modes.empty()) return std::string(buf) + "mode : " + modes;
   }
@@ -396,6 +407,18 @@ bool term_size(unsigned & cols, unsigned & rows)
 #endif
 }
 
+/* Pixels one character cell is wide, 0 when terminal does not say */
+unsigned cell_pixel_width(void)
+{
+#if defined(_WIN32)
+  return 0;
+#else
+  struct winsize ws;
+  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) != 0 || ws.ws_col == 0) return 0;
+  return ws.ws_xpixel / ws.ws_col;
+#endif
+}
+
 } /* namespace */
 
 bool LiveView::terminal_ok(void)
@@ -431,6 +454,11 @@ bool LiveView::open(void)
 void LiveView::close(void)
 {
   if (g_live_active) {
+    if (kitty_shown_) {
+      const std::string clear = vic_kitty_clear();
+      write_all(clear.data(), clear.size(), false);
+      kitty_shown_ = false;
+    }
     g_live_active = 0;
     write_all(kLeaveSeq, sizeof(kLeaveSeq) - 1, false);
   }
@@ -448,6 +476,30 @@ bool LiveView::active(void) const
   return g_live_active != 0;
 }
 
+int picture_width(unsigned cols, unsigned rows, PixelMode mode)
+{
+  unsigned width = std::min(cols, static_cast<unsigned>(picture_max_cols(mode)));
+  if (rows > kFooterRows) width = std::min(width, (rows - static_cast<unsigned>(kFooterRows)) * 16u / 5u);
+  else if (rows > 0) width = 0;
+  return static_cast<int>(width / 16u * 16u);
+}
+
+PixelMode LiveView::resolve_pixel_mode(PixelMode mode, unsigned cols)
+{
+  if (mode != PixelMode::Auto) return mode;
+  if (vic_kitty_terminal()) return PixelMode::Kitty;
+  /* Half blocks are solid but need 320 columns for every pixel, braille needs 160 */
+  return cols >= static_cast<unsigned>(kVicDisplayW) ? PixelMode::Half : PixelMode::Braille;
+}
+
+bool LiveView::picture_fits(void) const
+{
+  unsigned cols = 0, rows = 0;
+  term_size(cols, rows);
+  const PixelMode mode = resolve_pixel_mode(pixel_mode_, cols);
+  return picture_width(cols, rows, mode) >= picture_min_cols(mode);
+}
+
 bool LiveView::draw(Machine & machine, const ViewInfo & info)
 {
   if (!g_live_active) return false;
@@ -460,14 +512,49 @@ bool LiveView::draw(Machine & machine, const ViewInfo & info)
   unsigned cols = 0, term_rows = 0;
   term_size(cols, term_rows);
 
+  /* Picture: up to 320 columns in steps of 16, narrower than 80 falls back to text.
+   * Beside a scope it leaves room for it when 80 columns remain */
   std::vector<std::string> next;
   unsigned screen_cols = kScreenViewCols;
-  /* SID files draw no screen under player driver, show logo until something is drawn or typed */
-  const bool forced = logo_forced_ && strcmp(info.keys, "c64") != 0;
-  next = split_lines((forced || screen_idle(machine)) ? screen_logo(machine, logo_info_)
-                                          : screen_grab(machine, true, ascii_));
+  bool pixels = false;
+  int width = 0;
+  /* Raster lines are recorded only while a picture shows: FLI, splits, multiplexed sprites */
+  if (pixels_ != capture_on_) {
+    vic_line_capture(machine, pixels_);
+    capture_on_ = pixels_;
+  }
+  const PixelMode mode = resolve_pixel_mode(pixel_mode_, cols);
+  const int min_width = picture_min_cols(mode);
+  if (pixels_) {
+    if (scope_shown() && cols >= kScopeRowCols + kScopeGapCols) width = picture_width(cols - kScopeRowCols - kScopeGapCols, term_rows, mode);
+    if (width < min_width) width = picture_width(cols, term_rows, mode);
+  }
+  std::string kitty_clear;
+  if (width >= min_width) {
+    const std::vector<uint8_t> frame = vic_render(machine);
+    if (mode == PixelMode::Kitty) {
+      /* Send close to cell pixel size, whole multiples of 320 x 200 stay sharp */
+      const unsigned cell_px = cell_pixel_width();
+      const int scale = cell_px == 0 ? 1 : std::max(1, std::min(3, static_cast<int>((cell_px * static_cast<unsigned>(width) + 160u) / 320u)));
+      next = vic_kitty(frame, width, scale);
+      kitty_shown_ = true;
+    } else if (mode == PixelMode::Braille) {
+      next = vic_braille(frame, width, machine.vic().peek(0x21) & 0x0f);
+    } else {
+      next = vic_halfblock(frame, width, machine.vic().peek(0x21) & 0x0f);
+    }
+    screen_cols = static_cast<unsigned>(width);
+    pixels = true;
+  } else {
+    /* SID files draw no screen under player driver, show logo until something is drawn or typed */
+    const bool forced = logo_forced_ && strcmp(info.keys, "c64") != 0;
+    next = split_lines((forced || screen_idle(machine)) ? screen_logo(machine, logo_info_)
+                                            : screen_grab(machine, true, ascii_));
+  }
   const size_t screen_rows = next.size();
-  std::vector<std::string> footer = split_lines(view_footer(machine, info, message_));
+  ViewInfo shown = info;
+  shown.pixels = pixels;
+  std::vector<std::string> footer = split_lines(view_footer(machine, shown, message_));
   /* Empty message row still counts, a fixed height keeps scope rows in place */
   if (footer.size() < kFooterRows) footer.resize(kFooterRows);
   for (std::string & line : footer) next.push_back(std::move(line));
@@ -494,7 +581,13 @@ bool LiveView::draw(Machine & machine, const ViewInfo & info)
     }
   }
 
-  const std::string bytes = frame_diff(shown_, next);
+  /* Image is a layer over text: remove it once the picture is gone or drawn another way */
+  if (kitty_shown_ && !(pixels && mode == PixelMode::Kitty)) {
+    kitty_clear = vic_kitty_clear();
+    kitty_shown_ = false;
+    shown_.clear();
+  }
+  const std::string bytes = kitty_clear + frame_diff(shown_, next);
   if (bytes.empty()) return false;
   const bool ok = write_all(bytes.data(), bytes.size(), true);
   /* Partial write: force full redraw next time */

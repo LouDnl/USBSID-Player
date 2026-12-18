@@ -903,6 +903,8 @@ int main(int argc, char ** argv)
   long long display_at = 0;                 /* --display-at N, 0: dump at exit */
   bool display_ansi = false;                /* --display-ansi */
   bool display_ascii = false;               /* --display-ascii */
+  bool display_pixels = false;              /* --display-pixels */
+  PixelMode display_pixel_mode = PixelMode::Auto; /* --display-pixels=MODE */
   const char * type_text = nullptr;         /* --type TEXT */
   const char * expect_text = nullptr;       /* --expect TEXT */
   bool display_live = false;                /* --display */
@@ -971,6 +973,14 @@ int main(int argc, char ** argv)
     }
     else if (!strcmp(a, "--display-ansi")) display_ansi = true;
     else if (!strcmp(a, "--display-ascii")) display_ascii = true;
+    else if (!strcmp(a, "--display-pixels")) display_pixels = true;
+    else if (!strncmp(a, "--display-pixels=", 17)) {
+      display_pixels = true;
+      if (!pixel_mode_parse(a + 17, display_pixel_mode)) {
+        printf("--display-pixels MODE is auto, half, braille or kitty, not %s\n", a + 17);
+        return 2;
+      }
+    }
     else if (!strcmp(a, "--type") && i + 1 < argc) type_text = argv[++i];
     else if (!strcmp(a, "--expect") && i + 1 < argc) expect_text = argv[++i];
     else if (!strcmp(a, "--display")) display_live = true;
@@ -1128,6 +1138,15 @@ int main(int argc, char ** argv)
   /* Require playback loop machine for screen options */
   if ((display_at > 0 || display_ansi) && display_dump_path == nullptr) {
     printf("--display-at and --display-ansi need --display-dump\n");
+    return 2;
+  }
+  if (display_pixels && !display_live) {
+    printf("--display-pixels needs --display\n");
+    return 2;
+  }
+  if (display_dump_path != nullptr && display_dump_is_ppm(display_dump_path) &&
+      (display_ansi || display_ascii)) {
+    printf("A .ppm --display-dump is a picture, --display-ansi and --display-ascii do not apply\n");
     return 2;
   }
   if (display_ascii && !display_live && !display_ansi) {
@@ -2004,6 +2023,8 @@ int main(int argc, char ** argv)
   ScopeOverlay scope_overlay;
   if (scope_on && !display_live && scope_set.voices > 0) scope_overlay.set_scope(&scope_set, scope_window);
   live_view.set_ascii(display_ascii);
+  live_view.set_pixels(display_pixels);
+  live_view.set_pixel_mode(display_pixel_mode);
   /* Tune info under the logo that SID files show, song changes with n, p and r */
   const auto logo_info = [&]() {
     if (!display_live || !is_sid) return;
@@ -2100,15 +2121,17 @@ int main(int argc, char ** argv)
 
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   const char * scope_key_help = scope_on ? "             o toggle scope,\n" : "";
+  const char * pixel_key_help = display_live ? "             g text or picture screen, v picture mode,\n" : "";
 #else
   const char * scope_key_help = "";
+  const char * pixel_key_help = "";
 #endif
   if (keys) {
     printf("  keys     : space pause, n/right p/left change subtune, r restart song,\n"
            "             f fast forward, 1/2/3 toggle mute of a voice, c select sid,\n"
-           "%s%s%s"
+           "%s%s%s%s"
            "             s/q/Esc/ctrl-c quit\n",
-           scope_key_help,
+           scope_key_help, pixel_key_help,
            stereo_key ? "             m toggle mono/stereo,\n" : "",
            swap_key ? "             x swap sockets,\n" : "");
   } else {
@@ -2305,6 +2328,8 @@ int main(int argc, char ** argv)
   }
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  /* A .ppm dump draws from recorded raster lines, they need a finished frame first */
+  if (display_dump_path != nullptr && display_dump_is_ppm(display_dump_path)) vic_line_capture(machine, true);
   if (display_live) {
     /* Load and prints since pacer.start() do not count as late */
     if (display_pace) pacer.rebase(frame);
@@ -2452,6 +2477,20 @@ int main(int argc, char ** argv)
             view_message("scope", live_view.toggle_scope() ? "on" : "off");
           } else if (scope_overlay.active()) {
             printf("\r  scope    : %s\033[K\n", scope_overlay.toggle() ? "on" : "off");
+          }
+          break;
+        case 'g':
+          if (live_view.active()) {
+            const bool picture = live_view.toggle_pixels();
+            view_message("screen", !picture ? "text"
+                                   : live_view.picture_fits() ? "picture"
+                                   : "picture needs more columns, text shown");
+          }
+          break;
+        case 'v':
+          if (live_view.active()) {
+            const PixelMode mode = live_view.cycle_pixel_mode();
+            view_message("picture", pixel_mode_name(mode));
           }
           break;
 #endif

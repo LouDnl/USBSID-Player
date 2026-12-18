@@ -247,6 +247,22 @@ void check_keys(const KeyCase & c)
   US_CHECK(same, "keys: %s (got %zu events, want %zu)", c.name, got.size(), c.want.size());
 }
 
+void test_picture_width(void)
+{
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(500, 0)), 320u, "wide terminal caps at 320");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(159, 0)), 144u, "steps of 16");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(79, 0)), 64u, "narrow width is still a width");
+  /* 100 picture rows and 4 footer rows fit 104, fewer rows shrink the picture */
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 104)), 320u, "rows for full size");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 103)), 304u, "one row short");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 54)), 160u, "50 rows give half size");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 3)), 0u, "no room under the footer");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 0, PixelMode::Braille)), 160u, "braille caps at 160");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 54, PixelMode::Braille)), 160u, "braille 50 rows fits full picture");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 0, PixelMode::Kitty)), 320u, "kitty caps at 320");
+  US_CHECK_EQ_U(static_cast<unsigned>(LiveView::resolve_pixel_mode(PixelMode::Half, 100)), static_cast<unsigned>(PixelMode::Half), "chosen mode stays");
+}
+
 void test_key_decoder(void)
 {
   KeyPos a, h, q, z, one, excl, colon;
@@ -481,6 +497,7 @@ int us_test_c64_view(void)
   test_redraw_gate();
   test_pacer_decision();
   test_footer();
+  test_picture_width();
   test_key_decoder();
   test_key_backlog();
 #if US_EMBED_ROMS

@@ -164,6 +164,11 @@ const char * c64_color_name(uint8_t c)
   return kColorNames[c & 0x0f];
 }
 
+const uint8_t * c64_color_rgb(uint8_t c)
+{
+  return kPalette[c & 0x0f];
+}
+
 std::string screen_grab(Machine & machine, bool ansi, bool ascii)
 {
   const data_t memptr = machine.vic().peek(0x18);

@@ -803,7 +803,7 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
     list(APPEND US_TEST_NAMES sidemu_update)
   endif()
   if(US_C64_DISPLAY)
-    list(APPEND US_TEST_NAMES c64_view midi_in)
+    list(APPEND US_TEST_NAMES c64_view scope_view midi_in)
   endif()
 
   set(US_TEST_SOURCES "")

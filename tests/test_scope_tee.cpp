@@ -39,6 +39,7 @@
 #include "session.h"
 #include "session_audio.h"
 #include "session_tee.h"
+#include "sid_residfp.h"
 #include "test_common.h"
 #include "tests.h"
 
@@ -453,6 +454,56 @@ int test_tee_session(void)
 
 } /* namespace */
 
+namespace {
+
+/* Command line player: fan-out in front of a plain backend, muted reSIDfp never attached to a machine */
+void test_fan_raw_shadow(void)
+{
+  RecBackend real;
+  ResidFpSidBackend shadow;
+  US_CHECK(shadow.configure(1, 985248.0, 32000, SoftSidQuality::Fast, SoftSidModel::Mos6581),
+           "shadow configured");
+  shadow.set_scope(true);
+  ScopeFanOut fan(real, shadow);
+  fan.set_shadow(true);
+
+  /* Voice 1: triangle, fastest attack, full sustain, volume 15 */
+  fan.write(0x05, 0x00, 4);
+  fan.write(0x06, 0xf0, 4);
+  fan.write(0x01, 0x10, 4);
+  fan.write(0x18, 0x0f, 4);
+  fan.write(0x04, 0x11, 4);
+  for (int frame = 0; frame < 40; frame++) fan.wait(0xffff);
+
+  US_CHECK_EQ_U(real.log.size(), 5u, "real backend saw every write");
+  US_CHECK_EQ_U(static_cast<unsigned>(fan.shadow_writes()), 5u, "shadow saw every write");
+
+  std::vector<int16_t> audio(4096);
+  while (shadow.take(audio.data(), audio.size()) != 0) {}
+  /* Collect every scope frame, judge the settled tail: voices carry a DC level that decays after power on */
+  std::vector<int16_t> all;
+  std::vector<int16_t> frames(3 * 4096);
+  size_t n;
+  while ((n = shadow.take_scope(frames.data(), 4096, 3)) != 0) {
+    all.insert(all.end(), frames.begin(), frames.begin() + static_cast<long>(n * 3));
+  }
+  const size_t got = all.size() / 3;
+  US_CHECK(got > 10000, "shadow rendered voice frames");
+  const size_t tail = got - 4000;
+  int lo[2] = { 32767, 32767 }, hi[2] = { -32768, -32768 };
+  for (size_t f = tail; f < got; f++) {
+    for (int v = 0; v < 2; v++) {
+      const int x = all[f * 3 + static_cast<size_t>(v)];
+      lo[v] = std::min(lo[v], x);
+      hi[v] = std::max(hi[v], x);
+    }
+  }
+  US_CHECK(hi[0] - lo[0] > 1000, "voice 1 moves in the scope frames");
+  US_CHECK(hi[1] - lo[1] < (hi[0] - lo[0]) / 10, "voice 2 stays flat");
+}
+
+} /* namespace */
+
 int us_test_scope_tee(void)
 {
   US_TEST_BEGIN("scope_tee");
@@ -464,6 +515,7 @@ int us_test_scope_tee(void)
   test_tee_delegates();
   test_tee_fm_address();
   test_tee_session();
+  test_fan_raw_shadow();
 
   US_TEST_END("scope_tee");
 }

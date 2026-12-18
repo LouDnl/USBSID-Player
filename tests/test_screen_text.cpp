@@ -158,7 +158,144 @@ void test_colors_and_border(void)
   US_CHECK(r.find("108;94;181") == std::string::npos, "old border gone");
 }
 
+void test_modes_and_glyphs(void)
+{
+  Machine m;
+  blank(m);
+  m.vic().io_write(0x11, 0x1b);  /* text, display on */
+  m.vic().io_write(0x16, 0xc8);
+  US_CHECK_EQ_STR(screen_modes(m).c_str(), "", "plain text mode has no note");
+
+  /* Graphics: UTF-8 with colors, ASCII on request, plain text unchanged */
+  put(m, 0, 0x40, 1);  /* horizontal line */
+  put(m, 1, 0x53, 1);  /* heart */
+  put(m, 2, 0x5e, 1);  /* pi */
+  put(m, 3, 0x1c, 1);  /* pound */
+  const std::string uni = screen_grab(m, true);
+  US_CHECK(uni.find("\xe2\x94\x80") != std::string::npos, "line as box character");
+  US_CHECK(uni.find("\xe2\x99\xa5") != std::string::npos, "heart as symbol");
+  US_CHECK(uni.find("\xcf\x80") != std::string::npos, "pi as symbol");
+  US_CHECK(uni.find("\xc2\xa3") != std::string::npos, "pound sign");
+  const std::string asc = screen_grab(m, true, true);
+  US_CHECK(asc.find("\xe2\x94\x80") == std::string::npos, "ascii has no box character");
+  US_CHECK(asc.find("\xe2\x99\xa5") == std::string::npos, "ascii has no heart");
+  US_CHECK(screen_grab(m, false)[1] == '#', "plain text keeps # for graphics");
+
+  /* Lowercase set: capitals come back on 0x41-0x5a */
+  m.vic().io_write(0x18, 0x16);
+  put(m, 4, 0x41, 1);
+  US_CHECK(screen_grab(m, false)[4] == 'A', "capital in lowercase set");
+  m.vic().io_write(0x18, 0x14);
+
+  /* Display off: border color over everything, plain text untouched */
+  put(m, 5, 0x08, 2);
+  m.vic().io_write(0x11, 0x0b);
+  US_CHECK_EQ_STR(screen_modes(m).c_str(), "screen off", "display off noted");
+  const std::string off = screen_grab(m, true);
+  US_CHECK(off.find("H") == std::string::npos, "display off hides the text");
+  US_CHECK(screen_grab(m, false)[5] == 'H', "plain text still reads screen RAM");
+  m.vic().io_write(0x11, 0x1b);
+
+  /* ECM: bits 6 and 7 pick background, glyph uses 6 bits */
+  m.vic().io_write(0x11, 0x5b);
+  m.vic().io_write(0x22, 5);   /* background 1 green */
+  m.vic().io_write(0x23, 2);   /* background 2 red */
+  put(m, 6, 0x48, 1);          /* H, background 1 */
+  put(m, 7, 0x88, 1);          /* H, background 2 */
+  const std::string ecm = screen_grab(m, true);
+  US_CHECK(ecm.find("\x1b[48;2;88;141;67mH") != std::string::npos, "ECM background 1");
+  US_CHECK(ecm.find("\x1b[48;2;104;55;43mH") != std::string::npos, "ECM background 2");
+  US_CHECK_EQ_STR(screen_modes(m).c_str(), "ECM", "ECM noted");
+  m.vic().io_write(0x11, 0x1b);
+
+  /* Multicolor text: cells with color bit 3 become shaded blocks, others stay text */
+  m.vic().io_write(0x16, 0xd8);
+  put(m, 8, 0x08, 9);          /* multicolor cell, color 1 */
+  put(m, 9, 0x08, 2);          /* hires cell */
+  const std::string mc = screen_grab(m, true);
+  US_CHECK(mc.find("\xe2\x96\x92") != std::string::npos, "multicolor cell is a shaded block");
+  US_CHECK(mc.find("H") != std::string::npos, "hires cell stays text");
+  US_CHECK_EQ_STR(screen_modes(m).c_str(), "multicolor text", "multicolor text noted");
+  m.vic().io_write(0x16, 0xc8);
+
+  /* Bitmap and custom charset */
+  m.vic().io_write(0x11, 0x3b);
+  US_CHECK_EQ_STR(screen_modes(m).c_str(), "bitmap", "bitmap noted");
+  m.vic().io_write(0x16, 0xd8);
+  US_CHECK_EQ_STR(screen_modes(m).c_str(), "multicolor bitmap", "multicolor bitmap noted");
+  m.vic().io_write(0x16, 0xc8);
+  m.vic().io_write(0x11, 0x1b);
+  m.vic().io_write(0x18, 0x1c);  /* charset at $3000, RAM */
+  US_CHECK_EQ_STR(screen_modes(m).c_str(), "custom charset", "RAM charset noted");
+}
+
 } /* namespace */
+
+void put_text(Machine & m, int row, const char * text)
+{
+  for (int i = 0; text[i] != '\0'; i++) {
+    const char ch = text[i];
+    data_t code = 0x20;
+    if (ch >= 'A' && ch <= 'Z') code = static_cast<data_t>(ch - 'A' + 1);
+    else if (ch >= '0' && ch <= '9') code = static_cast<data_t>(ch);
+    else if (ch == '*' || ch == '.') code = static_cast<data_t>(ch);
+    put(m, row * 40 + i, code, 14);
+  }
+}
+
+void test_idle_and_logo(void)
+{
+  Machine m;
+  blank(m);
+  US_CHECK(screen_idle(m), "blank screen is idle");
+
+  /* Power-on banner */
+  put_text(m, 1, "    **** COMMODORE 64 BASIC V2 ****");
+  put_text(m, 3, " 64K RAM SYSTEM  38911 BASIC BYTES FREE");
+  put_text(m, 5, "READY.");
+  US_CHECK(screen_idle(m), "power-on banner is idle");
+
+  /* Typed text or any drawing ends it */
+  put_text(m, 7, "PRINT");
+  US_CHECK(!screen_idle(m), "typed text is not idle");
+  put_text(m, 7, "     ");
+  US_CHECK(screen_idle(m), "text removed is idle again");
+  put(m, 999, 0x81, 1);
+  US_CHECK(!screen_idle(m), "one drawn cell is not idle");
+
+  /* Logo has frame of ANSI screen: border row, 25 rows, border row */
+  blank(m);
+  const std::string logo = screen_logo(m);
+  const std::string grab = screen_grab(m, true);
+  int logo_lines = 0, grab_lines = 0;
+  for (char c : logo) if (c == '\n') logo_lines++;
+  for (char c : grab) if (c == '\n') grab_lines++;
+  US_CHECK_EQ_U(static_cast<unsigned>(logo_lines), static_cast<unsigned>(grab_lines), "logo has the screen rows");
+  US_CHECK(logo.find("\xe2\x96\x88") != std::string::npos, "logo has full blocks");
+  US_CHECK(logo.find("\xe2\x96\x80") != std::string::npos || logo.find("\xe2\x96\x84") != std::string::npos,
+           "logo has half blocks");
+  US_CHECK(logo.find("USBSID-Pico") != std::string::npos, "logo has the name");
+  US_CHECK(logo.find("usbsid.nl") != std::string::npos, "logo has the site");
+  US_CHECK(logo.find("\x1b[48;2;") != std::string::npos, "logo is colored");
+  US_CHECK(logo.find("Commando") == std::string::npos, "no info lines without info");
+
+  /* Info lines: same rows, UTF-8 kept, long lines cut at 40 characters */
+  const std::vector<std::string> info = { "Commando", "Rob Hubbard", "1985 Elite",
+                                          "", "song 1/1  PSID  PAL  1 SID",
+                                          "line six is not shown" };
+  const std::string with = screen_logo(m, info);
+  int with_lines = 0;
+  for (char c : with) if (c == '\n') with_lines++;
+  US_CHECK_EQ_U(static_cast<unsigned>(with_lines), static_cast<unsigned>(grab_lines), "info keeps the rows");
+  US_CHECK(with.find("Commando") != std::string::npos, "title shown");
+  US_CHECK(with.find("Rob Hubbard") != std::string::npos, "author shown");
+  US_CHECK(with.find("song 1/1  PSID  PAL  1 SID") != std::string::npos, "song line shown");
+  US_CHECK(with.find("line six") == std::string::npos, "rows past the limit are dropped");
+  const std::string utf = screen_logo(m, { std::string("Zo\xc3\xab") + std::string(60, 'x') });
+  US_CHECK(utf.find("Zo\xc3\xab") != std::string::npos, "multi byte character kept whole");
+  US_CHECK(utf.find(std::string(37, 'x')) != std::string::npos &&
+           utf.find(std::string(38, 'x')) == std::string::npos, "long line cut at 40 characters");
+}
 
 int us_test_screen_text(void)
 {
@@ -170,6 +307,8 @@ int us_test_screen_text(void)
   test_lowercase();
   test_screen_base();
   test_colors_and_border();
+  test_modes_and_glyphs();
+  test_idle_and_logo();
 
   US_TEST_END("util/screen_text");
 }

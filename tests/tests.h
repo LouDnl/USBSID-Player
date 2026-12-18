@@ -60,6 +60,7 @@ int us_test_sidemu_update(void);
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
 int us_test_c64_view(void);
+int us_test_scope_view(void);
 int us_test_midi_in(void);
 #endif
 

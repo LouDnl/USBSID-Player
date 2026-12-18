@@ -502,6 +502,39 @@ void test_fan_raw_shadow(void)
   US_CHECK(hi[1] - lo[1] < (hi[0] - lo[0]) / 10, "voice 2 stays flat");
 }
 
+/** @brief The shadow sees the tune layout: -f and -fa board registers map back */
+int test_logical_reg(void)
+{
+  Machine m;
+  Mos6581_8580 & sid = m.sid();
+  /* Plain: nothing moves */
+  US_CHECK_EQ_U(sid.logical_reg(0x25), 0x25u, "plain keeps register");
+  /* -fa 20: tune chip 1 sits on board chip 2 */
+  sid.config().force_address = true;
+  sid.config().forced_address = 0x20;
+  US_CHECK_EQ_U(sid.logical_reg(0x25), 0x05u, "-fa shifted back");
+  US_CHECK_EQ_U(sid.logical_reg(0x05), static_cast<unsigned>(kSidNotMapped), "-fa below offset unmapped");
+  for (addr_t l = 0; l < 0x40; l++) {
+    US_CHECK_EQ_U(sid.logical_reg(sid.physical_reg(l)), l, "-fa round trip");
+  }
+  /* -f with a populated socket two: board chips rotate by socket one size */
+  sid.config().force_address = false;
+  sid.config().force_socket_two = true;
+  sid.config().sids_socket_one = 1;
+  sid.config().sids_socket_two = 1;
+  for (addr_t l = 0; l < 0x40; l++) {
+    US_CHECK_EQ_U(sid.logical_reg(sid.physical_reg(l)), l, "-f rotate round trip");
+  }
+  US_CHECK_EQ_U(sid.physical_reg(0x03), 0x23u, "-f moves chip 1 to socket two");
+  /* -f with socket two empty: offset by socket one size */
+  sid.config().sids_socket_two = 0;
+  sid.config().sids_socket_one = 1;
+  for (addr_t l = 0; l < 0x40; l++) {
+    US_CHECK_EQ_U(sid.logical_reg(sid.physical_reg(l)), l, "-f offset round trip");
+  }
+  return 0;
+}
+
 } /* namespace */
 
 int us_test_scope_tee(void)
@@ -516,6 +549,7 @@ int us_test_scope_tee(void)
   test_tee_fm_address();
   test_tee_session();
   test_fan_raw_shadow();
+  test_logical_reg();
 
   US_TEST_END("scope_tee");
 }

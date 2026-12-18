@@ -88,6 +88,14 @@ void ScopeFanOut::write(addr_t reg, data_t value, uint16_t cycles)
     const addr_t io = machine_->sid().io_addr();
     if (reg < kFmOplRange && (io == kFmOplAddrA || io == kFmOplAddrB)) {
       reg = static_cast<addr_t>(kFmOplRange + (io & 0x1f));
+    } else if (reg < kFmOplRange) {
+      /* -f and -fa moved the chips on the board, the shadow has the tune layout */
+      reg = machine_->sid().logical_reg(reg);
+      if (reg == kSidNotMapped) {
+        shadow_wait_(total);
+        clock_ += total;
+        return;
+      }
     }
   }
   while (total > 0xffffu) {

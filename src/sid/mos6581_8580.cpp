@@ -156,6 +156,18 @@ addr_t Mos6581_8580::physical_reg(addr_t logical) const
   return (reg < kFmOplParkBase) ? reg : kSidNotMapped;
 }
 
+addr_t Mos6581_8580::logical_reg(addr_t physical) const
+{
+  if (config_.force_socket_two && !config_.force_address && config_.sids_socket_two > 0) {
+    const addr_t one = static_cast<addr_t>(config_.sids_socket_one * 0x20);
+    const addr_t all = static_cast<addr_t>(one + config_.sids_socket_two * 0x20);
+    if (physical >= all) return physical;
+    return static_cast<addr_t>((physical + all - one) % all);
+  }
+  const addr_t offset = socket_offset();
+  return (physical >= offset) ? static_cast<addr_t>(physical - offset) : kSidNotMapped;
+}
+
 addr_t Mos6581_8580::translate(addr_t addr, uint8_t & chip) const
 {
   chip = 0;

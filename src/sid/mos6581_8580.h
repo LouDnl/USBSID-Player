@@ -185,6 +185,14 @@ class Mos6581_8580 final : public IoDevice, public VicFrameObserver
      */
     addr_t physical_reg(addr_t logical) const US_RAM_ATTR;
 
+    /**
+     * @brief Inverse of physical_reg(): tune chip register of a board register
+     *
+     * @param physical  board register as sent to the backend
+     * Return the logical register, kSidNotMapped when no tune chip sits there
+     */
+    addr_t logical_reg(addr_t physical) const;
+
     /** @brief What the hardware should see, out of line (gcc inlines it into
      * io_write() at -O3, a hand-rolled inline measured slower) */
     data_t mask_for_output(addr_t reg, data_t value) const US_RAM_ATTR;

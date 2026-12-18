@@ -79,7 +79,6 @@ UsbSidBackend::~UsbSidBackend(void)
   close();
 }
 
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
 bool UsbSidBackend::open(const std::vector<std::string> & board_order)
 {
   return open_impl(board_order, false);
@@ -91,45 +90,28 @@ bool UsbSidBackend::open_sync(const std::vector<std::string> & board_order)
 }
 
 bool UsbSidBackend::open_impl(const std::vector<std::string> & board_order, bool sync)
-#else
-bool UsbSidBackend::open(const std::vector<std::string> & board_order)
-#endif
 {
   if (open_) return true;
 
   /* One empty serial opens a single board by the driver default target (index 0) without probing all boards */
   const std::vector<std::string> targets =
     board_order.empty() ? std::vector<std::string>{ std::string() } : board_order;
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   /* Normal: threaded with cycles, ring buffer and cycle exact write path
    * Sync: unthreaded, cycled, blocking writes in order, working reads */
   if (!manager_.OpenAll(targets, !sync, true)) return false;
   open_ = true;
   sync_ = sync;
-#else
-  /* Threaded with cycles, ring buffer and cycle exact write path */
-  if (!manager_.OpenAll(targets, true, true)) return false;
-  open_ = true;
-#endif
   single_ = (manager_.BoardCount() == 1);
   int ring_bytes = 65536; /* Default to max size 64KB required for a tune like MUSICIANS/A/Andy/Justinblue_tune_6.sid */
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   if (!sync_) {
     manager_.SetBufferSizeAll(ring_bytes);
     manager_.ResetRingBufferAll();
     manager_.RestartRingBufferAll();
   }
-#else
-  manager_.SetBufferSizeAll(ring_bytes);
-  manager_.ResetRingBufferAll();
-  manager_.RestartRingBufferAll();
-#endif
 
 #if defined(RING_OVERRIDE) && RING_OVERRIDE
   /* Gated build flag test to allow USBSID-Pico driver ring buffer overrides for testing */
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   if (!sync_)
-#endif
   {
     ring_bytes = 65536;
     if (const char * env = std::getenv("USPLAYER_RING_BYTES")) {
@@ -188,20 +170,14 @@ bool UsbSidBackend::open(const std::vector<std::string> & board_order)
 void UsbSidBackend::close(void)
 {
   if (!open_) return;
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   if (!sync_) manager_.FlushAll();
-#else
-  manager_.FlushAll();
-#endif
   manager_.ResetAllRegistersAll();
   manager_.StartAll();
   manager_.CloseAll();
   mirror_.stop();
   pairs_share_socket_ = false;
   open_ = false;
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   sync_ = false;
-#endif
   single_ = true;
   num_sids_ = sids_one_ = sids_two_ = 0;
   fmopl_sid_ = fmopl_board_ = pcb_version_ = -1;
@@ -335,7 +311,6 @@ void UsbSidBackend::send(addr_t reg, data_t value, uint16_t cycles)
               manager_.LogicalMap()[static_cast<size_t>(logical_sid)].board_index + 1,
               (board_reg >> 5) + 1, board_reg, value);
   }
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   if (sync_) {
     /* Write in order, blocking, no ring: board waits delta before write */
     const int board = manager_.LogicalMap()[static_cast<size_t>(logical_sid)].board_index;
@@ -343,21 +318,16 @@ void UsbSidBackend::send(addr_t reg, data_t value, uint16_t cycles)
     if (dev) dev->USBSID_WriteCycled(board_reg, value, cycles);
     return;
   }
-#endif
   /* Straight through, access_overhead is already subtracted upstream (cycles_since_last_event()) */
   manager_.WriteRingCycled(logical_sid, board_reg, value, cycles);
 }
 
 data_t UsbSidBackend::read(addr_t reg, uint16_t cycles)
 {
-#if !(defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE)
-  (void)cycles;
-#endif
   if (!open_) return 0;
   int logical_sid;
   uint8_t board_reg;
   if (!remap(reg, logical_sid, board_reg)) return 0;
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   if (sync_) {
     /* Read in order after cycled writes: block, wait delta first */
     const int board = manager_.LogicalMap()[static_cast<size_t>(logical_sid)].board_index;
@@ -366,6 +336,7 @@ data_t UsbSidBackend::read(addr_t reg, uint16_t cycles)
     unsigned char buf[3] = { 0, board_reg, 0 };
     return dev->USBSID_Read(buf, cycles);
   }
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   if (pause_reads_) return read_paused(logical_sid, board_reg);
 #endif
   return manager_.Read(logical_sid, board_reg);
@@ -475,23 +446,22 @@ void UsbSidBackend::wait(uint16_t cycles)
 
 void UsbSidBackend::flush(void)
 {
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   if (!open_ || sync_) return;
   manager_.FlushAll();
-#else
-  if (!open_) return;
-  manager_.FlushAll();
-#endif
 }
 
 void UsbSidBackend::reset(void)
 {
   mirror_.reset();
   if (!open_) return;
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
-  /* Send only program writes in sync mode */
-  if (sync_) return;
-#endif
+  /* Sync mode has no ring to empty. Reset the registers unless the caller wants program writes only */
+  if (sync_) {
+    if (!sync_reset_) return;
+    manager_.ResetAllRegistersAll();
+    manager_.StartAll();
+    manager_.UnMuteAll();
+    return;
+  }
   /* Throw the queue away before resetting
    * The two calls below go through USBSID_SingleWrite() which bypasses the
    * driver ring and overtakes the queued writes

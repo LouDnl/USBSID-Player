@@ -158,7 +158,9 @@ const Opt kOpts[] = {
     "and leaves any other attached board untouched. The tune's SIDs are spread across every opened "
     "board's SIDs, board 1's first. (default: one board, the first in USB bus/port order)",
     Gate::Always },
-  { "readback", "-rr", nullptr, "read the SID back from the chip, not the mirror", Gate::Always },
+  { "readback", "-rr", nullptr,
+    "read the SID back from the chip, not the mirror. Plays with blocking cycled writes, no ring "
+    "buffer (like VICE -usreadmode 1), needed for in-band config of usbsidcfg.prg", Gate::Always },
   { "forcetwo", "-f", nullptr,
     "force playback into socket two, multi SID tunes swap sockets one and two", Gate::Always },
   { "mirror", "--mirror", nullptr,

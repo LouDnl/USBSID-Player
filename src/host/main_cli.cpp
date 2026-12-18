@@ -1147,6 +1147,7 @@ int main(int argc, char ** argv)
 
     UsbSidBackend usb;
     const bool opened = sidemu_sync ? usb.open_sync(board_order) : usb.open(board_order);
+    usb.set_sync_reset(false);  /* update sends program writes only */
     if (!opened) {
       printf("  device   : no USBSID-Pico board could be opened\n");
       return 1;
@@ -1461,7 +1462,9 @@ int main(int argc, char ** argv)
   }
 
   if (output == OutputMode::USBSID && !no_device) {
-    if (usb.open(board_order)) {
+    /* Real reads need the unthreaded driver, it refuses reads beside the ring thread: -rr plays
+     * with blocking cycled writes in order, as VICE does with -usreadmode 1 */
+    if (real_reads ? usb.open_sync(board_order) : usb.open(board_order)) {
       machine.set_sid_backend(usb);
       if (usb.num_boards() == 1) {
         printf("  device   : %s, pcb v%d, %d SID%s (socket one %d, socket two %d)\n",

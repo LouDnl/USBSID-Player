@@ -69,19 +69,26 @@ class UsbSidBackend final : public SidBackend
      *                     and skips any that fail to open
      */
     bool open(const std::vector<std::string> & board_order = {});
-#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
 
     /**
      * @brief Open boards for synchronous access
      *
      * Open unthreaded and cycled, without ring buffer: block on every write and
      * read in order, board waits cycle delta, register reads return real values
-     * flush() and reset() send nothing
+     * flush() and reset() send nothing. Used by -rr, the driver refuses reads
+     * while threaded
      *
      * @param board_order  as for open()
      * @return false when no board opened
      */
     bool open_sync(const std::vector<std::string> & board_order = {});
+    /**
+     * @brief Let reset() reset the SID registers in sync mode, default on
+     *
+     * Off sends program writes only, the firmware update wants that
+     */
+    void set_sync_reset(bool on) { sync_reset_ = on; }
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
     /**
      * @brief Enable paused register reads on ring (threaded, cycled) backend
      *
@@ -188,10 +195,12 @@ class UsbSidBackend final : public SidBackend
     USBSID_Manager manager_;
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
     data_t read_paused(int logical_sid, uint8_t board_reg);
+#endif
     bool open_impl(const std::vector<std::string> & board_order, bool sync);
 
-#endif
     bool open_ = false;
+    bool sync_ = false;         /* opened unthreaded, cycled, see open_sync() */
+    bool sync_reset_ = true;    /* see set_sync_reset() */
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
     int ring_bytes_ = 65536;    /* ring size set by open(), restored after paused read */
     int settle_ms_ = 5;
@@ -203,7 +212,6 @@ class UsbSidBackend final : public SidBackend
     bool pause_reads_ = false;  /* see set_pause_reads() */
     bool read_failed_ = false;
     std::vector<int> ring_empty_free_; /* empty ring RingFreeBytes per board, drain check */
-    bool sync_ = false;         /* opened unthreaded, cycled, see open_sync() */
 #endif
     bool single_ = true;        /* one board open, see remap() */
     int num_sids_ = 0;

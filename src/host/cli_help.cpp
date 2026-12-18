@@ -46,6 +46,9 @@
 #if !defined(US_C64_DISPLAY)
 #define US_C64_DISPLAY 0
 #endif
+#if !defined(US_SCOPE)
+#define US_SCOPE 0
+#endif
 
 namespace usbsid {
 
@@ -54,7 +57,7 @@ namespace {
 constexpr unsigned kTextCol = 20;   /* where option text starts */
 constexpr unsigned kLabelMax = 18;  /* longest "  label" that keeps text on the same row */
 
-enum class Gate { Always, Midi, Nsd, Display, DisplayMidi };
+enum class Gate { Always, Midi, Nsd, Display, DisplayMidi, Scope };
 
 bool gate_open(Gate g)
 {
@@ -63,6 +66,7 @@ bool gate_open(Gate g)
     case Gate::Midi:        return US_HAVE_RTMIDI != 0;
     case Gate::Nsd:         return US_HAVE_NETDEVICE != 0;
     case Gate::Display:     return US_C64_DISPLAY != 0;
+    case Gate::Scope:       return US_SCOPE != 0;
     case Gate::DisplayMidi: return US_C64_DISPLAY != 0 && US_HAVE_RTMIDI != 0;
   }
   return true;
@@ -249,7 +253,7 @@ const Opt kOpts[] = {
     "over the right columns (from column 83) of the normal output, needs a terminal on stdin and "
     "stdout at least 126 columns wide, long lines are cut to 82 columns. o toggles. Audio and wav "
     "output read reSIDfp, a board, network or asid output gets a muted reSIDfp copy",
-    Gate::Display },
+    Gate::Scope },
   { "displaydump", "--display-dump FILE", nullptr,
     "write C64 text screen to FILE at exit, - for stdout", Gate::Display },
   { "displayat", "--display-at N", nullptr, "write it at frame N instead of at exit", Gate::Display },

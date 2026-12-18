@@ -69,7 +69,41 @@ void Mos6569::set_model(VideoModel model)
   model_ = model;
   timing_ = &vic_timing(model);
   rebuild_sprite_ba();   /* Windows wrap on the line length */
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (lines_) lines_->reset();
+#endif
 }
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+void Mos6569::set_line_capture(bool on, const Mmu * mmu, const Ram * ram)
+{
+  if (!on) {
+    lines_.reset();
+    return;
+  }
+  if (lines_) {
+    if (mmu != nullptr && ram != nullptr) lines_->set_sources(mmu, ram);
+    return;
+  }
+  if (mmu == nullptr || ram == nullptr) return;
+  lines_.reset(new VicLines(mmu, ram));
+}
+
+/* Replay the finished line, collisions set the register on a 0 to nonzero change and raise their IRQ once */
+void Mos6569::capture_line_end(void)
+{
+  const VicLineResult r = lines_->end_line(raster_, den_seen_, timing_->cycles_per_line,
+                                           timing_->lines_per_frame);
+  if (r.sprite_sprite != 0) {
+    if (regs_[kRegSprSprCol] == 0) raise_irq(kIrqSprite);
+    regs_[kRegSprSprCol] = static_cast<data_t>(regs_[kRegSprSprCol] | r.sprite_sprite);
+  }
+  if (r.sprite_data != 0) {
+    if (regs_[kRegSprBgCol] == 0) raise_irq(kIrqSpriteBg);
+    regs_[kRegSprBgCol] = static_cast<data_t>(regs_[kRegSprBgCol] | r.sprite_data);
+  }
+}
+#endif
 
 void Mos6569::reset(void)
 {
@@ -100,6 +134,9 @@ void Mos6569::reset(void)
 
   bus_.set_irq(IrqSource::Vic, false);
   bus_.set_ba(true);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (lines_) lines_->reset();
+#endif
 }
 
 /* interrupts */
@@ -202,6 +239,9 @@ void Mos6569::start_of_line(void)
 
 void Mos6569::end_of_line(void)
 {
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (US_UNLIKELY(lines_ != nullptr)) capture_line_end();
+#endif
   raster_ = static_cast<uint16_t>(raster_ + 1);
   if (raster_ >= timing_->lines_per_frame) {
     raster_ = 0;
@@ -209,6 +249,13 @@ void Mos6569::end_of_line(void)
     if (observer_ != nullptr) observer_->vic_frame_ended();
   }
   start_of_line();
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (US_UNLIKELY(lines_ != nullptr)) {
+    uint8_t snap[0x2f];
+    for (uint8_t i = 0; i < 0x2f; i++) snap[i] = regs_[i];
+    lines_->begin_line(raster_, snap);
+  }
+#endif
 }
 
 /* scheduling */
@@ -448,7 +495,7 @@ data_t Mos6569::io_read(addr_t addr)
   switch (r) {
     case kRegSprSprCol:
     case kRegSprBgCol: {
-      /* Collision registers clear on read, nothing sets them (no rendered picture) */
+      /* Collision registers clear on read, only line capture sets them */
       const data_t value = regs_[r];
       regs_[r] = 0;
       return value;
@@ -500,6 +547,10 @@ void Mos6569::io_write(addr_t addr, data_t value)
       if (r < 0x2f) regs_[r] = value;
       break;
   }
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (US_UNLIKELY(lines_ != nullptr) && r < 0x2f) lines_->note_write(cycle_, r, value);
+#endif
 
   /* Bus schedule may be outdated */
   bus_.vic_rescheduled();

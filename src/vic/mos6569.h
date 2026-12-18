@@ -11,8 +11,8 @@
  *   - sprite DMA and the cycles it steals
  *   - frame boundary, flushes the SID buffer
  *
- * Sprite collisions are not emulated (requires a rendered picture),
- * registers and interrupt bits exist but are never set
+ * Sprite collisions are only emulated with line capture on (C64 display builds),
+ * otherwise registers and interrupt bits exist but are never set
  *
  * This file is part of USBSID-Player (https://github.com/LouDnl/USBSID-Player)
  * File author: LouD
@@ -42,6 +42,11 @@
 #include "io_device.h"
 #include "types.h"
 #include "vic_timing.h"
+#include "vic_lines.h"
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#include <memory>
+#endif
 
 namespace usbsid {
 
@@ -118,10 +123,31 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     data_t irq_enable(void) const { return irq_enable_; }
     bool sprite_dma(uint8_t n) const { return sprite_dma_[n & 7]; }
 
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    /**
+     * @brief Capture every raster line while running (picture views and dumps only)
+     *
+     * With capture on the VIC replays each line (registers, write log, bad lines, VC/RC,
+     * sprites, borders) into a 384x272 color index frame and sets the collision registers
+     * $d01e and $d01f with their interrupt bits. Costs about a millisecond per frame
+     * With capture off nothing of this runs and playback is unchanged
+     * The first complete frame is ready one frame wrap after switching on
+     *
+     * @param on   switch capture on or off
+     * @param mmu  memory the VIC reads (bank, character ROM overlay)
+     * @param ram  color RAM
+     */
+    void set_line_capture(bool on, const Mmu * mmu = nullptr, const Ram * ram = nullptr);
+    bool line_capture(void) const { return lines_ != nullptr; }
+
+    /** @brief Last complete captured frame, kVicLineW * kVicLineH color indices, nullptr if none */
+    const uint8_t * line_frame(void) const { return lines_ ? lines_->frame() : nullptr; }
+#endif
+
   private:
     enum : data_t {
       kIrqRaster    = 0x01,
-      kIrqSpriteBg  = 0x02, /* Needs a rendered picture, never set */
+      kIrqSpriteBg  = 0x02, /* Set by line capture only */
       kIrqSprite    = 0x04, /* Same */
       kIrqLightpen  = 0x08,
       kIrqAny       = 0x80,
@@ -151,6 +177,10 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     void end_of_line(void) US_RAM_ATTR;
     bool sprite_steals_cycle(uint16_t cycle) const US_RAM_ATTR;
     Bus & bus_;
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    std::unique_ptr<VicLines> lines_;
+    void capture_line_end(void);
+#endif
     VideoModel model_ = VideoModel::Pal6569;
     const VicTiming * timing_ = &kVicTiming[0];
     VicFrameObserver * observer_ = nullptr;

@@ -1,0 +1,191 @@
+diff -ruN a/Filter.cpp b/Filter.cpp
+--- a/Filter.cpp
++++ b/Filter.cpp
+@@ -123,6 +123,9 @@
+     m_hpIntegrator(hpIntegrator),
+     m_bpIntegrator(bpIntegrator)
+ {
++#ifdef RESIDFP_NOISE_CURSOR
++    noiseCursor = fmc.noiseCursor();
++#endif
+     input(0);
+ }
+ 
+diff -ruN a/Filter.h b/Filter.h
+--- a/Filter.h
++++ b/Filter.h
+@@ -47,6 +47,11 @@
+ 
+     const FilterModelConfig& m_fmc;
+ 
++#ifdef RESIDFP_NOISE_CURSOR
++    /// Dither noise cursor, shared one of m_fmc unless set with setNoiseCursor()
++    int* noiseCursor;
++#endif
++
+     const Integrator& m_hpIntegrator;
+ 
+     const Integrator& m_bpIntegrator;
+@@ -133,7 +138,11 @@
+ 
+     inline int32_t getNormalizedVoice(float v, uint8_t env) const
+     {
++#ifdef RESIDFP_NOISE_CURSOR
++        return m_fmc.getNormalizedVoice(v, env, *noiseCursor);
++#else
+         return m_fmc.getNormalizedVoice(v, env);
++#endif
+     }
+ 
+     virtual int32_t getNormalizedMixerVoice(float v, uint8_t env) const = 0;
+@@ -145,6 +154,22 @@
+ 
+     virtual ~Filter() = default;
+ 
++#ifdef RESIDFP_NOISE_CURSOR
++    /**
++     * Set dither noise cursor, nullptr for shared one.
++     *
++     * Every filter of a model draws from one noise sequence, cursor position
++     * depends on clock order of all chips. A private cursor lets chips clock
++     * on separate threads, caller sets its position.
++     *
++     * @param cursor caller owned cursor, or nullptr
++     */
++    void setNoiseCursor(int* cursor) { noiseCursor = (cursor != nullptr) ? cursor : m_fmc.noiseCursor(); }
++
++    /// Shared dither noise cursor of this model
++    int* sharedNoiseCursor() const { return m_fmc.noiseCursor(); }
++#endif
++
+     /**
+      * SID clocking - 1 cycle
+      *
+diff -ruN a/FilterModelConfig.h b/FilterModelConfig.h
+--- a/FilterModelConfig.h
++++ b/FilterModelConfig.h
+@@ -91,6 +91,12 @@
+                 buffer[i] = unif(re);
+         }
+         double getNoise() const { index = (index + 1) & 0x3ff; return buffer[index]; }
++#ifdef RESIDFP_NOISE_CURSOR
++        /// Same sequence, advanced on a caller owned cursor
++        double getNoise(int& cursor) const { cursor = (cursor + 1) & 0x3ff; return buffer[cursor]; }
++        /// Shared cursor of getNoise()
++        int* sharedCursor() const { return &index; }
++#endif
+     };
+ 
+ protected:
+@@ -314,6 +320,18 @@
+     {
+         return static_cast<int32_t>(getNormalizedValue(getVoiceVoltage(value, env)));
+     }
++
++#ifdef RESIDFP_NOISE_CURSOR
++    /// getNormalizedVoice() with dither noise taken from cursor
++    inline int32_t getNormalizedVoice(float value, uint8_t env, int& cursor) const
++    {
++        return static_cast<int32_t>(
++            to_uint16_dither(N16 * (getVoiceVoltage(value, env) - vmin), rnd.getNoise(cursor)));
++    }
++
++    /// Dither noise cursor shared by every filter of this model
++    int* noiseCursor() const { return rnd.sharedCursor(); }
++#endif
+ };
+ 
+ template<>
+diff -ruN a/residfp/residfp.cpp b/residfp/residfp.cpp
+--- a/residfp/residfp.cpp
++++ b/residfp/residfp.cpp
+@@ -130,6 +130,18 @@
+     sid.setScopeTap(tap);
+ }
+ 
++#ifdef RESIDFP_NOISE_CURSOR
++void residfp::setNoiseCursor(int* cursor)
++{
++    sid.setNoiseCursor(cursor);
++}
++
++int* residfp::sharedNoiseCursor() const
++{
++    return sid.sharedNoiseCursor();
++}
++#endif
++
+ void residfp::clockSilent(unsigned int cycles)
+ {
+     sid.clockSilent(cycles);
+diff -ruN a/residfp/residfp.h b/residfp/residfp.h
+--- a/residfp/residfp.h
++++ b/residfp/residfp.h
+@@ -200,6 +200,22 @@
+      */
+     void setScopeTap(short* tap);
+ 
++#ifdef RESIDFP_NOISE_CURSOR
++    /**
++     * Set dither noise cursor, see SID::setNoiseCursor().
++     *
++     * @param cursor caller owned cursor, nullptr for shared one
++     */
++    void setNoiseCursor(int* cursor);
++
++    /**
++     * Shared dither noise cursor of current chip model.
++     *
++     * Draws per cycle: 4, or 3 when voice 3 is off and not filtered.
++     */
++    int* sharedNoiseCursor() const;
++#endif
++
+     /**
+      * Clock SID forward with no audio production.
+      *
+diff -ruN a/SID.cpp b/SID.cpp
+--- a/SID.cpp
++++ b/SID.cpp
+@@ -190,6 +190,19 @@
+     filter8580->setFilterCurve(filterCurve);
+ }
+ 
++#ifdef RESIDFP_NOISE_CURSOR
++void SID::setNoiseCursor(int* cursor)
++{
++    filter6581->setNoiseCursor(cursor);
++    filter8580->setNoiseCursor(cursor);
++}
++
++int* SID::sharedNoiseCursor() const
++{
++    return filter->sharedNoiseCursor();
++}
++#endif
++
+ void SID::enableFilter(bool enable)
+ {
+     filter6581->enable(enable);
+diff -ruN a/SID.h b/SID.h
+--- a/SID.h
++++ b/SID.h
+@@ -233,6 +233,18 @@
+      */
+     void setScopeTap(int16_t* tap) { scopeTap = tap; }
+ 
++#ifdef RESIDFP_NOISE_CURSOR
++    /**
++     * Set dither noise cursor of both filters, see Filter::setNoiseCursor().
++     *
++     * @param cursor caller owned cursor, nullptr for shared one
++     */
++    void setNoiseCursor(int* cursor);
++
++    /// Shared dither noise cursor of current chip model
++    int* sharedNoiseCursor() const;
++#endif
++
+     /**
+      * SID reset.
+      */

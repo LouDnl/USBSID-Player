@@ -55,6 +55,9 @@ int us_test_drive1541(void);
 #if defined(US_TEST_HAVE_SOFTSID) && US_TEST_HAVE_SOFTSID
 int us_test_scope_tee(void);
 #endif
+#if defined(US_TEST_HAVE_SOFTSID) && US_TEST_HAVE_SOFTSID && defined(US_SOFTSID_THREADS) && US_SOFTSID_THREADS
+int us_test_residfp_threads(void);
+#endif
 #if (defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE) || (defined(US_C64_DISPLAY) && US_C64_DISPLAY)
 int us_test_screen_text(void);
 #endif

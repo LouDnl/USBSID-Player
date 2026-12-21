@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Fix black VIC picture in demos that keep top and bottom border open over every frame
 * Fix the scope staying flat with `-f`, `-fa` and the `x` key
 * Fix key notes of `m`, `x`, `o` and `d` adding a line under `--scope`
 * Fix `m` key to report a locked audio switch only when the lock flag is set

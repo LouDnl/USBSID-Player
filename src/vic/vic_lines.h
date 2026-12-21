@@ -94,12 +94,13 @@ class VicLines
     void begin_line(uint16_t raster, const uint8_t * regs)
     {
       if (raster == 0) {
-        /* Everything the chip carries over a frame starts from a known state */
+        /* Everything the chip carries over a frame starts from a known state
+         * Vertical border flip-flop keeps its state: a demo that opens top and bottom border
+         * misses both compares, its border stays open through every frame on a real VIC */
         collecting_ = true;
         vcbase_ = 0;
         rc_ = 0;
         display_ = false;
-        vborder_ = true;
         main_ = true;
         std::memset(mat_, 0, sizeof(mat_));
         std::memset(col_, 0, sizeof(col_));

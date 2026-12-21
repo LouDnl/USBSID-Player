@@ -654,6 +654,24 @@ void test_sprites_lines(void)
     US_CHECK_EQ_U(fpx(f, 132 + 4, 260), 7u, "sprite in open bottom border");
     US_CHECK_EQ_U(fpx(f, 200, 51), 6u, "top line after the window is back");
   }
+  /* Border open for good (Layers demo): RSEL 0 after line 248, RSEL 1 after line 51, both compares miss
+   * and the vertical flip-flop stays clear over the frame wrap, top border shows background too */
+  {
+    Machine m;
+    setup(m);
+    m.ram().dma_write(0x3fff, 0);
+    /* Capture runs through one normal frame first: the flip-flop opens at line 51 as on a real VIC */
+    vic_line_capture(m, true);
+    play(m, 2, {});
+    play(m, 3, { { 53, 62, 0x11, 0x1b }, { 250, 31, 0x11, 0x13 } });
+    const std::vector<uint8_t> f = vic_render(m);
+    US_CHECK_EQ_U(fpx(f, 200, 30), 6u, "open top border over the frame wrap shows background");
+    US_CHECK_EQ_U(fpx(f, 200, 270), 6u, "open bottom border stays open");
+    US_CHECK_EQ_U(fpx(f, 10, 30), 14u, "side border stays closed");
+    play(m, 3, { { 260, 1, 0x11, 0x1b } });
+    const std::vector<uint8_t> g = vic_render(m);
+    US_CHECK_EQ_U(fpx(g, 200, 30), 14u, "top border closes after a normal frame");
+  }
 }
 
 void test_collisions(void)

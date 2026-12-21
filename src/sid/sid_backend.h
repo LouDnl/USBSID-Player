@@ -86,6 +86,20 @@ class SidBackend
     /** @brief Backend type storage, None for backends that never set one (test and null backends) */
     SidBackendType backend_type = SidBackendType::None;
 
+    /** @brief Answer voice 3 reads from virtual voice 3 whatever backend_type says, see set_v3_virtual() */
+    bool v3_virtual_ = false;
+
+  protected:
+    /**
+     * @brief Force voice 3 reads ($d41b/$d41c) to virtual voice 3, or back to backend_type rules
+     *
+     * For a backend whose chips run behind the emulation (threaded reSIDfp renders in batches)
+     * A chip read would wait for a batch to finish, virtual voice 3 answers at once
+     *
+     * @param on true to force virtual reads
+     */
+    void set_v3_virtual(bool on) { v3_virtual_ = on; }
+
   public:
     /** @brief Returns the type of backend that is used */
     SidBackendType get_backend_type(void) { return backend_type; }
@@ -96,6 +110,7 @@ class SidBackend
     /** @brief Returns true when backend requires reading from Voice 3 in ReSIDfp or a real SID */
     bool read_v3_backend(void) {
       /* This gives the same result as if real reads were enabled */
+      if (v3_virtual_) return false;
       switch (backend_type) {
         case SidBackendType::ReSIDfp:
         case SidBackendType::Wav:
@@ -111,6 +126,7 @@ class SidBackend
 
     /** @brief Returns true when backend requires reading from virtual Voice 3 */
     bool read_v3_virtual(void) {
+      if (v3_virtual_) return true;
       switch (backend_type) {
         case SidBackendType::None: /* No type set keeps the virtual voice 3, as before backend types existed */
         case SidBackendType::USB:

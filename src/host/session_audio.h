@@ -69,6 +69,7 @@ struct AudioSinkOptions {
   int fm_volume = 100;                   /* percent, 0-300 */
   unsigned buffer_ms = 120;              /* ring between emulation and device */
   bool muted = false;                    /* no device, synthesis for the scope only */
+  unsigned soft_workers = 0;             /* reSIDfp worker threads, 0 = engine thread only (US_SOFTSID_THREADS builds) */
 };
 
 /** @brief Longest window AudioSessionSink::read_scope() returns, in frames */

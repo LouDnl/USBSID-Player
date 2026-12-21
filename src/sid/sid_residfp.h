@@ -25,6 +25,10 @@
  *    Writes to $df40/$df50 reach the backend as reg >= kFmOplRange (kFmOplParkBase, mos6581_8580.cpp)
  *    reSIDfp has no FM, they go to the OplChip and are counted in fm_writes()
  *
+ * Worker threads (US_SOFTSID_THREADS builds, see set_workers())
+ *    With 3 or more chips the seam fills an event log, chips clock in batches on worker threads
+ *    Mixing stays on the calling thread in log order, output is bit identical to one thread
+ *
  * This file is part of USBSID-Player (https://github.com/LouDnl/USBSID-Player)
  * File author: LouD
  *
@@ -53,6 +57,17 @@
 #include <cstdint>
 #include <vector>
 
+/* Multi-core rendering, set by CMake option US_SOFTSID_THREADS */
+#ifndef US_SOFTSID_THREADS
+#define US_SOFTSID_THREADS 0
+#endif
+
+#if US_SOFTSID_THREADS
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+#endif
+
 #include "opl_chip.h"
 #include "sid_backend.h"
 #include "sidfile.h"  /* kMaxSids, SidPan */
@@ -66,6 +81,11 @@ class Machine;
 
 /** @brief Max chips synthesised at once, same as kMaxSids (sidfile.h) */
 constexpr uint8_t kMaxSoftSids = kMaxSids;
+
+#if US_SOFTSID_THREADS
+/** @brief Fewest chips that render on worker threads, below that one thread is faster */
+constexpr uint8_t kSoftThreadMinChips = 3;
+#endif
 
 /** @brief Resampler, mapped to the reSIDfp enum */
 enum class SoftSidQuality : uint8_t {
@@ -161,7 +181,13 @@ class ResidFpSidBackend final : public SidBackend
      *
      * @param gain multiplier, clamped to >= 0
      */
-    void set_sid_gain(float gain) { sid_gain_ = (gain < 0.0f) ? 0.0f : gain; }
+    void set_sid_gain(float gain)
+    {
+#if US_SOFTSID_THREADS
+      flush_();
+#endif
+      sid_gain_ = (gain < 0.0f) ? 0.0f : gain;
+    }
     /** @brief SID mix multiplier */
     float sid_gain(void) const { return sid_gain_; }
 
@@ -172,7 +198,13 @@ class ResidFpSidBackend final : public SidBackend
      *
      * @param gain multiplier, clamped to >= 0
      */
-    void set_fm_gain(float gain) { fm_.set_gain(gain); }
+    void set_fm_gain(float gain)
+    {
+#if US_SOFTSID_THREADS
+      flush_();
+#endif
+      fm_.set_gain(gain);
+    }
     /** @brief FM/OPL multiplier */
     float fm_gain(void) const { return fm_.gain(); }
 
@@ -217,7 +249,11 @@ class ResidFpSidBackend final : public SidBackend
     size_t take(int16_t * out, size_t frames);
 
     /** @brief Rendered frames waiting */
+#if US_SOFTSID_THREADS
+    size_t available(void);
+#else
     size_t available(void) const { return out_.size() / channels() - taken_; }
+#endif
 
     /* ---- the oscilloscope tap ------------------------------------------ */
 
@@ -287,7 +323,16 @@ class ResidFpSidBackend final : public SidBackend
      * Skips a silent stretch (loader lead-in) fast. Writes reach the chips, oscillators/envelopes/filters do not clock
      * Do not use over a sounding passage. About 10x faster (3.81ms/frame vs 0.39ms), cycles_clocked() keeps counting
      */
-    void set_render(bool on) { render_ = on; }
+    void set_render(bool on)
+    {
+#if US_SOFTSID_THREADS
+      flush_();
+      render_ = on;
+      update_mode_();
+#else
+      render_ = on;
+#endif
+    }
 
     /** @brief Is the synthesis running? */
     bool rendering(void) const { return render_; }
@@ -311,6 +356,28 @@ class ResidFpSidBackend final : public SidBackend
 
     unsigned sample_rate(void) const { return sample_rate_; }
     uint8_t chips(void) const { return chips_; }
+
+#if US_SOFTSID_THREADS
+    /* ---- worker threads ------------------------------------------------ */
+
+    /**
+     * @brief Set reSIDfp worker threads beside the calling thread, 0 stops them
+     *
+     * Chips split over calling thread plus workers, active with kSoftThreadMinChips or more chips while rendering
+     * While active: writes and gaps are logged, chips clock in batches (take(), available() and settings changes flush)
+     * and voice 3 reads come from virtual voice 3 (chips run behind the emulation)
+     * Threads start in this call and stay parked between batches. Callable any time, kept over configure()
+     *
+     * @param n worker threads, clamped to kMaxSoftSids - 1
+     */
+    void set_workers(unsigned n);
+
+    /** @brief Worker threads asked for */
+    unsigned workers(void) const { return workers_; }
+
+    /** @brief Are chips clocked on worker threads? */
+    bool threaded(void) const { return threaded_; }
+#endif
 
   private:
     /** @brief Clock every chip forward and keep the output */
@@ -337,7 +404,134 @@ class ResidFpSidBackend final : public SidBackend
      * @param count samples the chip produced this step
      * @param base  index in scope_ of the first frame of this step
      */
-    void store_scope_(uint8_t chip, int count, size_t base);
+    void store_scope_(uint8_t chip, int count, size_t base, const int16_t * src);
+
+    /**
+     * @brief Add scope frames for a step and return index in scope_ of the first one
+     *
+     * @param n samples chip one produced this step
+     */
+    size_t open_scope_(int n);
+
+    /**
+     * @brief Start a step mix with chip one
+     *
+     * @param src samples of chip one
+     * @param n   sample count
+     */
+    void mix_first_(const int16_t * src, int n);
+
+    /**
+     * @brief Add a chip to a step mix
+     *
+     * @param chip 0-based chip, above 0
+     * @param src  samples of the chip
+     * @param k    samples to add, at most those of chip one
+     */
+    void mix_add_(uint8_t chip, const int16_t * src, int k);
+
+    /**
+     * @brief Apply headroom, gain, clamp and FM to a step mix and append it to out_
+     *
+     * @param n samples chip one produced this step
+     */
+    void emit_(int n);
+
+    /** @brief Reclaim taken output and scope space, drop scope frames past the limit */
+    void reclaim_(void);
+
+#if US_SOFTSID_THREADS
+    /** @brief Seam event kinds in log_ */
+    enum : uint8_t { kEvGap, kEvSid, kEvFm };
+
+    /** @brief One logged seam call: gap in cycles, then a chip or FM write (or none) */
+    struct SoftEvent {
+      uint32_t cycles;
+      addr_t reg;
+      data_t value;
+      uint8_t kind;
+    };
+
+    /** @brief Output of one chip over a batch, written by its worker only. Cache line aligned against false sharing */
+    struct alignas(64) SoftLane {
+      std::vector<int16_t> samples;   /* every step back to back */
+      std::vector<int> counts;        /* samples per step */
+      std::vector<int16_t> tap;       /* 3 voices per sample when scope is on */
+      std::vector<int> cursor_at;     /* dither noise cursor at start of each step */
+      int cursor = 0;                 /* private noise cursor of the chip during a batch */
+    };
+
+    /** @brief Flush log_ if it holds events */
+    void flush_(void) { if (!log_.empty()) flush_log_(); }
+
+    /** @brief Clock logged events on all lanes, then mix in log order */
+    void flush_log_(void);
+
+    /** @brief Append an event, flush when a batch is full */
+    void log_event_(uint32_t cycles, addr_t reg, data_t value, uint8_t kind);
+
+    /** @brief Recompute threaded_ and the forced virtual voice 3 */
+    void update_mode_(void);
+
+    /** @brief Clock the chips of one lane (lane 0 is calling thread) over log_ */
+    void render_lane_(unsigned lane);
+
+    /**
+     * @brief Worker loop, parked until a batch or stop
+     *
+     * @param lane lane of the worker, 1 and up
+     * @param seen batch generation at start, a later one is work
+     */
+    void pool_main_(unsigned lane, uint64_t seen);
+
+    /** @brief Stop and join the workers */
+    void pool_stop_(void);
+
+    /**
+     * @brief Track registers deciding dither draws of a chip
+     *
+     * A chip draws 4 dither values per cycle, 3 with voice 3 off ($18 bit 7) and not filtered ($17 bit 2)
+     * Every chip of a model shares one noise sequence, a batch hands each chip its cursor per step
+     *
+     * @param chip  0-based chip
+     * @param reg   chip register $00-$1f
+     * @param value byte written
+     */
+    void note_reg_(uint8_t chip, uint8_t reg, data_t value)
+    {
+      if (reg == 0x17) res_filt_[chip] = value;
+      else if (reg == 0x18) mode_vol_[chip] = value;
+    }
+
+    /** @brief Dither draws per cycle of a chip in its tracked state */
+    int noise_draws_(uint8_t chip) const
+    {
+      const bool filt3 = filter_.enabled && (res_filt_[chip] & 0x04) != 0;
+      const bool off3 = (mode_vol_[chip] & 0x80) != 0;
+      return (filt3 || !off3) ? 4 : 3;
+    }
+
+    /* Pending seam events, see flush_log_() */
+    std::vector<SoftEvent> log_;
+    uint64_t log_cycles_ = 0;
+    size_t log_steps_ = 0;
+    SoftLane lanes_[kMaxSoftSids];
+    /* Read position per chip in lanes_[].samples while mixing */
+    size_t lane_read_[kMaxSoftSids] = {};
+    /* $17 and $18 as the chips have them, see note_reg_() */
+    data_t res_filt_[kMaxSoftSids] = {};
+    data_t mode_vol_[kMaxSoftSids] = {};
+
+    unsigned workers_ = 0;
+    bool threaded_ = false;
+    std::vector<std::thread> pool_;
+    std::mutex pool_lock_;
+    std::condition_variable pool_go_;
+    std::condition_variable pool_done_;
+    uint64_t pool_gen_ = 0;
+    unsigned pool_pending_ = 0;
+    bool pool_quit_ = false;
+#endif
 
     reSIDfp::residfp * sid_[kMaxSoftSids] = {};
     uint8_t chips_ = 0;

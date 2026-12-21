@@ -113,6 +113,10 @@ bool AudioSessionSink::prepare(Machine & machine, const SidFile * tune)
     (tune != nullptr) ? tune->sid_count : cfg_chips);
   const uint32_t clock_hz = machine.vic().timing().clock_hz;
 
+#if US_SOFTSID_THREADS
+  /* Threads start once and stay over tunes, see ResidFpSidBackend::set_workers() */
+  soft_.set_workers(options_.soft_workers);
+#endif
   if (!soft_.configure(chips, static_cast<double>(clock_hz), audio_.rate(),
                        options_.quality, model, options_.stereo)) {
     return false;

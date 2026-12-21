@@ -67,6 +67,11 @@ set(REQUIRE_AUDIO 0 CACHE STRING "Refuse to configure without software audio")
 ### Web and embedded builds keep Nuked. ./build.sh cli-ymfm configures it in its own build directory
 set(FM_YMFM 0 CACHE STRING "Use ymfm instead of Nuked-OPL3-fast for FM/OPL (CLI only)")
 
+### Render reSIDfp chips on worker threads for tunes with 3 or more SIDs (src/sid/sid_residfp.h)
+### Off: code and output as before. On: AudioSinkOptions::soft_workers picks the thread count
+### Desktop only, wasm has no std::thread without -pthread
+option(US_SOFTSID_THREADS "Render reSIDfp chips on worker threads (desktop)" OFF)
+
 ### Compile the stock Commodore BASIC, KERNAL and character ROMs in
 ### With 0 tunes start on the stub KERNAL (src/mem/roms/stub_kernal.cpp), real images via usplayer_set_roms()
 ### BASIC programs without a SYS line need them
@@ -169,6 +174,12 @@ set(US_COMPILE_DEFS
   US_SIDEMU_UPDATE=${US_SIDEMU_UPDATE}
   US_C64_DISPLAY=${US_C64_DISPLAY}
 )
+### usbsidcore passes these on (PUBLIC) to every target including sid_residfp.h, one class layout everywhere
+### RESIDFP_NOISE_CURSOR switches on patches/residfp/0003-noise-cursor.patch
+if(US_SOFTSID_THREADS AND ${WEB} EQUAL 0 AND ${EMBEDDED} EQUAL 0)
+  list(APPEND US_COMPILE_DEFS US_SOFTSID_THREADS=1 RESIDFP_NOISE_CURSOR=1)
+  message(STATUS "reSIDfp worker threads: ON")
+endif()
 
 ### reSIDfp, vendored in lib/residfp from the libsidplayfp release tarball
 ### System libresidfp is 1.0.0 and the source release is 1.2.1, CLI and browser must run the same SID engine
@@ -881,6 +892,10 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
   if(US_HAVE_RESIDFP)
     list(APPEND US_TEST_NAMES scope_tee)
   endif()
+  ### Threaded reSIDfp against one thread, bit for bit (needs usbsidsoft below)
+  if(US_HAVE_RESIDFP AND US_SOFTSID_THREADS AND ${WEB} EQUAL 0)
+    list(APPEND US_TEST_NAMES residfp_threads)
+  endif()
   if(US_SIDEMU_UPDATE OR US_C64_DISPLAY)
     list(APPEND US_TEST_NAMES screen_text)
   endif()
@@ -976,6 +991,10 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
     ### Onboard sink behind the scope tee
     target_link_libraries(test_session_onboard PRIVATE usbsidsoft)
     target_compile_definitions(test_session_onboard PRIVATE US_TEST_HAVE_SOFTSID=1)
+    if(TARGET test_residfp_threads)
+      target_link_libraries(test_residfp_threads PRIVATE usbsidsoft)
+      target_compile_definitions(test_residfp_threads PRIVATE US_TEST_HAVE_SOFTSID=1)
+    endif()
   endif()
 
   ### Aggregate runner with subcommands

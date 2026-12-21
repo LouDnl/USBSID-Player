@@ -32,6 +32,14 @@
 #include <string>
 #include <vector>
 
+#if defined(__unix__) || defined(__APPLE__)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#define TEST_KITTY_SHM 1
+#endif
+
 #include "machine.h"
 #include "machine_harness.h"
 #include "player.h"
@@ -362,7 +370,8 @@ void test_braille_kitty(void)
   US_CHECK_EQ_U(vic_braille(f, 8, 6).size(), 0u, "braille too narrow gives nothing");
   US_CHECK_EQ_U(vic_braille(f, 161, 6).size(), 0u, "braille too wide gives nothing");
 
-  /* Kitty: image on the first row, spaces on all */
+  /* Kitty: image on the first row, spaces on all (inline form, shared memory is tested below) */
+  setenv("USBSID_KITTY_SHM", "0", 1);
   rows = vic_kitty(f, 160, 2);
   US_CHECK_EQ_U(rows.size(), 50u, "kitty rows");
   US_CHECK(starts(rows[0], "\x1b_Ga=T,f=24,s=640,v=400,i=1,p=1,c=160,r=50,C=1,q=2,m=1;"), "kitty header");
@@ -370,6 +379,55 @@ void test_braille_kitty(void)
   US_CHECK(rows[0].compare(rows[0].size() - 160, 160, std::string(160, ' ')) == 0, "kitty row holds spaces");
   US_CHECK(rows[1] == std::string(160, ' '), "other rows are spaces");
   US_CHECK_EQ_U(vic_kitty(f, 160, 0).size(), 0u, "kitty scale 0 gives nothing");
+  unsetenv("USBSID_KITTY_SHM");
+#ifdef TEST_KITTY_SHM
+  {
+    /* Shared memory form: one APC with t=s, S=bytes and the base64 object name, no pixel data inline */
+    unsetenv("SSH_CONNECTION");
+    unsetenv("SSH_TTY");
+    rows = vic_kitty(f, 160, 1);
+    const std::string pre = "\x1b_Ga=T,f=24,t=s,s=320,v=200,S=192000,i=1,p=1,c=160,r=50,C=1,q=2;";
+    US_CHECK_EQ_U(rows.size(), 50u, "kitty shm rows");
+    if (!rows.empty() && starts(rows[0], pre.c_str())) {
+      const size_t end = rows[0].find("\x1b\\", pre.size());
+      US_CHECK(end != std::string::npos, "kitty shm terminator");
+      std::string name;
+      uint32_t acc = 0;
+      int bits = 0;
+      for (size_t i = pre.size(); end != std::string::npos && i < end; i++) {
+        const char * k = strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", rows[0][i]);
+        if (k == nullptr || rows[0][i] == '\0') break;
+        acc = (acc << 6) | static_cast<uint32_t>(k - "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/");
+        bits += 6;
+        if (bits >= 8) { bits -= 8; name += static_cast<char>((acc >> bits) & 0xff); }
+      }
+      US_CHECK(starts(name, "/usbsid-kitty-"), "kitty shm object name");
+      const int fd = shm_open(name.c_str(), O_RDONLY, 0);
+      US_CHECK(fd >= 0, "kitty shm object exists");
+      if (fd >= 0) {
+        struct stat st;
+        US_CHECK(fstat(fd, &st) == 0 && st.st_size == 192000, "kitty shm object size");
+        void * map = mmap(nullptr, 192000, PROT_READ, MAP_SHARED, fd, 0);
+        US_CHECK(map != MAP_FAILED, "kitty shm map");
+        if (map != MAP_FAILED) {
+          const uint8_t * rgb = static_cast<const uint8_t *>(map);
+          const uint8_t * c = c64_color_rgb(px(f, 0, 0));
+          US_CHECK(rgb[0] == c[0] && rgb[1] == c[1] && rgb[2] == c[2], "kitty shm first pixel");
+          munmap(map, 192000);
+        }
+        close(fd);
+        shm_unlink(name.c_str());
+      }
+    } else {
+      US_CHECK(false, "kitty shm header");
+    }
+    /* Over SSH the terminal cannot reach the object, pixels go inline */
+    setenv("SSH_CONNECTION", "1", 1);
+    rows = vic_kitty(f, 160, 1);
+    US_CHECK(!rows.empty() && rows[0].find("t=s") == std::string::npos && rows[0].find(",m=") != std::string::npos, "kitty ssh sends inline");
+    unsetenv("SSH_CONNECTION");
+  }
+#endif
   US_CHECK(vic_kitty_clear().find("a=d") != std::string::npos, "kitty clear");
 
   PixelMode mode = PixelMode::Auto;

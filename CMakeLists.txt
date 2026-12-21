@@ -465,6 +465,13 @@ target_include_directories(usbsidcore PUBLIC ${US_CORE_INCLUDE_DIRS})
 if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   find_package(Threads REQUIRED)
   target_link_libraries(usbsidcore PUBLIC Threads::Threads)
+  ### kitty picture shared memory (vic_render.cpp): shm_open sits in librt before glibc 2.34
+  if(US_C64_DISPLAY AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_library(US_RT_LIB rt)
+    if(US_RT_LIB)
+      target_link_libraries(usbsidcore PUBLIC ${US_RT_LIB})
+    endif()
+  endif()
 endif()
 ### -fno-rtti is C++ only, reloc65.c is third party C with its own warning set
 target_compile_options(usbsidcore PRIVATE

@@ -138,7 +138,9 @@ std::vector<std::string> vic_braille(const std::vector<uint8_t> & frame, int col
  * @brief Display window as kitty graphics rows
  *
  * The first row starts with the image (RGB at scale times 320 x 200, replaces image 1
- * in place, cursor stays), every row holds cols spaces. Cells are cols x cols * 5 / 16
+ * in place, cursor stays), every row holds cols spaces. Cells are cols x cols * 5 / 16.
+ * Pixels go through a POSIX shared memory object (t=s, the terminal unlinks it) and fall
+ * back to inline base64 chunks when shm fails, under SSH, with USBSID_KITTY_SHM=0 or off POSIX
  *
  * @param frame  color indices from vic_render()
  * @param cols   columns wide, 16 to 320

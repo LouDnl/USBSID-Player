@@ -32,6 +32,17 @@
 #include <cstdlib>
 #include <cstring>
 
+/* Shared memory pictures for kitty graphics need POSIX shm, other platforms send inline */
+#if (defined(__unix__) || defined(__APPLE__)) && !defined(__EMSCRIPTEN__)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#define USBSID_KITTY_SHM_OK 1
+#else
+#define USBSID_KITTY_SHM_OK 0
+#endif
+
 #include "screen_text.h"
 
 namespace usbsid {
@@ -457,6 +468,82 @@ std::vector<std::string> vic_braille(const std::vector<uint8_t> & frame, int col
   return rows;
 }
 
+/* Fill dst (w x h RGB) from the frame, one scaled row is built once and copied for the other scale - 1 rows */
+static void kitty_fill_rgb(uint8_t * dst, const std::vector<uint8_t> & frame, int scale)
+{
+  const int w = kVicDisplayW * scale;
+  const int h = kVicDisplayH * scale;
+  const size_t stride = static_cast<size_t>(w) * 3;
+  for (int y = 0; y < h; y++) {
+    uint8_t * row = dst + static_cast<size_t>(y) * stride;
+    if (y % scale != 0) {
+      memcpy(row, row - stride, stride);
+      continue;
+    }
+    for (int x = 0; x < w; x++) {
+      memcpy(row + static_cast<size_t>(x) * 3, c64_color_rgb(frame_at(frame, x / scale, y / scale)), 3);
+    }
+  }
+}
+
+static std::string kitty_base64(const uint8_t * data, size_t len)
+{
+  std::string b64(((len + 2) / 3) * 4, '=');
+  size_t o = 0;
+  for (size_t i = 0; i < len; i += 3) {
+    const size_t left = len - i;
+    const uint32_t v = (static_cast<uint32_t>(data[i]) << 16) |
+                       ((left > 1 ? data[i + 1] : 0u) << 8) |
+                       (left > 2 ? data[i + 2] : 0u);
+    b64[o++] = kBase64[(v >> 18) & 63];
+    b64[o++] = kBase64[(v >> 12) & 63];
+    if (left > 1) b64[o++] = kBase64[(v >> 6) & 63]; else o++;
+    if (left > 2) b64[o++] = kBase64[v & 63]; else o++;
+  }
+  return b64;
+}
+
+#if USBSID_KITTY_SHM_OK
+/* Shared memory transfer of the pixels: one object per frame, the terminal reads and unlinks it.
+ * Returns the APC to send, empty when any step fails (the object is unlinked again) */
+static std::string kitty_shm_image(const std::vector<uint8_t> & frame, int cols, int text_rows, int scale)
+{
+  const char * off = getenv("USBSID_KITTY_SHM");
+  if (off != nullptr && strcmp(off, "0") == 0) return std::string();
+  const auto set = [](const char * name) { const char * v = getenv(name); return v != nullptr && *v != '\0'; };
+  if (set("SSH_CONNECTION") || set("SSH_TTY")) return std::string();
+
+  static unsigned counter = 0;
+  const int w = kVicDisplayW * scale;
+  const int h = kVicDisplayH * scale;
+  const size_t bytes = static_cast<size_t>(w) * h * 3;
+  char name[48];
+  snprintf(name, sizeof(name), "/usbsid-kitty-%ld-%u", static_cast<long>(getpid()), counter++ % 100000u);
+  const int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
+  if (fd < 0) return std::string();
+  bool ok = ftruncate(fd, static_cast<off_t>(bytes)) == 0;
+  if (ok) {
+    void * map = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (map == MAP_FAILED) {
+      ok = false;
+    } else {
+      kitty_fill_rgb(static_cast<uint8_t *>(map), frame, scale);
+      munmap(map, bytes);
+    }
+  }
+  close(fd);
+  if (!ok) {
+    shm_unlink(name);
+    return std::string();
+  }
+  const std::string b64 = kitty_base64(reinterpret_cast<const uint8_t *>(name), strlen(name));
+  char head[140];
+  snprintf(head, sizeof(head), "\x1b_Ga=T,f=24,t=s,s=%d,v=%d,S=%zu,i=1,p=1,c=%d,r=%d,C=1,q=2;",
+           w, h, bytes, cols, text_rows);
+  return std::string(head) + b64 + "\x1b\\";
+}
+#endif
+
 std::vector<std::string> vic_kitty(const std::vector<uint8_t> & frame, int cols, int scale)
 {
   std::vector<std::string> rows;
@@ -466,41 +553,29 @@ std::vector<std::string> vic_kitty(const std::vector<uint8_t> & frame, int cols,
   const int w = kVicDisplayW * scale;
   const int h = kVicDisplayH * scale;
 
-  std::string rgb;
-  rgb.reserve(static_cast<size_t>(w) * h * 3);
-  for (int y = 0; y < h; y++) {
-    for (int x = 0; x < w; x++) {
-      const uint8_t * p = c64_color_rgb(frame_at(frame, x / scale, y / scale));
-      rgb.append(reinterpret_cast<const char *>(p), 3);
-    }
-  }
-  std::string b64;
-  b64.reserve(rgb.size() / 3 * 4 + 4);
-  for (size_t i = 0; i < rgb.size(); i += 3) {
-    const size_t left = rgb.size() - i;
-    const uint32_t v = (static_cast<uint8_t>(rgb[i]) << 16) |
-                       ((left > 1 ? static_cast<uint8_t>(rgb[i + 1]) : 0) << 8) |
-                       (left > 2 ? static_cast<uint8_t>(rgb[i + 2]) : 0);
-    b64 += kBase64[(v >> 18) & 63];
-    b64 += kBase64[(v >> 12) & 63];
-    b64 += left > 1 ? kBase64[(v >> 6) & 63] : '=';
-    b64 += left > 2 ? kBase64[v & 63] : '=';
-  }
-
-  /* Chunks of 4096 characters, i=1 p=1 replaces the previous picture, C=1 keeps the cursor, q=2 no replies */
   std::string image;
-  char head[120];
-  for (size_t off = 0; off < b64.size(); off += 4096) {
-    const bool more = off + 4096 < b64.size();
-    if (off == 0) {
-      snprintf(head, sizeof(head), "\x1b_Ga=T,f=24,s=%d,v=%d,i=1,p=1,c=%d,r=%d,C=1,q=2,m=%d;",
-               w, h, cols, text_rows, more ? 1 : 0);
-    } else {
-      snprintf(head, sizeof(head), "\x1b_Gm=%d;", more ? 1 : 0);
+#if USBSID_KITTY_SHM_OK
+  image = kitty_shm_image(frame, cols, text_rows, scale);
+#endif
+  if (image.empty()) {
+    std::vector<uint8_t> rgb(static_cast<size_t>(w) * h * 3);
+    kitty_fill_rgb(rgb.data(), frame, scale);
+    const std::string b64 = kitty_base64(rgb.data(), rgb.size());
+    image.reserve(b64.size() + b64.size() / 4096 * 16 + 160);
+    char head[120];
+    /* Chunks of 4096 characters, i=1 p=1 replaces the previous picture, C=1 keeps the cursor, q=2 no replies */
+    for (size_t off = 0; off < b64.size(); off += 4096) {
+      const bool more = off + 4096 < b64.size();
+      if (off == 0) {
+        snprintf(head, sizeof(head), "\x1b_Ga=T,f=24,s=%d,v=%d,i=1,p=1,c=%d,r=%d,C=1,q=2,m=%d;",
+                 w, h, cols, text_rows, more ? 1 : 0);
+      } else {
+        snprintf(head, sizeof(head), "\x1b_Gm=%d;", more ? 1 : 0);
+      }
+      image += head;
+      image.append(b64, off, 4096);
+      image += "\x1b\\";
     }
-    image += head;
-    image.append(b64, off, 4096);
-    image += "\x1b\\";
   }
   for (int r = 0; r < text_rows; r++) {
     std::string line = r == 0 ? image : std::string();

@@ -384,6 +384,20 @@ bool Session::begin(void)
     : player_.load_prg(bytes_.data(), bytes_.size());
   if (!loaded) { fail("cannot load the file"); return false; }
 
+  if (!is_sid_) {
+    /* A program carries no setup: it never inherits count, bases or clock from the last tune */
+    SidConfig & cfg = machine_->sid().config();
+    const uint8_t n = session_prg_sid_count(options_.prg_sids);
+    cfg.count = n;
+    for (uint8_t i = 0; i < kMaxSids; i++) {
+      cfg.base[i] = (i >= n) ? 0
+                  : session_sid_base_valid(options_.prg_base[i]) ? options_.prg_base[i]
+                  : session_default_sid_base(i);
+    }
+    machine_->set_video_model(options_.prg_video == 2 ? VideoModel::Ntsc6567R8
+                                                      : VideoModel::Pal6569);
+  }
+
   if (!sink_->prepare(*machine_, is_sid_ ? &player_.tune() : nullptr)) {
     fail("the output cannot play this file");
     return false;

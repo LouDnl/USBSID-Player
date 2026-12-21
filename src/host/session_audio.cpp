@@ -104,10 +104,12 @@ bool AudioSessionSink::attach(Machine & machine)
 
 bool AudioSessionSink::prepare(Machine & machine, const SidFile * tune)
 {
-  /* Chip count and Auto model from file, programs get two chips (as command line) */
+  /* Chip count and Auto model from file, programs use the count Session::begin set from the PRG/P00 options */
   const SoftSidModel model = pick_soft_sid_model(
     options_.model, (tune != nullptr) ? tune->sid_model : SidModel::Unknown);
-  const uint8_t chips = static_cast<uint8_t>((tune != nullptr) ? tune->sid_count : 2);
+  const uint8_t cfg_chips = machine.sid().config().count;
+  const uint8_t chips = static_cast<uint8_t>(
+    (tune != nullptr) ? tune->sid_count : cfg_chips);
   const uint32_t clock_hz = machine.vic().timing().clock_hz;
 
   if (!soft_.configure(chips, static_cast<double>(clock_hz), audio_.rate(),

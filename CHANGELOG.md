@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Android: PRG/P00 SID count, addresses and clock options in Session
 * Add shared memory transfer of the kitty picture in `--display-pixels=kitty`, inline base64 over SSH or with `USBSID_KITTY_SHM=0`
 * Fix black VIC picture in demos that keep top and bottom border open over every frame
 * Fix the scope staying flat with `-f`, `-fa` and the `x` key

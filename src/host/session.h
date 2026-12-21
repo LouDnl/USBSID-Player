@@ -166,7 +166,35 @@ struct SessionOptions {
   uint32_t default_song_ms = kSessionDefaultSongMs;
   /** Honour song lengths at all */
   bool use_song_lengths = true;
+  /** SID count every PRG/P00 starts with, 1 to kMaxSids, 0 counts as 2 (a SID file carries its own count) */
+  uint8_t prg_sids = 2;
+  /** SID base addresses for a PRG/P00 (first prg_sids used, rest zeroed), invalid ones fall back to $D400 + n * $20 */
+  uint16_t prg_base[kMaxSids] = { 0xd400, 0xd420, 0xd440, 0xd460, 0xd480, 0xd4a0, 0xd4c0,
+                                  0xd4e0, 0xd500, 0xd520, 0xd540, 0xd560, 0xd580, 0xd5a0,
+                                  0xd5c0 };
+  /** Video clock every PRG/P00 starts with, 1 PAL, 2 NTSC, anything else counts as PAL */
+  uint8_t prg_video = 1;
 };
+
+/** @brief Default SID base of chip n, $D400 + n * $20 */
+inline uint16_t session_default_sid_base(uint8_t n)
+{
+  return static_cast<uint16_t>(0xd400 + n * 0x20);
+}
+
+/** @brief SID base accepted as is: $D400-$D7E0 or $DE00-$DFE0 in steps of $20 */
+inline bool session_sid_base_valid(uint16_t base)
+{
+  const bool d4 = base >= 0xd400 && base <= 0xd7e0;
+  const bool de = base >= 0xde00 && base <= 0xdfe0;
+  return (d4 || de) && (base & 0x1f) == 0;
+}
+
+/** @brief Clamp a PRG SID count to 1..kMaxSids, 0 counts as 2 */
+inline uint8_t session_prg_sid_count(uint8_t count)
+{
+  return (count == 0) ? 2 : (count > kMaxSids) ? kMaxSids : count;
+}
 
 /** @brief Snapshot of a session, copied under the lock */
 struct SessionStatus {

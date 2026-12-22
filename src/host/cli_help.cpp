@@ -264,7 +264,8 @@ const Opt kOpts[] = {
   { "displayascii", "--display-ascii", nullptr,
     "graphics as ASCII in --display and --display-ansi", Gate::Display },
   { "displaypixels", "--display-pixels[=MODE]", nullptr,
-    "--display draws the VIC picture, key g switches to text. MODE: auto (default), half (1x2 pixels "
+    "--display draws the VIC picture, key g switches to text. Default on in Kitty, Ghostty and "
+    "WezTerm, without --display-ascii. MODE: auto (default), half (1x2 pixels "
     "per character, 80 to 320 columns), braille (2x4 pixels, 48 to 160 columns, sharper in small "
     "windows) or kitty (real pixels in Kitty, Ghostty, WezTerm). Auto picks kitty there, else braille "
     "under 320 columns. Key v cycles the mode. A --display-dump file ending in .ppm writes the "
@@ -332,7 +333,7 @@ const Section kSections[] = {
       "displaypixels", "type", "expect", "midiin", "pal", "ntsc", "nodevice", "seconds", "help",
       nullptr },
     "keys with --display: Tab toggles player keys and C64 keyboard, g text or picture screen, v "
-    "picture mode, o toggle scope, d next disk, Ctrl-C quits" },
+    "picture mode, i info rows (off at start), o toggle scope, d next disk, Ctrl-C quits" },
   { "disk", Gate::Always,
     { "disk", "d64file", "drive1541", "driverom", "type", "expect", "display", "pal", "ntsc", "help",
       nullptr },

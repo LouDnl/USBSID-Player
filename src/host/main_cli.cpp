@@ -1991,7 +1991,8 @@ int main(int argc, char ** argv)
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   live_view.set_ascii(display_ascii);
-  live_view.set_pixels(display_pixels);
+  /* Start with picture on kitty graphics terminals, text screen elsewhere */
+  live_view.set_pixels(display_pixels || (!display_ascii && vic_kitty_terminal()));
   live_view.set_pixel_mode(display_pixel_mode);
   /* Tune info under the logo that SID files show, song changes with n, p and r */
   const auto logo_info = [&]() {
@@ -2097,7 +2098,8 @@ int main(int argc, char ** argv)
   const char * scope_key_help = "";
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-  const char * pixel_key_help = display_live ? "             g text or picture screen, v picture mode,\n" : "";
+  const char * pixel_key_help = display_live ? "             g text or picture screen, v picture mode,\n"
+                                              "             i show or hide info rows,\n" : "";
 #else
   const char * pixel_key_help = "";
 #endif
@@ -2543,6 +2545,9 @@ int main(int argc, char ** argv)
             const PixelMode mode = live_view.cycle_pixel_mode();
             view_message("picture", pixel_mode_name(mode));
           }
+          break;
+        case 'i':
+          if (live_view.active()) live_view.toggle_footer();
           break;
 #endif
         case 's': g_stop = 1; break;

@@ -257,6 +257,8 @@ void test_picture_width(void)
   US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 103)), 304u, "one row short");
   US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 54)), 160u, "50 rows give half size");
   US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 3)), 0u, "no room under the footer");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 100, PixelMode::Half, 0)), 320u, "hidden footer frees rows");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 50, PixelMode::Half, 0)), 160u, "50 rows without footer");
   US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 0, PixelMode::Braille)), 160u, "braille caps at 160");
   US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 54, PixelMode::Braille)), 160u, "braille 50 rows fits full picture");
   US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 0, PixelMode::Kitty)), 320u, "kitty caps at 320");

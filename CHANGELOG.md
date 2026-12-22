@@ -2,6 +2,8 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Add `i` key to show info rows in `--display`, hidden at start
+* Draw the picture by default with `--display` on kitty graphics terminals
 * Android: PRG/P00 SID count, addresses and clock options in Session
 * Add shared memory transfer of the kitty picture in `--display-pixels=kitty`, inline base64 over SSH or with `USBSID_KITTY_SHM=0`
 * Fix black VIC picture in demos that keep top and bottom border open over every frame

@@ -476,10 +476,10 @@ bool LiveView::active(void) const
   return g_live_active != 0;
 }
 
-int picture_width(unsigned cols, unsigned rows, PixelMode mode)
+int picture_width(unsigned cols, unsigned rows, PixelMode mode, size_t footer_rows)
 {
   unsigned width = std::min(cols, static_cast<unsigned>(picture_max_cols(mode)));
-  if (rows > kFooterRows) width = std::min(width, (rows - static_cast<unsigned>(kFooterRows)) * 16u / 5u);
+  if (rows > footer_rows) width = std::min(width, (rows - static_cast<unsigned>(footer_rows)) * 16u / 5u);
   else if (rows > 0) width = 0;
   return static_cast<int>(width / 16u * 16u);
 }
@@ -497,7 +497,7 @@ bool LiveView::picture_fits(void) const
   unsigned cols = 0, rows = 0;
   term_size(cols, rows);
   const PixelMode mode = resolve_pixel_mode(pixel_mode_, cols);
-  return picture_width(cols, rows, mode) >= picture_min_cols(mode);
+  return picture_width(cols, rows, mode, footer_height()) >= picture_min_cols(mode);
 }
 
 bool LiveView::draw(Machine & machine, const ViewInfo & info)
@@ -526,8 +526,8 @@ bool LiveView::draw(Machine & machine, const ViewInfo & info)
   const PixelMode mode = resolve_pixel_mode(pixel_mode_, cols);
   const int min_width = picture_min_cols(mode);
   if (pixels_) {
-    if (scope_shown() && cols >= kScopeRowCols + kScopeGapCols) width = picture_width(cols - kScopeRowCols - kScopeGapCols, term_rows, mode);
-    if (width < min_width) width = picture_width(cols, term_rows, mode);
+    if (scope_shown() && cols >= kScopeRowCols + kScopeGapCols) width = picture_width(cols - kScopeRowCols - kScopeGapCols, term_rows, mode, footer_height());
+    if (width < min_width) width = picture_width(cols, term_rows, mode, footer_height());
   }
   std::string kitty_clear;
   if (width >= min_width) {
@@ -552,12 +552,14 @@ bool LiveView::draw(Machine & machine, const ViewInfo & info)
                                             : screen_grab(machine, true, ascii_));
   }
   const size_t screen_rows = next.size();
-  ViewInfo shown = info;
-  shown.pixels = pixels;
-  std::vector<std::string> footer = split_lines(view_footer(machine, shown, message_));
-  /* Empty message row still counts, a fixed height keeps scope rows in place */
-  if (footer.size() < kFooterRows) footer.resize(kFooterRows);
-  for (std::string & line : footer) next.push_back(std::move(line));
+  if (footer_shown_) {
+    ViewInfo shown = info;
+    shown.pixels = pixels;
+    std::vector<std::string> footer = split_lines(view_footer(machine, shown, message_));
+    /* Empty message row still counts, a fixed height keeps scope rows in place */
+    if (footer.size() < kFooterRows) footer.resize(kFooterRows);
+    for (std::string & line : footer) next.push_back(std::move(line));
+  }
 
   if (scope_shown()) {
     const size_t footer_rows = next.size() - screen_rows;

@@ -98,17 +98,22 @@ class TypeFeeder
  */
 bool screen_contains(Machine & machine, const std::string & text);
 
+/** @brief Rows view_footer() fills, fixed height keeps rows below in place */
+constexpr size_t kFooterRows = 4;
+
 /**
  * @brief Columns of picture that fit a terminal: steps of 16, at most 320 (braille 160)
  *
- * Picture has 5 rows per 16 columns and footer needs kFooterRows below it,
+ * Picture has 5 rows per 16 columns and footer_rows are kept free below it,
  * so a short terminal shrinks it too
  *
- * @param cols  terminal columns, columns the picture may use
- * @param rows  terminal rows, 0 when unknown
- * @param mode  picture mode, sets largest width
+ * @param cols         terminal columns, columns the picture may use
+ * @param rows         terminal rows, 0 when unknown
+ * @param mode         picture mode, sets largest width
+ * @param footer_rows  rows kept free below the picture
  */
-int picture_width(unsigned cols, unsigned rows = 0, PixelMode mode = PixelMode::Half);
+int picture_width(unsigned cols, unsigned rows = 0, PixelMode mode = PixelMode::Half,
+                  size_t footer_rows = kFooterRows);
 
 /** @brief Is path a picture file: ends in ".ppm", any case */
 bool display_dump_is_ppm(const char * path);
@@ -126,9 +131,6 @@ bool display_dump_is_ppm(const char * path);
  * @return false if file cannot be written
  */
 bool display_dump(Machine & machine, const char * path, bool ansi, bool ascii = false);
-
-/** @brief Rows view_footer() fills, fixed so rows under it stay put */
-constexpr size_t kFooterRows = 4;
 
 /** @brief Visible columns of a live screen row: 40 text columns and a border of 2 each side */
 
@@ -434,6 +436,14 @@ class LiveView
     /** @brief Is a scope set and shown */
     bool scope_shown(void) const { return scope_ != nullptr && scope_shown_; }
 
+    /** @brief Show or hide the footer rows, true when shown */
+    bool toggle_footer(void)
+    {
+      footer_shown_ = !footer_shown_;
+      gate_.force();
+      return footer_shown_;
+    }
+
     /**
      * @brief Redraw if fps limit allows and screen or footer changed
      *
@@ -457,6 +467,10 @@ class LiveView
     const ScopeSet * scope_ = nullptr;
     size_t scope_window_ = 0;
     bool scope_shown_ = true;
+    bool footer_shown_ = false;
+
+    /** @brief Rows kept free below the screen */
+    size_t footer_height(void) const { return footer_shown_ ? kFooterRows : 0u; }
 };
 
 /**

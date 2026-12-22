@@ -489,6 +489,21 @@ void usplayer_set_sid_config(uint8_t numsids, uint8_t sids_socket_one,
   (void)numsids;
 }
 
+void usplayer_set_prg_sids(uint8_t numsids)
+{
+  static constexpr uint8_t kBoardSids = 4;
+  static constexpr addr_t kFirstSid = 0xd400;
+
+  attach_once();
+  SidConfig & cfg = g_machine.sid().config();
+  const uint8_t count = (numsids < 1) ? 1 : (numsids > kBoardSids) ? kBoardSids : numsids;
+
+  cfg.count = count;
+  for (uint8_t i = 0; i < kMaxSids; i++) {
+    cfg.base[i] = (i < count) ? static_cast<addr_t>(kFirstSid + i * 0x20) : 0;
+  }
+}
+
 /**
  * @brief The machine, for the software audio backend (C++ only)
  */

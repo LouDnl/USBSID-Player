@@ -212,6 +212,16 @@ extern void usplayer_set_sid_config(uint8_t numsids, uint8_t sids_socket_one,
                                     uint8_t sids_socket_two, int8_t fmopl_sid);
 
 /**
+ * @brief Set SID count of a program, chips at $d400, $d420, $d440 and $d460
+ *
+ * Optional, a PRG has no header and keeps layout of previous file without it.
+ * Call before usplayer_upload_finish_prg() or load_prg(), a SID file sets its own layout
+ *
+ * @param numsids  1 to 4, other values are clamped
+ */
+extern void usplayer_set_prg_sids(uint8_t numsids);
+
+/**
  * @brief Apply the tune clock rate to the board, on by default
  *
  * A PAL tune asks for a PAL clock through apply_clockrate() at load time.

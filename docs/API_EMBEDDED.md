@@ -136,10 +136,13 @@ The firmware does not need to configure the player. It hands over a file it has 
 ```c
 void usplayer_set_sid_config(uint8_t numsids, uint8_t sids_socket_one,
                               uint8_t sids_socket_two, int8_t fmopl_sid);
+void usplayer_set_prg_sids(uint8_t numsids);
 void usplayer_set_clock_follows_tune(bool enable);
 ```
 
 `usplayer_set_sid_config()` is for a caller that knows something about the board. It sets where socket two starts (for `force_socktwo()`) and which chip answers the FM/OPL addresses `$df40`/`$df50` (`fmopl_sid`, 1-based, `-1` for none). `numsids` is ignored. Calling it is optional.
+
+`usplayer_set_prg_sids()` sets SID count of a PRG/P00, which has no header to take it from: 1 to 4 chips from `$d400` in steps of `$20`. Call it before `usplayer_upload_finish_prg()`, without it layout of previous file stays. A SID tune sets its own count.
 
 ### Diagnostics
 

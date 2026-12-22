@@ -5,6 +5,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Add `i` key to show info rows in `--display`, hidden at start
 * Draw the picture by default with `--display` on kitty graphics terminals
 * Add Session output that plays on the USBSID-Pico onboard player
+* Fix onboard Session test failing on coarse Windows sleep timing
 * Android: PRG/P00 SID count, addresses and clock options in Session
 * Add SID count of a PRG/P00 to the embedded player API
 * Add shared memory transfer of the kitty picture in `--display-pixels=kitty`, inline base64 over SSH or with `USBSID_KITTY_SHM=0`

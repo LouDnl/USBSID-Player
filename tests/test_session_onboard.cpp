@@ -435,13 +435,17 @@ int test_long_to_short_song(void)
   US_CHECK(r.wait_elapsed(600), "well into song 1");
   r.board->set([](Board & b) { b.boot_ms = 300; }); /* old time stays visible */
   r.length(400);
+  const uint32_t old = r.board->time();
   r.session.next_subtune();
   US_CHECK(r.wait([](const SessionStatus & s) { return s.song == 2; }), "song 2");
   uint32_t most = 0;
-  for (int i = 0; i < 40; i++) {
-    most = std::max(most, r.session.status().elapsed_ms);
-    sleep_ms(5);
-  }
+  /* Read session before board: sample counts only while old time is visible */
+  US_CHECK(until([&r, &most, old] {
+    const uint32_t shown = r.session.status().elapsed_ms;
+    if (r.board->time() < old) return true;
+    most = std::max(most, shown);
+    return false;
+  }), "board drops the old play time");
   US_CHECK(most < 100, "old play time does not run the new song: %u", most);
   US_CHECK(until([&r] { return r.board->current_song() == 2 && r.board->is_playing(); }),
            "board plays the short song");

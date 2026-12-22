@@ -60,6 +60,7 @@ const TestEntry kTests[] = {
   { "netdevice", us_test_netdevice },
   { "asid", us_test_asid },
   { "onboard", us_test_onboard },
+  { "session_onboard", us_test_session_onboard },
   { "vdrive", us_test_vdrive },
   { "d64", us_test_d64 },
   { "drive1541", us_test_drive1541 },

@@ -48,6 +48,7 @@ int us_test_session(void);
 int us_test_netdevice(void);
 int us_test_asid(void);
 int us_test_onboard(void);
+int us_test_session_onboard(void);
 int us_test_vdrive(void);
 int us_test_d64(void);
 int us_test_drive1541(void);

@@ -171,7 +171,10 @@ void Session::stop(void)
   }
   std::lock_guard<std::mutex> lk(lock_);
   commands_.clear();
-  if (sink_ && player_.playing()) sink_->silence(*machine_);
+  if (sink_ && player_.playing()) {
+    sink_->silence(*machine_);
+    sink_->stopped();
+  }
   player_.stop();
   paused_ = false;
   seek_to_ = 0;
@@ -185,6 +188,7 @@ void Session::pause(bool paused)
     shown_frames(); /* Freeze the shown time */
     paused_ = paused;
     player_.pause(paused);
+    sink_->paused(paused);
     if (paused) {
       sink_->silence(*machine_);
     } else {
@@ -225,6 +229,7 @@ void Session::seek(uint32_t ms)
 {
   run_or_queue([this, ms](void) {
     if (!player_.playing() || ended_ || failed_ || pacer_.frame_rate() <= 0.0) return;
+    if (!sink_->can_seek()) return;
     const uint64_t target = song_frame0_ +
       static_cast<uint64_t>(static_cast<double>(ms) * pacer_.frame_rate() / 1000.0);
     if (target <= frame_) return;
@@ -251,6 +256,7 @@ void Session::set_mute(uint8_t chip, uint8_t voice, bool muted)
       else voice_mute_[c] = static_cast<uint8_t>(voice_mute_[c] & ~bit);
       machine_->sid().set_voice_mute(chip, voice, muted);
     }
+    if (sink_) sink_->mute(chip, voice, muted);
   });
 }
 
@@ -303,8 +309,7 @@ void Session::engine(void)
     } else {
       const uint32_t length = song_length_ms();
       const double rate = pacer_.frame_rate();
-      const bool advance = options_.auto_advance && !player_.is_prg() &&
-                           player_.song() < player_.songs();
+      const bool advance = has_following_song();
       /* Last song on a lagging sink ends on the shown time, queued tail plays out */
       const bool shown_end = !advance && sink_->lags_audio();
       const uint64_t played = shown_end ? shown_frames() : frame_ - song_frame0_;
@@ -317,6 +322,7 @@ void Session::engine(void)
         } else {
           ended_ = true;
           sink_->silence(*machine_);
+          sink_->stopped();
         }
       }
     }
@@ -398,6 +404,7 @@ bool Session::begin(void)
                                                       : VideoModel::Pal6569);
   }
 
+  sink_->set_file(bytes_.data(), bytes_.size(), is_sid_);
   if (!sink_->prepare(*machine_, is_sid_ ? &player_.tune() : nullptr)) {
     fail("the output cannot play this file");
     return false;
@@ -427,10 +434,19 @@ void Session::after_song_start(void)
   }
   if (paused_) {
     paused_ = false;
+    sink_->paused(false);
     sink_->restore(*machine_);
   }
   apply_mutes();
+  const bool plain_prg = player_.is_prg() && !player_.is_basic_tune();
+  sink_->song_started(plain_prg ? 0 : player_.song(), song_length_ms(), has_following_song());
   pacer_.rebase(frame_);
+}
+
+/** @brief True when session plays a further song after this one (lock held) */
+bool Session::has_following_song(void) const
+{
+  return options_.auto_advance && !player_.is_prg() && player_.song() < player_.songs();
 }
 
 /** @brief Restore the kept mutes after an init */
@@ -438,10 +454,14 @@ void Session::apply_mutes(void)
 {
   for (uint8_t c = 0; c < kMaxSids; c++) {
     const uint8_t chip = static_cast<uint8_t>(c + 1);
-    if (chip_mute_ & (1u << c)) machine_->sid().set_chip_mute(chip, true);
+    if (chip_mute_ & (1u << c)) {
+      machine_->sid().set_chip_mute(chip, true);
+      sink_->mute(chip, 0, true);
+    }
     for (uint8_t v = 0; v < 3; v++) {
       if (voice_mute_[c] & (1u << v)) {
         machine_->sid().set_voice_mute(chip, static_cast<uint8_t>(v + 1), true);
+        sink_->mute(chip, static_cast<uint8_t>(v + 1), true);
       }
     }
   }

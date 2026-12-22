@@ -123,6 +123,45 @@ class SessionSink
 
     /** @brief Clipped samples, 0 without synthesis */
     virtual uint64_t clipped(void) const { return 0; }
+
+    /**
+     * @brief File of following play, before prepare()
+     *
+     * @param bytes   file contents, valid during call
+     * @param len     length
+     * @param is_sid  PSID/RSID, else PRG or P00
+     */
+    virtual void set_file(const data_t * bytes, size_t len, bool is_sid)
+    {
+      (void)bytes; (void)len; (void)is_sid;
+    }
+
+    /**
+     * @brief Song starts from zero and is not paused, called with session lock held
+     *
+     * @param song       1 based, 0 for program without subtunes
+     * @param length_ms  0 to play until stopped
+     * @param more       session advances to following song at length_ms
+     */
+    virtual void song_started(uint16_t song, uint32_t length_ms, bool more)
+    {
+      (void)song; (void)length_ms; (void)more;
+    }
+
+    /** @brief Playback stopped or last song ended, output stays attached */
+    virtual void stopped(void) {}
+
+    /** @brief Session paused or resumed */
+    virtual void paused(bool paused) { (void)paused; }
+
+    /** @brief Mute of one voice or, with voice 0, whole chip, see Session::set_mute() */
+    virtual void mute(uint8_t chip, uint8_t voice, bool muted)
+    {
+      (void)chip; (void)voice; (void)muted;
+    }
+
+    /** @brief False when output cannot jump ahead in song */
+    virtual bool can_seek(void) const { return true; }
 };
 
 /** @brief Discards everything, unpaced or wall clock paced */
@@ -343,6 +382,7 @@ class Session
     void after_song_start(void);
     void apply_mutes(void);
     void finish_seek(void);
+    bool has_following_song(void) const;
     uint32_t song_length_ms(void) const;
     void fail(const char * message);
     void update_status(void);

@@ -434,6 +434,7 @@ endif()
 ### Playback session for interactive frontends (src/host/session.h), runs an engine thread (not in the browser build)
 if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/session.cpp)
+  list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/session_onboard.cpp)
   list(APPEND US_CORE_INCLUDE_DIRS ${CMAKE_CURRENT_LIST_DIR}/src/host)
 endif()
 
@@ -647,6 +648,7 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
     ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_usbsid.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/host/session_board.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/host/session_onboard_usb.cpp
     ${US_NETDEVICE_SOURCES}
     ${US_DRIVER_DIR}/USBSID.cpp
     ${US_DRIVER_DIR}/USBSID_Manager.cpp
@@ -822,7 +824,7 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
   enable_testing()
 
   set(US_TEST_NAMES bus ram cpu mmu cia vic sid player embedded prg keyboard web roms session)
-  list(APPEND US_TEST_NAMES netdevice asid onboard vdrive d64 drive1541)
+  list(APPEND US_TEST_NAMES netdevice asid onboard session_onboard vdrive d64 drive1541)
   ### Software audio and the scope tee, only with reSIDfp (test_scope_tee needs the usbsidsoft library below)
   if(US_HAVE_RESIDFP)
     list(APPEND US_TEST_NAMES scope_tee)
@@ -911,6 +913,9 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
     endif()
     target_link_libraries(test_scope_tee PRIVATE usbsidsoft)
     target_compile_definitions(test_scope_tee PRIVATE US_TEST_HAVE_SOFTSID=1)
+    ### Onboard sink behind the scope tee
+    target_link_libraries(test_session_onboard PRIVATE usbsidsoft)
+    target_compile_definitions(test_session_onboard PRIVATE US_TEST_HAVE_SOFTSID=1)
   endif()
 
   ### Aggregate runner with subcommands

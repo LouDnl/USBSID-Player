@@ -151,6 +151,21 @@ class ScopeTeeSink final : public SessionSink
     void detach(Machine & machine) override;
     uint64_t underruns(void) const override { return real_->underruns(); }
     uint64_t clipped(void) const override { return real_->clipped(); }
+    void set_file(const data_t * bytes, size_t len, bool is_sid) override
+    {
+      real_->set_file(bytes, len, is_sid);
+    }
+    void song_started(uint16_t song, uint32_t length_ms, bool more) override
+    {
+      real_->song_started(song, length_ms, more);
+    }
+    void stopped(void) override { real_->stopped(); }
+    void paused(bool paused) override { real_->paused(paused); }
+    void mute(uint8_t chip, uint8_t voice, bool muted) override
+    {
+      real_->mute(chip, voice, muted);
+    }
+    bool can_seek(void) const override { return real_->can_seek(); }
 
     /** @brief Record voice, FM and mix output for read_scope(), or stop, any thread */
     void set_scope(bool on) { want_.store(on); }

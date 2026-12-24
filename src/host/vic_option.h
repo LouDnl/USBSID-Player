@@ -3,7 +3,7 @@
  * command line playback, websites and for embedding on RP2040/RP2350.
  *
  * vic_option.h
- * Values of the --vic and --vsp-bug options, how a chip goes with -P and -N
+ * Values of the --vic, --vsp-bug and --palette options, how a chip goes with -P and -N
  *
  * This file is part of USBSID-Player (https://github.com/LouDnl/USBSID-Player)
  * File author: LouD
@@ -31,6 +31,7 @@
 
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 
 #include "vic_timing.h"
 
@@ -100,6 +101,21 @@ inline bool vsp_seed_parse(const char * text, uint32_t & seed)
   const unsigned long long value = strtoull(digits, &end, hex ? 16 : 10);
   if (end == digits || *end != '\0' || value > 0xffffffffull) return false;
   seed = static_cast<uint32_t>(value);
+  return true;
+}
+
+/**
+ * @brief Read the name of a palette
+ *
+ * @param text  what follows --palette
+ * @param chip  set to true for chip, false for pepto, untouched for an unknown name
+ * @return false for an unknown name
+ */
+inline bool palette_parse(const char * text, bool & chip)
+{
+  if (!strcmp(text, "chip")) chip = true;
+  else if (!strcmp(text, "pepto")) chip = false;
+  else return false;
   return true;
 }
 

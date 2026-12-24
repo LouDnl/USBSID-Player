@@ -27,6 +27,8 @@
 
 #include "screen_text.h"
 
+#include "vic_palette.h"
+
 #include <cstdio>
 #include <algorithm>
 #include <cstring>
@@ -48,6 +50,10 @@ const uint8_t kPalette[16][3] = {
   { 0x6f, 0x4f, 0x25 }, { 0x43, 0x39, 0x00 }, { 0x9a, 0x67, 0x59 }, { 0x44, 0x44, 0x44 },
   { 0x6c, 0x6c, 0x6c }, { 0x9a, 0xd2, 0x84 }, { 0x6c, 0x5e, 0xb5 }, { 0x95, 0x95, 0x95 },
 };
+
+/* Palette of a chip once c64_palette_chip() picked one */
+uint8_t chip_palette[16][3];
+const uint8_t (* palette)[3] = kPalette;
 
 const char * const kColorNames[16] = {
   "black", "white", "red", "cyan", "purple", "green", "blue", "yellow",
@@ -110,12 +116,12 @@ struct Ansi {
   {
     char buf[40];
     if (f != fg) {
-      snprintf(buf, sizeof(buf), "\x1b[38;2;%u;%u;%um", kPalette[f][0], kPalette[f][1], kPalette[f][2]);
+      snprintf(buf, sizeof(buf), "\x1b[38;2;%u;%u;%um", palette[f][0], palette[f][1], palette[f][2]);
       out += buf;
       fg = f;
     }
     if (b != bg) {
-      snprintf(buf, sizeof(buf), "\x1b[48;2;%u;%u;%um", kPalette[b][0], kPalette[b][1], kPalette[b][2]);
+      snprintf(buf, sizeof(buf), "\x1b[48;2;%u;%u;%um", palette[b][0], palette[b][1], palette[b][2]);
       out += buf;
       bg = b;
     }
@@ -166,7 +172,17 @@ const char * c64_color_name(uint8_t c)
 
 const uint8_t * c64_color_rgb(uint8_t c)
 {
-  return kPalette[c & 0x0f];
+  return palette[c & 0x0f];
+}
+
+void c64_palette_chip(VideoModel model)
+{
+  if (model == VideoModel::Count) {
+    palette = kPalette;
+    return;
+  }
+  vic_palette(vic_chip_luma(model), chip_palette);
+  palette = chip_palette;
 }
 
 std::string screen_grab(Machine & machine, bool ansi, bool ascii)

@@ -73,6 +73,7 @@
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
 #include <memory>
 #include "c64_view.h"
+#include "screen_text.h"
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY && US_HAVE_RTMIDI
 #include <memory>
@@ -766,6 +767,8 @@ int main(int argc, char ** argv)
   const char * expect_text = nullptr;       /* --expect TEXT */
   bool display_live = false;                /* --display */
   long display_fps = 0;                     /* --display-fps N, 0: default */
+  bool palette_given = false;               /* --palette NAME */
+  bool palette_chip = false;
 #if US_HAVE_RTMIDI
   const char * midi_in_spec = nullptr;      /* --midi-in PORT or list */
 #endif
@@ -848,6 +851,13 @@ int main(int argc, char ** argv)
       if (display_at < 1) { printf("--display-at needs frame number 1 or above\n"); return 2; }
     }
     else if (!strcmp(a, "--display-ansi")) display_ansi = true;
+    else if (!strcmp(a, "--palette") && i + 1 < argc) {
+      palette_given = true;
+      if (!palette_parse(argv[++i], palette_chip)) {
+        printf("--palette NAME is pepto or chip, not %s\n", argv[i]);
+        return 2;
+      }
+    }
     else if (!strcmp(a, "--display-ascii")) display_ascii = true;
     else if (!strcmp(a, "--display-pixels")) display_pixels = true;
     else if (!strncmp(a, "--display-pixels=", 17)) {
@@ -1043,6 +1053,11 @@ int main(int argc, char ** argv)
   }
   if (display_ascii && !display_live && !display_ansi) {
     printf("--display-ascii needs --display or --display-ansi\n");
+    return 2;
+  }
+  if (palette_given && !display_live && !display_ansi &&
+      !(display_dump_path != nullptr && display_dump_is_ppm(display_dump_path))) {
+    printf("--palette needs --display, --display-ansi or a .ppm --display-dump\n");
     return 2;
   }
   if (display_dump_path != nullptr || type_text != nullptr || expect_text != nullptr ||
@@ -1914,6 +1929,12 @@ int main(int argc, char ** argv)
   }
 
   const VicTiming & timing = machine.vic().timing();
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (palette_chip) {
+    c64_palette_chip(machine.video_model());
+    printf("  palette  : measured luma of %s\n", timing.name);
+  }
+#endif
 
   /* Synthesis was configured before the file was read, an NTSC tune moves the clock after parsing
    * reSIDfp derives its resampler from the clock, PAL 985248 vs NTSC 1022727 is 3.8% off

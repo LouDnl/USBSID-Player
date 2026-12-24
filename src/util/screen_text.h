@@ -45,12 +45,19 @@ namespace usbsid {
 const char * c64_color_name(uint8_t c);
 
 /**
- * @brief RGB of C64 color in the Pepto palette
+ * @brief RGB of C64 color, in the Pepto palette unless c64_palette_chip() picked another
  *
  * @param c  color, low nybble used
  * @return pointer to 3 bytes, red green blue
  */
 const uint8_t * c64_color_rgb(uint8_t c);
+
+/**
+ * @brief Take the palette of a VIC chip, from its measured luma levels
+ *
+ * @param model  chip, VideoModel::Count goes back to the Pepto palette
+ */
+void c64_palette_chip(VideoModel model);
 
 /**
  * @brief Grab 40x25 text screen
@@ -62,7 +69,7 @@ const uint8_t * c64_color_rgb(uint8_t c);
  * picks background from the code, multicolor text cells become shaded blocks
  *
  * @param machine  machine to read
- * @param ansi     true: 24-bit colors (Pepto palette) from color RAM and $d021,
+ * @param ansi     true: 24-bit colors (c64_color_rgb) from color RAM and $d021,
  *                 reverse video on bit 7, $d020 border frame of 2 columns and
  *                 1 row, reset ending every line
  *                 false: plain 40 column text, no frame, no escapes

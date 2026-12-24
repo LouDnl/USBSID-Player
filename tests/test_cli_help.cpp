@@ -125,7 +125,7 @@ void test_vic_option(void)
   US_CHECK(vic_chip_fits(VideoModel::Ntsc8562, VideoModel::Count), "any chip goes without -P and -N");
 }
 
-void test_vsp_seed(void)
+void test_vsp_and_palette(void)
 {
   const struct { const char * text; uint32_t seed; } good[] = {
     { "0", 0 }, { "1", 1 }, { "010", 10 }, { "4294967295", 0xffffffffu }, { "0x2A", 42 }, { "0XffffFFFF", 0xffffffffu },
@@ -136,7 +136,16 @@ void test_vsp_seed(void)
     seed = 7;
     US_CHECK(!vsp_seed_parse(bad, seed) && seed == 7, "'%s' is no seed", bad);
   }
+  bool chip = false;
+  US_CHECK(palette_parse("chip", chip) && chip, "chip palette");
+  US_CHECK(palette_parse("pepto", chip) && !chip, "Pepto palette");
+  US_CHECK(!palette_parse("Chip", chip) && !palette_parse("", chip) && !chip, "other names are none");
   US_CHECK(has(cli_help_text("player"), "--vsp-bug[=SEED]"), "player help has --vsp-bug");
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  US_CHECK(has(cli_help_text("display"), "--palette NAME"), "display help has --palette");
+#else
+  US_CHECK(!has(cli_help_text("all"), "--palette"), "no --palette without display");
+#endif
 }
 
 void test_alias(void)
@@ -176,7 +185,7 @@ int us_test_cli_help(void)
   test_default_view();
   test_options_repeat();
   test_vic_option();
-  test_vsp_seed();
+  test_vsp_and_palette();
   test_alias();
   test_all();
 

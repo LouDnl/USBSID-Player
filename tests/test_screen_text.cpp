@@ -26,12 +26,15 @@
  */
 
 #include <cstdio>
+#include <cstring>
+#include <set>
 #include <string>
 
 #include "machine.h"
 #include "screen_text.h"
 #include "test_common.h"
 #include "tests.h"
+#include "vic_palette.h"
 
 using namespace usbsid;
 
@@ -69,6 +72,32 @@ void test_color_names(void)
   US_CHECK_EQ_STR(c64_color_name(7), "yellow", "color 7");
   US_CHECK_EQ_STR(c64_color_name(14), "light blue", "color 14");
   US_CHECK_EQ_STR(c64_color_name(0x12), "red", "high nybble ignored");
+}
+
+void test_palettes(void)
+{
+  /* Pepto is the default, its formula gives equal bytes */
+  uint8_t rgb[16][3];
+  vic_palette(kLumaPepto, rgb);
+  for (int c = 0; c < 16; c++) US_CHECK(memcmp(rgb[c], c64_color_rgb(static_cast<uint8_t>(c)), 3) == 0, "Pepto color %d", c);
+
+  const auto levels = [](VideoModel model) {
+    const VicLuma & l = vic_chip_luma(model);
+    return std::set<int>(l.of, l.of + 16).size();
+  };
+  US_CHECK_EQ_U(levels(VideoModel::Pal6569R1), 5u, "6569R1 has 5 levels");
+  US_CHECK_EQ_U(levels(VideoModel::Ntsc6567R56A), 5u, "6567R56A has 5 levels");
+  for (const VideoModel model : { VideoModel::Pal6569, VideoModel::Pal6569R5, VideoModel::Ntsc6567R8, VideoModel::Pal8565,
+                                  VideoModel::Ntsc8562, VideoModel::PalN6572 }) {
+    US_CHECK_EQ_U(levels(model), 9u, "later chips have 9 levels");
+  }
+
+  c64_palette_chip(VideoModel::Pal6569R1);
+  US_CHECK(memcmp(c64_color_rgb(0), "\x00\x00\x00", 3) == 0 && memcmp(c64_color_rgb(1), "\xff\xff\xff", 3) == 0, "black and white stay");
+  US_CHECK(memcmp(c64_color_rgb(11), c64_color_rgb(12), 3) != 0, "greys differ");
+  US_CHECK(memcmp(c64_color_rgb(6), rgb[6], 3) != 0, "blue of 6569R1 is not Pepto blue");
+  c64_palette_chip(VideoModel::Count);
+  US_CHECK(memcmp(c64_color_rgb(6), rgb[6], 3) == 0, "back to Pepto");
 }
 
 void test_char_map_plain(void)
@@ -302,6 +331,7 @@ int us_test_screen_text(void)
   US_TEST_BEGIN("util/screen_text");
 
   test_color_names();
+  test_palettes();
   test_char_map_plain();
   test_reverse();
   test_lowercase();

@@ -127,6 +127,10 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
                     corrupt RAM at addresses ending in 7 or f. Off by
                     default. SEED picks the damage and repeats it,
                     default 1
+  --palette NAME    colors of --display, --display-ansi and a .ppm dump
+                    (C64_DISPLAY=1 builds): pepto (default, the same for
+                    every chip) or chip, from luma levels measured on the
+                    VIC chip in use
 
   hardware:
   -rr               read the SID back from the chip, not the mirror

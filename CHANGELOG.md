@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Add `--palette chip` to the command line player: colors from measured luma levels per VIC chip, Pepto stays default
 * Fix VIC multicolor sprites that halt at their pointer access on 8565 and 8562: held pixel pair takes a bit of the pointer
 * Add `--vsp-bug` to the command line player: a VSP may corrupt RAM at addresses ending in 7 or f, off by default
 * Add `--vic` to choose a VIC chip in the command line player: 6569, 6569r1, 6569r5, 8565, 6572, 6567, 6567r56a or 8562

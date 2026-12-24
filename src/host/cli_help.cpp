@@ -280,6 +280,11 @@ const Opt kOpts[] = {
     "under 320 columns. Key v cycles the mode. A --display-dump file ending in .ppm writes the "
     "picture as PPM",
     Gate::Display },
+  { "palette", "--palette NAME", nullptr,
+    "colors of --display, --display-ansi and a .ppm dump: pepto (default, the same for every chip) or "
+    "chip, from luma levels measured on the VIC chip in use, see --vic: 5 on 6569r1 and 6567r56a, 9 on "
+    "later ones. 8562 takes those of 8565, 6572 those of 6569",
+    Gate::Display },
   { "type", "--type TEXT", nullptr,
     "type TEXT into C64 after program start; \\n or \\r for RETURN, \\\\ for backslash", Gate::Display },
   { "expect", "--expect TEXT", nullptr,
@@ -339,7 +344,7 @@ const Section kSections[] = {
     { "output", "listmidi", "asid", "midiin", "help", nullptr }, nullptr },
   { "display", Gate::Display,
     { "display", "displayfps", "scope", "displaydump", "displayat", "displayansi", "displayascii",
-      "displaypixels", "type", "expect", "midiin", "pal", "ntsc", "vic", "vspbug", "nodevice",
+      "displaypixels", "palette", "type", "expect", "midiin", "pal", "ntsc", "vic", "vspbug", "nodevice",
       "seconds", "help", nullptr },
     "keys with --display: Tab toggles player keys and C64 keyboard, g text or picture screen, v "
     "picture mode, i info rows (off at start), o toggle scope, d next disk, Ctrl-C quits" },

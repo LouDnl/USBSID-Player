@@ -79,7 +79,7 @@ void vic_line_capture(Machine & machine, bool on);
 std::vector<uint8_t> vic_render(Machine & machine);
 
 /**
- * @brief Encode a frame as binary PPM (P6, 24-bit RGB, Pepto palette)
+ * @brief Encode a frame as binary PPM (P6, 24-bit RGB from c64_color_rgb())
  *
  * @param frame  color indices from vic_render()
  * @return file bytes

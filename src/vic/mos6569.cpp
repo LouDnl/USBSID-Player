@@ -138,6 +138,9 @@ void Mos6569::reset(void)
   ctrl1_before_ = regs_[kRegControl1];
   ctrl1_ticks_ = ticks_;
 #endif
+#if US_VIC_VSP
+  vsp_.restart();
+#endif
 
   bus_.set_irq(IrqSource::Vic, false);
   bus_.set_ba(true);
@@ -692,6 +695,13 @@ void Mos6569::io_write(addr_t addr, data_t value)
       } else if (raster_ == kFirstDisplayLine + 1 && cycle_ == 1 && (value & 0x10) != 0) {
         den_seen_ = true;
       }
+#if US_VIC_VSP
+      if (US_UNLIKELY(vsp_.enabled()) && !badline_) {
+        /* cycle_ is one access past this write, a rising bad line took row state there */
+        check_badline();
+        if (badline_ && row_.idle_access()) vsp_.trigger();
+      }
+#endif
       check_badline();
       update_ba();
       break;

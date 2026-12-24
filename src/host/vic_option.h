@@ -3,7 +3,7 @@
  * command line playback, websites and for embedding on RP2040/RP2350.
  *
  * vic_option.h
- * Chip names of the --vic option and how it goes with -P and -N
+ * Values of the --vic and --vsp-bug options, how a chip goes with -P and -N
  *
  * This file is part of USBSID-Player (https://github.com/LouDnl/USBSID-Player)
  * File author: LouD
@@ -30,6 +30,7 @@
 #define _US_HOST_VIC_OPTION_H_
 
 #include <cctype>
+#include <cstdlib>
 
 #include "vic_timing.h"
 
@@ -81,6 +82,25 @@ inline bool vic_chip_parse(const char * text, VideoModel & model)
 inline bool vic_chip_fits(VideoModel chip, VideoModel wanted)
 {
   return wanted == VideoModel::Count || vic_is_pal(chip) == vic_is_pal(wanted);
+}
+
+/**
+ * @brief Read the seed of --vsp-bug, decimal or 0x and hex digits
+ *
+ * @param text  what follows the =
+ * @param seed  set to that number, untouched when it is none
+ * @return false for anything but a number of 32 bits
+ */
+inline bool vsp_seed_parse(const char * text, uint32_t & seed)
+{
+  const bool hex = text[0] == '0' && (text[1] == 'x' || text[1] == 'X');
+  const char * digits = hex ? text + 2 : text;
+  if (!isxdigit(static_cast<unsigned char>(*digits))) return false;
+  char * end = nullptr;
+  const unsigned long long value = strtoull(digits, &end, hex ? 16 : 10);
+  if (end == digits || *end != '\0' || value > 0xffffffffull) return false;
+  seed = static_cast<uint32_t>(value);
+  return true;
 }
 
 } /* namespace usbsid */

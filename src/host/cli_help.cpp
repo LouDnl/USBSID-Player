@@ -102,6 +102,10 @@ const Opt kOpts[] = {
     "6567r56a or 8562. Forces its video standard like -P or -N, refused with the other one. A SID "
     "file that asks for another standard plays on its default chip",
     Gate::Always },
+  { "vspbug", "--vsp-bug[=SEED]", nullptr,
+    "play on a C64 with the VSP bug: a VSP (DMA delay) may corrupt RAM at addresses ending in 7 or f. "
+    "Off by default. SEED picks the damage and repeats it, default 1",
+    Gate::Always },
   { "noroms", "--no-roms", nullptr,
     "run on the stub KERNAL, without BASIC and character ROM, the way a build without ROMs does",
     Gate::Always },
@@ -309,9 +313,9 @@ struct Section {
 
 const Section kSections[] = {
   { "player", Gate::Always,
-    { "song", "single", "seconds", "info", "nodevice", "pal", "ntsc", "vic", "noroms", "sidcount", "selectsids",
-      "songlengths", "nosonglengths", "mute", "solo", "mutesolo", "scope", "type", "expect", "help",
-      nullptr },
+    { "song", "single", "seconds", "info", "nodevice", "pal", "ntsc", "vic", "vspbug", "noroms", "sidcount",
+      "selectsids", "songlengths", "nosonglengths", "mute", "solo", "mutesolo", "scope", "type", "expect",
+      "help", nullptr },
     nullptr },
   { "output", Gate::Always,
     { "output", "wav", "nodevice", "seconds", "detach", "boardcmd", "help", nullptr }, nullptr },
@@ -335,13 +339,13 @@ const Section kSections[] = {
     { "output", "listmidi", "asid", "midiin", "help", nullptr }, nullptr },
   { "display", Gate::Display,
     { "display", "displayfps", "scope", "displaydump", "displayat", "displayansi", "displayascii",
-      "displaypixels", "type", "expect", "midiin", "pal", "ntsc", "vic", "nodevice", "seconds", "help",
-      nullptr },
+      "displaypixels", "type", "expect", "midiin", "pal", "ntsc", "vic", "vspbug", "nodevice",
+      "seconds", "help", nullptr },
     "keys with --display: Tab toggles player keys and C64 keyboard, g text or picture screen, v "
     "picture mode, i info rows (off at start), o toggle scope, d next disk, Ctrl-C quits" },
   { "disk", Gate::Always,
-    { "disk", "d64file", "drive1541", "driverom", "type", "expect", "display", "pal", "ntsc", "vic", "help",
-      nullptr },
+    { "disk", "d64file", "drive1541", "driverom", "type", "expect", "display", "pal", "ntsc", "vic", "vspbug",
+      "help", nullptr },
     nullptr },
   { "debug", Gate::Always,
     { "trace", "log-srw", "log-sid", "log-cia", "log-vic", "log-lrw", "log-llrw", "log-pla", "log-ins",

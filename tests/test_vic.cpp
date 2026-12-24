@@ -1184,6 +1184,62 @@ void setup_crunch(Machine & m)
   m.cpu().pc(0x0340);
 }
 
+#if US_VIC_VSP
+/* A bad line that rises in an idle graphics access disturbs RAM, only with the option on */
+int test_vsp_bug(void)
+{
+  const auto triggers = [](bool on, uint16_t line, uint16_t cycle, data_t before, data_t after) {
+    Machine m;
+    setup_bus(m);
+    goto_cycle(m, 200, 1);
+    if (on) m.vic().set_vsp_bug(&m.ram(), 1);
+    goto_cycle(m, line, static_cast<uint16_t>(cycle - 1));
+    m.vic().io_write(0x11, before);
+    goto_cycle(m, line, cycle);
+    m.vic().io_write(0x11, after);
+    return m.vic().vsp_bug().counts().triggers;
+  };
+  US_CHECK_EQ_U(triggers(true, 48, 20, 0x1b, 0x1b), 0u, "write that makes no bad line");
+  US_CHECK_EQ_U(triggers(true, 48, 20, 0x1b, 0x18), 1u, "DMA delay in an idle line");
+  US_CHECK_EQ_U(triggers(false, 48, 20, 0x1b, 0x18), 0u, "not without the option");
+  US_CHECK_EQ_U(triggers(true, 48, 8, 0x1b, 0x18), 0u, "bad line before the graphics accesses");
+  US_CHECK_EQ_U(triggers(true, 48, 58, 0x1b, 0x18), 0u, "bad line behind them");
+  US_CHECK_EQ_U(triggers(true, 53, 20, 0x1b, 0x1d), 0u, "bad line in a displayed row");
+
+  /* Damage: addresses ending in 7 or f, bits of the same page, one seed gives one result */
+  const auto damage = [](uint32_t seed, unsigned & bytes) {
+    Machine m;
+    for (unsigned a = 0; a < 0x10000; a++) m.ram().dma_write(static_cast<addr_t>(a), static_cast<data_t>((a >> 8) & 0xf0));
+    for (unsigned a = 7; a < 0x10000; a += 16) m.ram().dma_write(static_cast<addr_t>(a), static_cast<data_t>(((a >> 8) & 0xf0) | 5));
+    std::vector<data_t> before(0x10000), after(0x10000);
+    for (unsigned a = 0; a < 0x10000; a++) before[a] = m.ram().dma_read(static_cast<addr_t>(a));
+    VicVspBug bug;
+    bug.enable(&m.ram(), seed);
+    for (int i = 0; i < 2000; i++) bug.trigger();
+    bytes = bug.counts().bytes;
+    unsigned changed = 0, elsewhere = 0, foreign = 0;
+    for (unsigned a = 0; a < 0x10000; a++) {
+      after[a] = m.ram().dma_read(static_cast<addr_t>(a));
+      if (after[a] == before[a]) continue;
+      changed++;
+      if ((a & 7) != 7) elsewhere++;
+      if (((after[a] ^ before[a]) & ~5u) != 0) foreign++;
+    }
+    US_CHECK(changed > 0, "seed %u changes RAM", seed);
+    US_CHECK_EQ_U(elsewhere, 0u, "only addresses ending in 7 or f");
+    US_CHECK_EQ_U(foreign, 0u, "bits come from the same page");
+    US_CHECK_EQ_U(bug.counts().triggers, 2000u, "all triggers counted");
+    US_CHECK(bug.counts().hits > 60 && bug.counts().hits < 200, "%u of 2000 hit", bug.counts().hits);
+    return after;
+  };
+  unsigned bytes[3] = {};
+  const std::vector<data_t> one = damage(1, bytes[0]), again = damage(1, bytes[1]), two = damage(2, bytes[2]);
+  US_CHECK(one == again && bytes[0] == bytes[1], "a seed repeats its damage");
+  US_CHECK(one != two, "another seed gives other damage");
+  return 0;
+}
+#endif
+
 int test_skipping_matches_stepping(void)
 {
   /* No sprites: four cycles of a 63 cycle line do anything */
@@ -1226,6 +1282,9 @@ int us_test_vic(void)
   test_kernal_boot_with_vic();
   test_cpu_cycles_per_frame();
   test_acid800_timing();
+#if US_VIC_VSP
+  test_vsp_bug();
+#endif
   test_skipping_matches_stepping();
 
   US_TEST_END("vic/mos6569");

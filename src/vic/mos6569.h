@@ -44,6 +44,7 @@
 #include "types.h"
 #include "vic_timing.h"
 #include "vic_fetch.h"
+#include "vic_vsp.h"
 #include "vic_lines.h"
 
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
@@ -123,6 +124,12 @@ class Mos6569 final : public ClockedDevice, public IoDevice
 #if US_VIC_ROW
     /** @brief Memory the matrix line is read from, for bus_byte() */
     void attach_mmu(const Mmu * mmu) { mmu_ = mmu; }
+#endif
+
+#if US_VIC_VSP
+    /** @brief Corrupt RAM on VSP like a C64 with the VSP bug, nullptr for a stable one (default) */
+    void set_vsp_bug(Ram * ram, uint32_t seed) { vsp_.enable(ram, seed); }
+    const VicVspBug & vsp_bug(void) const { return vsp_; }
 #endif
 
     /* Register state */
@@ -228,6 +235,9 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     data_t ctrl1_before_ = 0;  /* $d011 before its last write */
     cycle_t ctrl1_ticks_ = 0;  /* Tick of that write */
     void follow_row(uint16_t end) { row_.follow(end, badline_, ba_fell_, regs_[kRegMemPtr], mmu_); }
+#endif
+#if US_VIC_VSP
+    VicVspBug vsp_;
 #endif
 
     uint8_t sprite_match_ = 0; /* Enabled sprites whose Y is the current line */

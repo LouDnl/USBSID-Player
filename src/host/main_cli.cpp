@@ -713,6 +713,8 @@ int main(int argc, char ** argv)
   bool use_songlengths = true;
   VideoModel forced_model = VideoModel::Count; /* means "not forced" */
   const char * vic_name = nullptr;             /* --vic MODEL, nullptr: standard chip */
+  bool vsp_bug = false;                        /* --vsp-bug[=SEED] */
+  uint32_t vsp_seed = 1;
 
   /* Output mode, usbsid is tried first and falls back to audio with no board */
   OutputMode output = OutputMode::USBSID;
@@ -790,6 +792,14 @@ int main(int argc, char ** argv)
     else if (!strcmp(a, "-P") || !strcmp(a, "--pal")) forced_model = VideoModel::Pal6569;
     else if (!strcmp(a, "-N") || !strcmp(a, "--ntsc")) forced_model = VideoModel::Ntsc6567R8;
     else if (!strcmp(a, "--vic") && i + 1 < argc) vic_name = argv[++i];
+    else if (!strcmp(a, "--vsp-bug")) vsp_bug = true;
+    else if (!strncmp(a, "--vsp-bug=", 10)) {
+      vsp_bug = true;
+      if (!vsp_seed_parse(a + 10, vsp_seed)) {
+        printf("--vsp-bug SEED is a number from 0 to 4294967295, not %s\n", a + 10);
+        return 2;
+      }
+    }
     else if (!strcmp(a, "-1") || !strcmp(a, "--single")) single = true;
     else if ((!strcmp(a, "-s") || !strcmp(a, "--song")) && i + 1 < argc)
       song = static_cast<uint16_t>(atoi(argv[++i]));
@@ -1226,6 +1236,7 @@ int main(int argc, char ** argv)
     else if (select_sids_spec != nullptr) refused = "-ss";
     else if (force_address) refused = "-fa";
     else if (vic_name != nullptr) refused = "--vic";
+    else if (vsp_bug) refused = "--vsp-bug";
     else if (wav_path != nullptr) refused = "-w";
     if (refused != nullptr) {
       printf("%s cannot be used with --output=onboard\n", refused);
@@ -1840,6 +1851,10 @@ int main(int argc, char ** argv)
 
   Player player(machine);
   player.keep_video_model(forced_model != VideoModel::Count);
+  if (vsp_bug) {
+    machine.vic().set_vsp_bug(&machine.ram(), vsp_seed);
+    printf("  vsp bug  : on, seed %u\n", static_cast<unsigned>(vsp_seed));
+  }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   /* Raster line capture sets sprite collisions and records the picture, display keys never
    * switch it. Programs: always. Tunes: only for --display or a .ppm dump, capture costs
@@ -2845,6 +2860,11 @@ int main(int argc, char ** argv)
   }
   printf("\n  stopped after %llu frames\n",
          static_cast<unsigned long long>(frame));
+  if (vsp_bug) {
+    const VicVspBug::Counts & vsp = machine.vic().vsp_bug().counts();
+    printf("  vsp bug  : %u VSPs, %u of them hit RAM, %u bytes changed\n", static_cast<unsigned>(vsp.triggers),
+           static_cast<unsigned>(vsp.hits), static_cast<unsigned>(vsp.bytes));
+  }
 
   /* Chips are summed without headroom, N chips can reach N times full scale and clip
    * Underrun is silence from an emulation that did not keep up */

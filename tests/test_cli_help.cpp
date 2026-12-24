@@ -125,6 +125,20 @@ void test_vic_option(void)
   US_CHECK(vic_chip_fits(VideoModel::Ntsc8562, VideoModel::Count), "any chip goes without -P and -N");
 }
 
+void test_vsp_seed(void)
+{
+  const struct { const char * text; uint32_t seed; } good[] = {
+    { "0", 0 }, { "1", 1 }, { "010", 10 }, { "4294967295", 0xffffffffu }, { "0x2A", 42 }, { "0XffffFFFF", 0xffffffffu },
+  };
+  uint32_t seed = 7;
+  for (const auto & g : good) US_CHECK(vsp_seed_parse(g.text, seed) && seed == g.seed, "%s is a seed", g.text);
+  for (const char * bad : { "", " 1", "-1", "+1", "1 ", "12x", "ff", "0x", "0x-1", "4294967296", "0x100000000", "99999999999999999999" }) {
+    seed = 7;
+    US_CHECK(!vsp_seed_parse(bad, seed) && seed == 7, "'%s' is no seed", bad);
+  }
+  US_CHECK(has(cli_help_text("player"), "--vsp-bug[=SEED]"), "player help has --vsp-bug");
+}
+
 void test_alias(void)
 {
   if (cli_help_resolve("midi").empty()) return;  /* build without midi */
@@ -162,6 +176,7 @@ int us_test_cli_help(void)
   test_default_view();
   test_options_repeat();
   test_vic_option();
+  test_vsp_seed();
   test_alias();
   test_all();
 

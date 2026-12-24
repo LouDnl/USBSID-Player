@@ -175,6 +175,9 @@ class VicRow
       }
     }
 
+    /** @brief Cycle follow() stopped at is an idle access in the graphics columns */
+    bool idle_access(void) const { return !display_ && cycle_ >= kFirstG && cycle_ <= kLastG; }
+
     /**
      * @brief Byte read in the first clock phase of a cycle follow() stopped at
      *

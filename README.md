@@ -123,6 +123,10 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
                     or 8562. Forces its video standard like -P or -N,
                     refused with the other one. A SID file that asks for
                     another standard plays on its default chip
+  --vsp-bug[=SEED]  play on a C64 with the VSP bug: a VSP (DMA delay) may
+                    corrupt RAM at addresses ending in 7 or f. Off by
+                    default. SEED picks the damage and repeats it,
+                    default 1
 
   hardware:
   -rr               read the SID back from the chip, not the mirror

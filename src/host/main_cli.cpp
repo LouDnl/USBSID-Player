@@ -1814,6 +1814,14 @@ int main(int argc, char ** argv)
 
   Player player(machine);
   player.keep_video_model(forced_model != VideoModel::Count);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  /* Raster line capture sets sprite collisions and records the picture, display keys never
+   * switch it. Programs: always. Tunes: only for --display or a .ppm dump, capture costs
+   * several times their emulation */
+  if (!is_sid || display_live ||
+      (display_dump_path != nullptr && display_dump_is_ppm(display_dump_path)))
+    vic_line_capture(machine, true);
+#endif
   if (is_sid) {
     if (!player.load_sid(bytes.data(), bytes.size(), song)) {
       printf("cannot load the tune\n");
@@ -1835,6 +1843,9 @@ int main(int argc, char ** argv)
     /* A BASIC RSID is a program after load_sid, started by RUN. Ask the player */
     if (player.is_prg()) {
       printf("  start    : RUN, this is an RSID holding a BASIC program\n");
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+      vic_line_capture(machine, true); /* a program, see above */
+#endif
       if (!player.init_prg()) {
         printf("cannot start the program\n");
         return 1;
@@ -2350,8 +2361,6 @@ int main(int argc, char ** argv)
     machine.ram().dma_write(0x00ba, 8);
   }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-  /* A .ppm dump draws from recorded raster lines, they need a finished frame first */
-  if (display_dump_path != nullptr && display_dump_is_ppm(display_dump_path)) vic_line_capture(machine, true);
   if (display_live) {
     /* Load and prints since pacer.start() do not count as late */
     if (display_pace) pacer.rebase(frame);

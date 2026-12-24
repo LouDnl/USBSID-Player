@@ -31,12 +31,18 @@
 #include <string>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 #include "c64_view.h"
 #include "machine_harness.h"
 #include "player.h"
 #include "sid_backend.h"
 #include "test_common.h"
 #include "tests.h"
+#include "vic_render.h"
 
 using namespace usbsid;
 using namespace us_test;
@@ -486,6 +492,83 @@ void test_basic_expect_and_type(void)
 }
 #endif
 
+#if !defined(_WIN32)
+/* Run call with stdout on /dev/null, keeps escape codes of view out of test output */
+template <typename F> void quiet(F call)
+{
+  fflush(stdout);
+  const int keep = dup(STDOUT_FILENO);
+  const int null = open("/dev/null", O_WRONLY);
+  dup2(null, STDOUT_FILENO);
+  call();
+  dup2(keep, STDOUT_FILENO);
+  close(null);
+  close(keep);
+}
+
+void vic_frames(Machine & m, unsigned count)
+{
+  const uint64_t end = m.vic().frames() + count;
+  while (m.vic().frames() < end) m.vic().tick();
+}
+
+/* Read collision registers, expect both collisions and IRQ, acknowledge */
+void check_collisions(Machine & m, const char * when)
+{
+  US_CHECK((m.vic().irq_flags() & 0x06) == 0x06, "%s: collision IRQ flags", when);
+  US_CHECK(m.bus().irq_asserted(), "%s: IRQ line", when);
+  US_CHECK(m.vic().io_read(0x1e) == 3, "%s: $d01e", when);
+  US_CHECK(m.vic().io_read(0x1f) == 1, "%s: $d01f", when);
+  m.vic().io_write(0x19, 0x0f);
+}
+
+/* View only reads: text screen, g and v leave capture and collisions alone */
+void test_view_keeps_collisions(void)
+{
+  Machine m;
+  for (addr_t a = 0x0400; a < 0x0800; a++) m.ram().dma_write(a, 0);
+  for (addr_t a = 0x2000; a < 0x4000; a++) m.ram().dma_write(a, 0);
+  /* Glyph 1 top left, sprites 0 and 1 over it and over each other */
+  m.ram().dma_write(0x0400, 1);
+  for (addr_t a = 0x2008; a < 0x2010; a++) m.ram().dma_write(a, 0xff);
+  for (addr_t a = 0x3000; a < 0x3080; a++) m.ram().dma_write(a, 0xff);
+  m.ram().dma_write(0x07f8, 0xc0);
+  m.ram().dma_write(0x07f9, 0xc1);
+  const uint8_t regs[][2] = {
+    { 0x11, 0x1b }, { 0x16, 0xc8 }, { 0x18, 0x18 }, { 0x00, 24 }, { 0x01, 50 }, { 0x02, 40 },
+    { 0x03, 55 }, { 0x27, 7 }, { 0x28, 7 }, { 0x1a, 0x06 }, { 0x15, 0x03 },
+  };
+  for (const auto & r : regs) m.vic().io_write(r[0], r[1]);
+  vic_line_capture(m, true); /* as main does before the program runs */
+
+  LiveView view;
+  const ViewInfo info{};
+  quiet([&]() { view.open(); view.draw(m, info); });
+  US_CHECK(view.active(), "view opens");
+  vic_frames(m, 3);
+  check_collisions(m, "text screen");
+
+  for (int round = 0; round < 2; round++) {
+    const bool picture = view.toggle_pixels();
+    view.cycle_pixel_mode();
+    quiet([&]() { view.draw(m, info); });
+    US_CHECK(m.vic().line_capture(), "capture stays on");
+    vic_frames(m, 1);
+    check_collisions(m, picture ? "picture" : "text again");
+  }
+
+  /* Picture is there as soon as g shows it again */
+  view.toggle_pixels();
+  quiet([&]() { view.draw(m, info); });
+  const std::vector<uint8_t> frame = vic_render(m);
+  US_CHECK(m.vic().line_frame() != nullptr, "a captured frame exists");
+  bool sprite = false;
+  for (uint8_t c : frame) sprite = sprite || (c == 7);
+  US_CHECK(sprite, "sprite in the picture");
+  quiet([&]() { view.close(); });
+}
+#endif
+
 } /* namespace */
 
 int us_test_c64_view(void)
@@ -502,6 +585,9 @@ int us_test_c64_view(void)
   test_picture_width();
   test_key_decoder();
   test_key_backlog();
+#if !defined(_WIN32)
+  test_view_keeps_collisions();
+#endif
 #if US_EMBED_ROMS
   test_basic_expect_and_type();
 #else

@@ -518,11 +518,6 @@ bool LiveView::draw(Machine & machine, const ViewInfo & info)
   unsigned screen_cols = kScreenViewCols;
   bool pixels = false;
   int width = 0;
-  /* Raster lines are recorded only while a picture shows: FLI, splits, multiplexed sprites */
-  if (pixels_ != capture_on_) {
-    vic_line_capture(machine, pixels_);
-    capture_on_ = pixels_;
-  }
   const PixelMode mode = resolve_pixel_mode(pixel_mode_, cols);
   const int min_width = picture_min_cols(mode);
   if (pixels_) {

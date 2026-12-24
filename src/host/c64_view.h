@@ -461,7 +461,6 @@ class LiveView
     bool pixels_ = false;
     PixelMode pixel_mode_ = PixelMode::Auto;
     bool kitty_shown_ = false; /* image 1 is on screen */
-    bool capture_on_ = false;  /* VIC records raster lines for the picture */
     bool logo_forced_ = false;
     std::vector<std::string> logo_info_;
     const ScopeSet * scope_ = nullptr;

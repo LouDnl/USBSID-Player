@@ -603,7 +603,7 @@ data_t Mos6569::io_read(addr_t addr)
       const data_t value = regs_[r];
       regs_[r] = 0;
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-      if (US_UNLIKELY(lines_ != nullptr)) lines_->note_bus(value);
+      if (US_UNLIKELY(lines_ != nullptr)) lines_->note_clear(value, r == kRegSprSprCol);
 #endif
       return value;
     }

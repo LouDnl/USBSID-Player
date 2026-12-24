@@ -1059,6 +1059,127 @@ void test_sprite_rows(void)
   }
 }
 
+/* Colors of line 105 from frame column 104 on, one hex digit per pixel
+ * Sprite 0 in color 7, $d025 2 and $d026 3, every byte holds the pattern, first pixel in column 108 at X 100 */
+std::string split_row(uint8_t pattern, const std::vector<Wr> & start, std::vector<Wr> writes, int n, bool solid = false)
+{
+  Machine m;
+  setup(m);
+  for (int i = 0; i < 63; i++) m.ram().dma_write(static_cast<addr_t>(0x3000 + i), pattern);
+  for (int i = 0; solid && i < 40; i++) {
+    m.ram().dma_write(static_cast<addr_t>(0x0400 + 6 * 40 + i), 1);
+    m.ram().write_color(static_cast<addr_t>(6 * 40 + i), 5);
+  }
+  for (int i = 0; i < 8; i++) m.ram().dma_write(static_cast<addr_t>(0x2008 + i), 0xff);
+  sprite_on(m, 0, 100, 100);
+  m.vic().io_write(0x27, 7);
+  m.vic().io_write(0x25, 2);
+  m.vic().io_write(0x26, 3);
+  for (const Wr & w : start) m.vic().io_write(w.reg, w.value);
+  vic_line_capture(m, true);
+  /* Back to the start values one line below */
+  const size_t splits = writes.size();
+  for (size_t i = 0; i < splits; i++) writes.push_back({ 106, 60, writes[i].reg, m.vic().peek(writes[i].reg) });
+  play(m, 3, writes);
+  const std::vector<uint8_t> f = vic_render(m);
+  std::string row;
+  for (int x = 104; x < 104 + n; x++) row += "0123456789abcdef"[fpx(f, x, 105) & 15];
+  return row;
+}
+
+void check_row(const std::string & got, const std::string & want, const char * what)
+{
+  if (got != want) printf("  %s\n    got  %s\n    want %s\n", what, got.c_str(), want.c_str());
+  US_CHECK(got == want, "row with a register split");
+}
+
+/* A write at cycle 29 meets the sprite in columns 120-127 */
+void test_sprite_splits(void)
+{
+  const std::string gap = "6666";
+  const auto rep = [](const char * part, int n) { std::string r; while (n-- > 0) r += part; return r; };
+
+  /* Colors: from pixel 1 */
+  check_row(split_row(0xff, {}, { { 105, 29, 0x27, 5 } }, 32), gap + rep("7", 13) + rep("5", 11) + gap, "split of $d027");
+  check_row(split_row(0x55, { { 0, 0, 0x1c, 1 } }, { { 105, 29, 0x25, 5 } }, 32), gap + rep("2", 13) + rep("5", 11) + gap,
+            "split of $d025");
+  check_row(split_row(0xff, { { 0, 0, 0x1c, 1 } }, { { 105, 29, 0x26, 5 } }, 32), gap + rep("3", 13) + rep("5", 11) + gap,
+            "split of $d026");
+
+  /* Priority: from pixel 6 */
+  check_row(split_row(0xff, {}, { { 105, 29, 0x1b, 1 } }, 32, true), "5555" + rep("7", 18) + rep("5", 10),
+            "sprite goes behind graphics");
+  check_row(split_row(0xff, { { 0, 0, 0x1b, 1 } }, { { 105, 29, 0x1b, 0 } }, 32, true), rep("5", 22) + rep("7", 6) + "5555",
+            "sprite comes to the front");
+
+  /* X expansion: from pixel 6, the flip-flop carries on */
+  check_row(split_row(0xaa, {}, { { 105, 29, 0x1d, 1 } }, 38), gap + rep("76", 9) + rep("7766", 3) + gap, "narrow to wide");
+  check_row(split_row(0xaa, { { 0, 0, 0x1d, 1 } }, { { 105, 29, 0x1d, 0 } }, 41), gap + rep("7766", 4) + "776" + rep("76", 7) + gap,
+            "wide to narrow");
+  check_row(split_row(0xaa, { { 0, 0, 0x1d, 1 }, { 0, 0, 0x00, 101 } }, { { 105, 29, 0x1d, 0 } }, 42),
+            "6" + gap + rep("7766", 4) + "776" + rep("76", 7) + gap, "wide to narrow in the second half of a step");
+
+  /* Multicolor: from pixel 7, the change clears the flip-flop and the pair after it starts one pixel later */
+  check_row(split_row(0xff, {}, { { 105, 29, 0x1c, 1 } }, 32), gap + rep("7", 20) + rep("3", 4) + gap, "hires to multicolor");
+  check_row(split_row(0x1b, { { 0, 0, 0x1c, 1 } }, { { 105, 29, 0x1c, 0 } }, 32), gap + rep("66227733", 2) + "662" + "77677" + gap,
+            "multicolor to hires");
+
+  /* X position: the compare sees a write one cycle later, a sprite in flight runs on */
+  check_row(split_row(0xff, { { 0, 0, 0x00, 200 } }, { { 105, 26, 0x00, 100 } }, 32), gap + rep("7", 24) + gap, "X in time");
+  check_row(split_row(0xff, { { 0, 0, 0x00, 200 } }, { { 105, 27, 0x00, 100 } }, 32), rep("6", 32), "X one cycle late");
+  check_row(split_row(0xff, {}, { { 105, 29, 0x00, 150 } }, 80), gap + rep("7", 24) + rep("6", 52),
+            "X moved ahead: register is empty at the second match");
+  check_row(split_row(0xff, { { 0, 0, 0x1d, 1 } }, { { 105, 29, 0x00, 116 } }, 56), gap + rep("7", 48) + gap,
+            "second match inside the sprite does nothing");
+
+  /* Second match behind the own accesses shows the row of the line below, that line stays empty */
+  std::vector<int> all;
+  for (int i = 0; i < 63; i++) all.push_back(i);
+  const std::vector<uint8_t> f = sprite_frame(0, 100, all, { { 105, 40, 0x00, 0x70 }, { 105, 40, 0x10, 1 },
+                                                             { 106, 10, 0x00, 100 }, { 106, 10, 0x10, 0 } });
+  US_CHECK_EQ_U(fpx(f, 110, 105), 7u, "first match draws");
+  US_CHECK_EQ_U(fpx(f, 380, 105), 7u, "second match on the same line draws");
+  US_CHECK_EQ_U(fpx(f, 110, 106), 6u, "row is used up on the line below");
+  US_CHECK_EQ_U(fpx(f, 110, 107), 7u, "and back after it");
+}
+
+void test_split_collisions(void)
+{
+  /* Widened in flight, sprite 0 reaches sprite 1 */
+  for (int wide = 0; wide <= 1; wide++) {
+    Machine m;
+    setup(m);
+    for (int i = 0; i < 128; i++) m.ram().dma_write(static_cast<addr_t>(0x3000 + i), 0xff);
+    sprite_on(m, 0, 100, 100);
+    sprite_on(m, 1, 128, 100);
+    vic_line_capture(m, true);
+    play(m, 3, { { 105, 29, 0x1d, static_cast<uint8_t>(wide) }, { 106, 10, 0x1d, 0 } });
+    US_CHECK_EQ_U(m.vic().io_read(0x1e), wide ? 3u : 0u, "collision follows a split of $d01d");
+  }
+
+  /* A read holds the register clear for 12 pixels: one dot at X 99 or 100, columns 107 and 108 */
+  for (int reg = 0x1e; reg <= 0x1f; reg++) {
+    for (int x = 99; x <= 100; x++) {
+      for (int cycle = 25; cycle <= 27; cycle++) {
+        Machine m;
+        setup(m);
+        for (int i = 0; i < 128; i++) m.ram().dma_write(static_cast<addr_t>(0x3000 + i), (i & 63) == 12 ? 0x80 : 0);
+        for (int i = 0; i < 8; i++) m.ram().dma_write(static_cast<addr_t>(0x2008 + i), 0xff);
+        for (int i = 0; i < 40; i++) m.ram().dma_write(static_cast<addr_t>(0x0400 + 6 * 40 + i), 1);
+        sprite_on(m, 0, x, 100);
+        sprite_on(m, 1, x, 100);
+        vic_line_capture(m, true);
+        play(m, 3, {});
+        run_to(m, 105, cycle);
+        m.vic().io_read(static_cast<uint8_t>(reg));
+        run_to(m, 105, 40);
+        const bool lost = cycle == 27 || (cycle == 26 && x == 99);
+        US_CHECK_EQ_U(m.vic().io_read(static_cast<uint8_t>(reg)), lost ? 0u : 3u, "hit after a read of the register");
+      }
+    }
+  }
+}
+
 void test_collisions(void)
 {
   Machine m;
@@ -1178,6 +1299,8 @@ int us_test_vic_render(void)
   test_den_edges();
   test_sprites_lines();
   test_sprite_rows();
+  test_sprite_splits();
+  test_split_collisions();
   test_collisions();
   test_dump_env();
 

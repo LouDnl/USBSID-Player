@@ -124,6 +124,13 @@ class VicLines
     void note_bus(uint8_t value) { bus_ = value; }
     void note_write(uint8_t value) { bus_ = value; written_ = true; }
 
+    /** @brief Read of a collision register: it stays clear for one and a half cycles, hits in there are lost */
+    void note_clear(uint8_t value, bool sprite_sprite)
+    {
+      bus_ = value;
+      lost_[sprite_sprite ? 0 : 1] = 12;
+    }
+
     /**
      * @brief One cycle of the current line: memory accesses, border flip-flops and 8 pixels
      *
@@ -190,6 +197,7 @@ class VicLines
         seq_.set_mode(d011, regs[0x16]);
       }
       const VicCollisions hits = draw_sprites(t, c, slot - 1, regs, sprites);
+      for (uint8_t & lost : lost_) lost = static_cast<uint8_t>(lost > 8 ? lost - 8 : 0);
       seq_.load(cell, g && !vborder_, regs[0x16]);
 
       /* Second clock phase: a bad line starts display state, it lasts when the condition goes away */
@@ -276,6 +284,9 @@ class VicLines
     /* Pixel value that stands for a color register: this bit plus the offset from $d020 */
     static constexpr uint8_t kRegColor = 0x10;
     static constexpr uint8_t kNoSprite = 0xff;
+
+    /* First register kept one cycle late for sprites */
+    static constexpr int kLate = 0x1b;
 
     /* One character cell of a line: g-access byte, matrix byte, color nibble */
     struct Cell { uint8_t bits, code, color; };
@@ -386,11 +397,8 @@ class VicLines
       bool step_x = true;     /* X expansion flip-flop */
       bool pair_start = true; /* Multicolor flip-flop */
       uint16_t x = 0;         /* X position as the compare sees it, one cycle late */
-      /* Registers as of the X match */
-      bool wide = false, multi = false, behind = false;
-      uint8_t color[4] = { 0, 0, 0, 0 };
 
-      uint8_t next(void)
+      uint8_t next(bool multi, bool wide)
       {
         if (!active) return 0;
         if (shift == 0 && pixel == 0) {
@@ -445,6 +453,9 @@ class VicLines
     /**
      * @brief 8 pixels of all sprites, output runs one cycle behind the accesses
      *
+     * A register write shows inside the sprite: colors from pixel 1 on, X expansion and priority
+     * from pixel 6, multicolor from pixel 7, X position from the following cycle
+     *
      * @param slot  sprite access slot of the cycle before
      */
     VicCollisions draw_sprites(const VicTiming & t, uint16_t c, int slot, const uint8_t * regs,
@@ -463,14 +474,15 @@ class VicLines
 
       const uint8_t pending = (before == t.sprite_display) ? sprites.display : pending_;
       /* Sprites with something to do: shifting, own accesses, X match in this cycle */
-      uint8_t busy = active_;
+      uint8_t busy = active_, match = 0;
       if (slot >= 0 && slot < 16) busy |= static_cast<uint8_t>(1u << (slot >> 1));
       for (int n = 0; ((pending_ | pending) >> n) != 0; n++) {
-        if (((sprite_[n].x ^ xpos) & 0x1f8) == 0) busy |= static_cast<uint8_t>((pending_ | pending) & (1u << n));
+        if (((sprite_[n].x ^ xpos) & 0x1f8) == 0) match |= static_cast<uint8_t>((pending_ | pending) & (1u << n));
       }
+      busy |= match;
 
       uint8_t mask[8] = { 0 }, color[8] = { 0 };
-      bool behind[8] = { false };
+      bool front[8] = { false };
       bool any = false;
       for (int n = 7; n >= 0 && busy != 0; n--) {
         const uint8_t bit = static_cast<uint8_t>(1u << n);
@@ -478,27 +490,36 @@ class VicLines
         SpriteSequencer & s = sprite_[n];
         const bool pointer = slot == 2 * n;
         const bool load = slot == 2 * n + 1;
+        const auto on = [n](uint8_t reg) { return ((reg >> n) & 1) != 0; };
+        bool behind = on(late_[0x1b - kLate]), multi = on(late_[0x1c - kLate]), wide = on(late_[0x1d - kLate]);
+        const bool plain = !pointer && !load && !written_ && (match & bit) == 0;
         for (int i = 0; i < 8; i++) {
-          if (load && i == 2) s.active = false;
-          if (pointer && i == 3) s.halt = true;
-          if (load && i == 4) s.shift = static_cast<uint32_t>((s.data[0] << 16) | (s.data[1] << 8) | s.data[2]);
-          if (load && i == 7) s.halt = false;
-          if (!s.active && !s.halt && s.x == xpos + i && ((i < 4 ? pending_ : pending) & bit)) {
-            s.active = s.step_x = s.pair_start = true;
-            s.behind = ((ctl_[0] >> n) & 1) != 0;
-            s.multi = ((ctl_[1] >> n) & 1) != 0;
-            s.wide = ((ctl_[2] >> n) & 1) != 0;
-            s.color[1] = regs[0x25] & 0x0f;
-            s.color[2] = regs[0x27 + n] & 0x0f;
-            s.color[3] = regs[0x26] & 0x0f;
+          if (!plain) {
+            if (load && i == 2) s.active = false;
+            if (pointer && i == 3) s.halt = true;
+            if (load && i == 4) s.shift = static_cast<uint32_t>((s.data[0] << 16) | (s.data[1] << 8) | s.data[2]);
+            if (i == 6) {
+              behind = on(regs[0x1b]);
+              wide = on(regs[0x1d]);
+            }
+            if (i == 7) {
+              if (load) s.halt = false;
+              /* A mode change clears the multicolor flip-flop, a pair starts with the step after this one */
+              if (multi != on(regs[0x1c])) s.pair_start = false;
+              multi = on(regs[0x1c]);
+            }
+            if (!s.active && !s.halt && s.x == xpos + i && ((i < 4 ? pending_ : pending) & bit)) {
+              s.active = s.step_x = s.pair_start = true;
+            }
           }
-          const uint8_t pixel = s.next();
+          const uint8_t pixel = s.next(multi, wide);
           if (pixel == 0) continue;
           /* Lowest sprite wins, its own priority bit picks sprite or graphics */
+          const int reg = (pixel == 2) ? 0x27 + n : (pixel == 1) ? 0x25 : 0x26;
           any = true;
           mask[i] |= bit;
-          color[i] = s.color[pixel];
-          behind[i] = s.behind;
+          color[i] = (i == 0 ? late_[reg - kLate] : regs[reg]) & 0x0f;
+          front[i] = !behind;
         }
         active_ = static_cast<uint8_t>(s.active ? (active_ | bit) : (active_ & ~bit));
       }
@@ -508,16 +529,16 @@ class VicLines
         for (int n = 0; n < 8; n++) {
           sprite_[n].x = static_cast<uint16_t>(regs[2 * n] | (((regs[0x10] >> n) & 1) << 8));
         }
-        for (int i = 0; i < 3; i++) ctl_[i] = regs[0x1b + i];
+        std::memcpy(late_, regs + kLate, sizeof(late_));
       }
       if (!any) return hits;
 
       for (int i = 0; i < 8; i++) {
         if (mask[i] == 0) continue;
         const bool fore = shown && fore_[column + i] != 0;
-        if (mask[i] & (mask[i] - 1)) hits.sprite_sprite |= mask[i];
-        if (fore && !bord_[column + i]) hits.sprite_data |= mask[i];
-        if (shown && !(behind[i] && fore)) spr_[column + i] = color[i];
+        if (i >= lost_[0] && (mask[i] & (mask[i] - 1))) hits.sprite_sprite |= mask[i];
+        if (i >= lost_[1] && fore && !bord_[column + i]) hits.sprite_data |= mask[i];
+        if (shown && (front[i] || !fore)) spr_[column + i] = color[i];
       }
       return hits;
     }
@@ -555,7 +576,8 @@ class VicLines
     uint8_t pending_ = 0;      /* Sprites that start on X match */
     uint8_t active_ = 0;       /* Sprites with a running shift register */
     bool written_ = true;      /* Registers written, copies one cycle late follow */
-    uint8_t ctl_[3] = { 0 };   /* $d01b-$d01d one cycle late */
+    uint8_t late_[0x2f - kLate] = { 0 }; /* $d01b-$d02e one cycle late */
+    uint8_t lost_[2] = { 0 };  /* Pixels a read keeps $d01e and $d01f clear for */
     uint8_t ba_low_ = 0;       /* Cycles since BA went low, 4 at most */
     uint8_t bus_ = 0xff;       /* Byte of the last CPU access to the VIC in this cycle */
     uint8_t opcode_ = 0xff;    /* Byte on the CPU bus while a late bad line halts the CPU */

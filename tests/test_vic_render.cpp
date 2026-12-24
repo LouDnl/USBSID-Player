@@ -1093,6 +1093,78 @@ void check_row(const std::string & got, const std::string & want, const char * w
   US_CHECK(got == want, "row with a register split");
 }
 
+/* Eight pixels from frame column 128 on, mode bits change from one set to another at cycle 30 of line 60
+ * Codes $21, color RAM 13, background 6, every fetch reads the pattern */
+std::string mode_edge(VideoModel model, uint8_t from, uint8_t to, uint8_t pattern)
+{
+  Machine m;
+  m.vic().set_model(model);
+  setup(m);
+  for (addr_t a = 0x0400; a < 0x0800; a++) m.ram().dma_write(a, 0x21);
+  for (addr_t a = 0x2000; a < 0x4000; a++) m.ram().dma_write(a, pattern);
+  for (int i = 0; i < 1000; i++) m.ram().write_color(static_cast<addr_t>(i), 13);
+  vic_line_capture(m, true);
+  const auto d011 = [](uint8_t mode) { return static_cast<uint8_t>(0x1b | (mode & 0x60)); };
+  const auto d016 = [](uint8_t mode) { return static_cast<uint8_t>(0xc8 | (mode & 0x10)); };
+  play(m, 3, { { 60, 1, 0x11, d011(from) }, { 60, 1, 0x16, d016(from) },
+               { 60, 30, 0x11, d011(to) }, { 60, 30, 0x16, d016(to) },
+               { 61, 1, 0x11, 0x1b }, { 61, 1, 0x16, 0xc8 } });
+  const std::vector<uint8_t> f = vic_render(m);
+  std::string row;
+  for (int x = 128; x < 136; x++) row += "0123456789abcdef"[fpx(f, x, 60) & 15];
+  return row;
+}
+
+/* Mode bits: 40 is ECM, 20 BMM, 10 MCM */
+void test_mode_splits(void)
+{
+  const VideoModel pal = VideoModel::Pal6569, ntsc = VideoModel::Ntsc6567R8;
+  check_row(mode_edge(pal, 0x00, 0x60, 0xff), "dddd0000", "ECM and BMM set");
+  check_row(mode_edge(ntsc, 0x00, 0x60, 0xff), "dddd0000", "ECM and BMM set, NTSC");
+  check_row(mode_edge(pal, 0x20, 0x00, 0xff), "222222dd", "bitmap to text");
+  check_row(mode_edge(ntsc, 0x20, 0x00, 0xff), "222222dd", "bitmap to text, NTSC");
+  check_row(mode_edge(pal, 0x60, 0x40, 0xff), "00000ddd", "BMM clears in an invalid mode");
+  check_row(mode_edge(ntsc, 0x60, 0x40, 0xff), "000000dd", "BMM clears in an invalid mode, NTSC");
+  check_row(mode_edge(pal, 0x30, 0x10, 0xff), "ddddd555", "BMM clears in a multicolor bitmap");
+  check_row(mode_edge(ntsc, 0x30, 0x10, 0xff), "dddddd55", "BMM clears in a multicolor bitmap, NTSC");
+  /* Pairs 00 01 10 11: pixel 5 is in the pair 10, its own bit is clear */
+  check_row(mode_edge(pal, 0x50, 0x40, 0x1b), "00000ddd", "MCM clears in an invalid mode");
+  check_row(mode_edge(ntsc, 0x50, 0x40, 0x1b), "0000dddd", "MCM clears in an invalid mode, NTSC");
+
+  /* g-access of column 14 is in cycle 30: a cleared BMM reaches the address one cycle late, a set one at once */
+  for (int set = 0; set < 2; set++) {
+    Machine m;
+    setup(m);
+    for (addr_t a = 0x0400; a < 0x0800; a++) m.ram().dma_write(a, 0x21);
+    for (int i = 0; i < 1000; i++) m.ram().write_color(static_cast<addr_t>(i), 13);
+    for (int col = 0; col < 40; col++) m.ram().dma_write(static_cast<addr_t>(0x2000 + (40 + col) * 8 + 1), 0xff);
+    m.ram().dma_write(0x2000 + 0x21 * 8 + 1, 0x00);
+    vic_line_capture(m, true);
+    /* Columns 13-15 draw after the edge: colors of a new mode, bits of either fetch */
+    const uint8_t from = set ? 0x1b : 0x3b, to = set ? 0x3b : 0x1b;
+    play(m, 3, { { 60, 1, 0x11, from }, { 60, 30, 0x11, to }, { 61, 1, 0x11, 0x1b } });
+    const std::vector<uint8_t> f = vic_render(m);
+    US_CHECK_EQ_U(col_at(f, 13, 60), set ? 1u : 13u, set ? "BMM set: glyph before it" : "BMM cleared: bitmap before it");
+    US_CHECK_EQ_U(col_at(f, 14, 60), set ? 2u : 13u, set ? "BMM set: bitmap at once" : "BMM cleared: bitmap once more");
+    US_CHECK_EQ_U(col_at(f, 15, 60), set ? 2u : 6u, set ? "BMM set: bitmap" : "BMM cleared: glyph after it");
+  }
+
+  /* Bitmap in RAM to glyphs in character ROM: low byte of bitmap address $01b1, page of glyph $21 */
+  std::vector<data_t> rom(0x1000, 0);
+  rom[0x01b1] = 0xff;
+  Machine m;
+  setup(m);
+  for (addr_t a = 0x0400; a < 0x0800; a++) m.ram().dma_write(a, 0x21);
+  for (int i = 0; i < 1000; i++) m.ram().write_color(static_cast<addr_t>(i), 13);
+  m.mmu().roms.chargen = rom.data();
+  m.vic().io_write(0x18, 0x14);
+  vic_line_capture(m, true);
+  play(m, 3, { { 60, 1, 0x11, 0x3b }, { 60, 30, 0x11, 0x1b } });
+  const std::vector<uint8_t> f = vic_render(m);
+  US_CHECK_EQ_U(col_at(f, 14, 60), 13u, "RAM to character ROM: mixed address");
+  US_CHECK_EQ_U(col_at(f, 15, 60), 6u, "column after it reads its glyph");
+}
+
 /* A write at cycle 29 meets the sprite in columns 120-127 */
 void test_sprite_splits(void)
 {
@@ -1299,6 +1371,7 @@ int us_test_vic_render(void)
   test_den_edges();
   test_sprites_lines();
   test_sprite_rows();
+  test_mode_splits();
   test_sprite_splits();
   test_split_collisions();
   test_collisions();

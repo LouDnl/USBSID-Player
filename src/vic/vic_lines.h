@@ -189,7 +189,7 @@ class VicLines
       }
       if (c >= 14 && c < 14 + kChunks) {
         const int x = (c - 14) * 8;
-        seq_.draw(pix_ + x, fore_ + x, d011, regs[0x16]);
+        seq_.draw(pix_ + x, fore_ + x, d011, regs[0x16], t.cycles_per_line == 63);
         std::memset(bord_ + x, edge_ ? 1 : 0, 8);
         edge_ = main_;
         if (!csel) bord_[x + 7] = edge_ ? 1 : 0;
@@ -242,6 +242,7 @@ class VicLines
       if (raster == (rsel ? 51 : 55) && (d011 & 0x10)) vborder_ = vborder_set_ = false;
       if (bottom) vborder_set_ = true;
       if (c == 1) vborder_ = vborder_set_;
+      d011_late_ = d011;
       return hits;
     }
 
@@ -335,21 +336,47 @@ class VicLines
         colors();
       }
 
-      void draw(uint8_t * out, uint8_t * fore, uint8_t d011, uint8_t d016)
+      /**
+       * @brief Draw 8 pixels
+       *
+       * Colors: MCM and rising ECM or BMM from pixel 4, falling ones from pixel 6. Pixel pairs
+       * follow MCM at pixel 7. On a 6569 BMM falls at pixel 5 with ECM or MCM set, and MCM falls
+       * one pixel later with ECM set: colors at 5, pairs after pixel 7
+       */
+      void draw(uint8_t * out, uint8_t * fore, uint8_t d011, uint8_t d016, bool is_6569)
       {
         const uint8_t wanted = static_cast<uint8_t>((d011 & 0x60) | (d016 & 0x10));
-        const bool split = wanted != mode;
-        for (int i = 0; i < 8; i++) {
-          if (split && (i == 4 || i == 6)) {
-            /* MCM and rising ECM or BMM reach pixel 4, falling ones pixel 6 */
-            mode = (i == 4) ? static_cast<uint8_t>((mode & 0x60) | wanted) : wanted;
-            colors();
-          }
-          if (split && i == 7) {
-            const bool mcm = (mode & 0x10) != 0;
-            if (mcm && !mcm_late) pair_start = false;
-            mcm_late = mcm;
-          }
+        if (wanted == mode) {
+          pixels(out, fore, 0, 8);
+          return;
+        }
+        const uint8_t cleared = is_6569 ? static_cast<uint8_t>(mode & ~wanted) : 0;
+        const bool bmm_at_5 = (cleared & 0x20) != 0 && (mode & 0x50) != 0;
+        const bool mcm_at_5 = (cleared & 0x10) != 0 && (mode & 0x40) != 0;
+        const uint8_t at_5 = static_cast<uint8_t>((bmm_at_5 ? 0x20 : 0) | (mcm_at_5 ? 0x10 : 0));
+        pixels(out, fore, 0, 4);
+        mode = static_cast<uint8_t>((mode & (mcm_at_5 ? 0x70 : 0x60)) | wanted);
+        colors();
+        pixels(out, fore, 4, 5);
+        mode = static_cast<uint8_t>(mode & ~at_5);
+        colors();
+        pixels(out, fore, 5, 6);
+        mode = wanted;
+        colors();
+        pixels(out, fore, 6, 7);
+        if (!mcm_at_5) {
+          const bool mcm = (mode & 0x10) != 0;
+          if (mcm && !mcm_late) pair_start = false;
+          mcm_late = mcm;
+        }
+        pixels(out, fore, 7, 8);
+        if (mcm_at_5) mcm_late = false;
+      }
+
+      /* Draw pixels first to end - 1 of the 8, mode bits stay */
+      US_ALWAYS_INLINE void pixels(uint8_t * out, uint8_t * fore, int first, int end)
+      {
+        for (int i = first; i < end; i++) {
           if (i == xscroll) {
             shift = stage[1];
             pair_start = true;
@@ -543,8 +570,8 @@ class VicLines
       return hits;
     }
 
-    /* g-access in display state */
-    data_t fetch_graphics(uint8_t d011, uint8_t d018, uint8_t code) const
+    /* Address of a g-access in display state */
+    addr_t graphics_address(uint8_t d011, uint8_t d018, uint8_t code) const
     {
       addr_t at;
       if (d011 & 0x20) {
@@ -553,7 +580,26 @@ class VicLines
         at = static_cast<addr_t>(((d018 & 0x0e) << 10) | (code << 3) | rc_);
       }
       if (d011 & 0x40) at &= 0x39ff; /* ECM holds address bits 9 and 10 low */
-      return mmu_->vic_read(at);
+      return at;
+    }
+
+    /**
+     * @brief g-access in display state
+     *
+     * A cleared BMM reaches the address one cycle late, a set one at once. RAM takes a whole address
+     * early in the access, character ROM only its low byte: an access that moves from RAM to ROM
+     * mixes the low byte of its old address with upper bits of its new one
+     */
+    data_t fetch_graphics(uint8_t d011, uint8_t d018, uint8_t code) const
+    {
+      if (((d011 ^ d011_late_) & 0x20) != 0) {
+        const addr_t from = graphics_address(d011_late_, d018, code);
+        const addr_t to = graphics_address(d011, d018, code);
+        if (!mmu_->vic_reads_chargen(from) && mmu_->vic_reads_chargen(to)) {
+          return mmu_->vic_read(static_cast<addr_t>((from & 0x00ff) | (to & 0x3f00)));
+        }
+      }
+      return mmu_->vic_read(graphics_address(static_cast<uint8_t>(d011 | (d011_late_ & 0x20)), d018, code));
     }
 
     const Mmu * mmu_;
@@ -578,6 +624,7 @@ class VicLines
     bool written_ = true;      /* Registers written, copies one cycle late follow */
     uint8_t late_[0x2f - kLate] = { 0 }; /* $d01b-$d02e one cycle late */
     uint8_t lost_[2] = { 0 };  /* Pixels a read keeps $d01e and $d01f clear for */
+    uint8_t d011_late_ = 0;    /* $d011 as the cycle before saw it */
     uint8_t ba_low_ = 0;       /* Cycles since BA went low, 4 at most */
     uint8_t bus_ = 0xff;       /* Byte of the last CPU access to the VIC in this cycle */
     uint8_t opcode_ = 0xff;    /* Byte on the CPU bus while a late bad line halts the CPU */

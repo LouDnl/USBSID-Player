@@ -212,8 +212,7 @@ data_t Mmu::vic_read(addr_t addr) const
   const addr_t full = static_cast<addr_t>(base | (addr & 0x3fff));
 
   /* The character generator appears at $1000-$1fff of the two even banks */
-  if ((vic_bank_ & 1) == 0 && (addr & 0x3fff) >= 0x1000 &&
-      (addr & 0x3fff) < 0x2000 && roms.chargen != nullptr) {
+  if (vic_reads_chargen(addr)) {
     return roms.chargen[(addr & 0x0fff)];
   }
   return ram_.dma_read(full);

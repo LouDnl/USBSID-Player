@@ -75,6 +75,12 @@ class Mmu final : public Memory
      * 16 KB bank from CIA2 port A, character generator at $1000-$1fff of banks 0 and 2
      */
     data_t vic_read(addr_t addr) const US_RAM_ATTR;
+
+    /** @brief True if a VIC read at this address hits character ROM */
+    US_ALWAYS_INLINE bool vic_reads_chargen(addr_t addr) const
+    {
+      return (vic_bank_ & 1) == 0 && (addr & 0x3000) == 0x1000 && roms.chargen != nullptr;
+    }
     void set_vic_bank(uint8_t bank) { vic_bank_ = static_cast<uint8_t>(bank & 3); }
     uint8_t vic_bank(void) const { return vic_bank_; }
 

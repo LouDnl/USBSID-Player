@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Fix VIC mode changes inside a line: fetch address after leaving bitmap mode, first pixel of a cleared mode bit on PAL
 * Draw VIC sprite register changes inside a line: colors, priority, expansion, multicolor, X position; hold collision registers clear after a read
 * Fix VIC sprite DMA: both check cycles, row counters with stretch and crunch, stolen cycles on NTSC, sprites past the right border
 * Add VIC light pen latch, fix opened border graphics and cycle position of memory reads, colors and modes in the picture

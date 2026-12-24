@@ -32,6 +32,10 @@
 
 #include "util/logging.h"
 
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#include "mos6510.h"
+#endif
+
 namespace usbsid {
 
 namespace {
@@ -89,10 +93,10 @@ void Mos6569::set_line_capture(bool on, const Mmu * mmu, const Ram * ram)
   lines_.reset(new VicLines(mmu, ram));
 }
 
-/* Replay the finished line, collisions set the register on a 0 to nonzero change and raise their IRQ once */
+/* Finish the line, collisions set the register on a 0 to nonzero change and raise their IRQ once */
 void Mos6569::capture_line_end(void)
 {
-  const VicLineResult r = lines_->end_line(raster_, den_seen_, timing_->cycles_per_line,
+  const VicLineResult r = lines_->end_line(raster_, timing_->cycles_per_line,
                                            timing_->lines_per_frame);
   if (r.sprite_sprite != 0) {
     if (regs_[kRegSprSprCol] == 0) raise_irq(kIrqSprite);
@@ -124,6 +128,8 @@ void Mos6569::reset(void)
 
   irq_flags_ = 0;
   irq_enable_ = 0;
+  lp_high_ = true;
+  lp_latched_ = false;
 
   for (uint8_t i = 0; i < 8; i++) {
     sprite_dma_[i] = false;
@@ -158,6 +164,43 @@ void Mos6569::set_raster_irq(uint16_t value)
   if (value == raster_irq_) return;
   raster_irq_ = value;
   if (value == visible_raster()) raise_irq(kIrqRaster);
+}
+
+/* light pen */
+
+/**
+ * @brief Latch the beam position in $d013 and $d014, once per frame
+ *
+ * X counts pixels divided by two, 0 lies in cycle 14, the latch adds 2
+ * The last raster line latches in its first cycle only. Cycle 1 of line 0 still counts for it,
+ * the frame starts one cycle later
+ */
+void Mos6569::latch_light_pen(uint16_t x)
+{
+  if (lp_latched_) return;
+  const uint16_t last = static_cast<uint16_t>(timing_->lines_per_frame - 1);
+  const bool wrap = raster_ == 0 && cycle_ == 1;
+  lp_latched_ = !wrap;
+  if (raster_ == last && cycle_ > 1) return;
+  regs_[kRegLightPenX] = static_cast<data_t>(x);
+  regs_[kRegLightPenY] = static_cast<data_t>((wrap ? last : raster_) & 0xff);
+  raise_irq(kIrqLightpen);
+}
+
+void Mos6569::set_light_pen(bool high)
+{
+  if (high == lp_high_) return;
+  catch_up_now();
+  lp_high_ = high;
+  if (!high) {
+    /* cycle_ is one past the cycle of the falling edge, the cycle the latch works in */
+    const uint16_t cpl = timing_->cycles_per_line;
+    uint16_t x = static_cast<uint16_t>((cycle_ >= 14) ? 4 * (cycle_ - 14)
+                                                      : ((cpl == 63) ? 0xc8 : 0xcc) + 4 * (cycle_ - 1));
+    if (cpl == 65 && cycle_ >= 63) x = static_cast<uint16_t>(x - 4); /* X stands still for one cycle */
+    latch_light_pen(static_cast<uint16_t>(x + 2));
+  }
+  bus_.vic_rescheduled();
 }
 
 /* bad lines and BA */
@@ -253,6 +296,7 @@ void Mos6569::end_of_line(void)
   raster_ = static_cast<uint16_t>(raster_ + 1);
   if (raster_ >= timing_->lines_per_frame) {
     raster_ = 0;
+    lp_latched_ = false;
     ++frames_;
     if (observer_ != nullptr) observer_->vic_frame_ended();
   }
@@ -270,6 +314,10 @@ void Mos6569::end_of_line(void)
 
 uint32_t Mos6569::cycles_to_event(void) const
 {
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  /* Capture reads memory in the cycle the chip does */
+  if (US_UNLIKELY(lines_ != nullptr)) return 1;
+#endif
   /* First display line samples DEN on every cycle */
   if (raster_ == kFirstDisplayLine && !den_seen_) return 1;
 
@@ -307,7 +355,7 @@ uint32_t Mos6569::cycles_to_event(void) const
 
   /* Raster compare at the top of the matching line */
   const bool compare_here = (raster_ != 0) ? (raster_ == raster_irq_)
-                                           : (raster_irq_ == 0);
+                                           : (raster_irq_ == 0 || !lp_high_);
   if (compare_here) {
     const uint16_t at = (raster_ != 0) ? 1 : 2;
     if (at >= cycle_ && at < next) next = at;
@@ -365,6 +413,8 @@ void Mos6569::tick(void)
     if (raster_ == raster_irq_) raise_irq(kIrqRaster);
   } else if (cycle_ == 2 && raster_ == 0) {
     if (raster_irq_ == 0) raise_irq(kIrqRaster);
+    /* A light pen line still low latches again at the top of the frame */
+    if (!lp_high_) latch_light_pen((timing_->cycles_per_line == 65) ? 0xd5 : 0xd1);
   }
 
   /* DEN is sampled while the first display line runs */
@@ -411,6 +461,10 @@ void Mos6569::tick(void)
   }
 
   update_ba();
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (US_UNLIKELY(lines_ != nullptr)) lines_->step(raster_, cycle_, regs_, badline_);
+#endif
 
   if (++cycle_ > timing_->cycles_per_line) {
     cycle_ = 1;
@@ -575,7 +629,11 @@ void Mos6569::io_write(addr_t addr, data_t value)
   }
 
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-  if (US_UNLIKELY(lines_ != nullptr) && r < 0x2f) lines_->note_write(cycle_, r, value);
+  if (US_UNLIKELY(lines_ != nullptr) && r < 0x2f) {
+    /* A late bad line halts the CPU in the opcode fetch after this write, without a CPU the bus reads $ff */
+    if (r == kRegControl1 && bus_.cpu() != nullptr) lines_->note_fetch(bus_.cpu()->pc());
+    lines_->note_write(cycle_, r, value);
+  }
 #endif
 
   /* Bus schedule may be outdated */

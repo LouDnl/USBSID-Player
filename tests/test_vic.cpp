@@ -273,6 +273,101 @@ int test_badlines(void)
   return 0;
 }
 
+/* ---- light pen ---------------------------------------------------------- */
+
+int test_light_pen(void)
+{
+  struct Case { VideoModel model; unsigned cycle; data_t x; };
+  const Case cases[] = {
+    { VideoModel::Pal6569, 14, 0x02 },     { VideoModel::Pal6569, 13, 0xfa },
+    { VideoModel::Pal6569, 63, 0xc6 },     { VideoModel::Pal6569, 1, 0xca },
+    { VideoModel::Ntsc6567R8, 13, 0xfe },  { VideoModel::Ntsc6567R8, 62, 0xc2 },
+    { VideoModel::Ntsc6567R8, 63, 0xc2 },  { VideoModel::Ntsc6567R8, 65, 0xca },
+  };
+  for (const Case & c : cases) {
+    VicRig r(c.model);
+    r.goto_line(100);
+    r.run(c.cycle - 1);
+    r.vic.set_light_pen(false);
+    US_CHECK(r.read(0x13) == c.x, "%s cycle %u: X $%02x want $%02x", r.vic.timing().name, c.cycle,
+             r.read(0x13), c.x);
+    US_CHECK_EQ_U(r.read(0x14), 100u, "latched line");
+  }
+
+  VicRig r;
+  r.write(0x1a, 0x08);
+  r.goto_line(100);
+  r.run(29);
+  r.vic.set_light_pen(true);
+  US_CHECK_EQ_U(r.read(0x19) & 0x08, 0u, "a high line does nothing");
+  r.vic.set_light_pen(false);
+  const data_t x = r.read(0x13);
+  US_CHECK_EQ_U(x, 4u * (30 - 14) + 2, "X in cycle 30");
+  US_CHECK_EQ_U(r.read(0x19) & 0x88, 0x88u, "light pen interrupt flag");
+  US_CHECK(r.bus.irq_asserted(), "and the line");
+  r.write(0x19, 0x08);
+  US_CHECK(!r.bus.irq_asserted(), "acknowledged");
+  r.write(0x13, 0x55);
+  r.write(0x14, 0x55);
+  US_CHECK_EQ_U(r.read(0x13), x, "the CPU does not write $d013");
+  US_CHECK_EQ_U(r.read(0x14), 100u, "nor $d014");
+
+  /* Once per frame */
+  r.vic.set_light_pen(true);
+  r.goto_line(150);
+  r.vic.set_light_pen(false);
+  US_CHECK_EQ_U(r.read(0x14), 100u, "second edge in a frame latches nothing");
+  US_CHECK(!r.bus.irq_asserted(), "and interrupts nothing");
+  r.vic.set_light_pen(true);
+  r.goto_line(0);
+  r.goto_line(150);
+  r.vic.set_light_pen(false);
+  US_CHECK_EQ_U(r.read(0x14), 150u, "the following frame latches again");
+  r.write(0x19, 0x08);
+
+  /* Held low over the frame end: latches in cycle 2 of line 0 */
+  r.goto_line(0);
+  r.run(1);
+  US_CHECK_EQ_U(r.read(0x14), 150u, "held low: nothing in cycle 1");
+  r.run(1);
+  US_CHECK_EQ_U(r.read(0x13), 0xd1u, "held low: X at the top of the frame");
+  US_CHECK_EQ_U(r.read(0x14), 0u, "held low: line 0");
+  US_CHECK(r.bus.irq_asserted(), "held low: interrupt");
+
+  /* Last line of the frame */
+  {
+    VicRig l;
+    l.goto_line(311);
+    l.run(20);
+    l.vic.set_light_pen(false);
+    US_CHECK_EQ_U(l.read(0x19) & 0x08, 0u, "last line latches nothing past cycle 1");
+    l.vic.set_light_pen(true);
+    l.goto_line(0);
+    l.goto_line(311);
+    l.vic.set_light_pen(false);
+    US_CHECK_EQ_U(l.read(0x14), 311u & 0xff, "last line latches in cycle 1");
+  }
+
+  /* CIA1 port B bit 4 drives the input, as output only. Keys leave it alone and still scan */
+  Machine m;
+  m.run(5000);
+  m.cia1().io_write(0x01, 0x00);
+  US_CHECK_EQ_U(m.vic().peek(0x19) & 0x08, 0u, "port B as input: no edge");
+  m.cia1().io_write(0x01, 0xff);
+  m.cia1().io_write(0x02, 0xff);
+  m.cia1().io_write(0x03, 0x00);
+  m.cia1().set_key(3, 4, true);
+  m.cia1().io_write(0x00, 0xf7);
+  US_CHECK_EQ_U(m.cia1().io_read(0x01), 0xefu, "key on column 4 scans");
+  US_CHECK_EQ_U(m.vic().peek(0x19) & 0x08, 0u, "and does not latch");
+  m.cia1().io_write(0x03, 0xff);
+  m.cia1().io_write(0x01, 0xef);
+  US_CHECK_EQ_U(m.vic().peek(0x19) & 0x08, 0x08u, "bit 4 driven low latches");
+  US_CHECK_EQ_U(m.vic().peek(0x14), m.vic().raster(), "the current line");
+  US_CHECK_EQ_U(m.mmu().vic_bank(), 0u, "the VIC bank stays");
+  return 0;
+}
+
 /* ---- sprites ------------------------------------------------------------ */
 
 int test_sprite_dma(void)
@@ -789,6 +884,7 @@ int us_test_vic(void)
   test_invalid_modes();
 #endif
   test_badlines();
+  test_light_pen();
   test_sprite_dma();
   test_kernal_boot_with_vic();
   test_cpu_cycles_per_frame();

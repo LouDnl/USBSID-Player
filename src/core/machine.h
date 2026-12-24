@@ -93,6 +93,16 @@ class Machine final : public CiaPortObserver
     Mos6526 cia1_;
     Mos6526 cia2_;
     Mos6569 vic_;
+    /* CIA1 port B bit 4 is wired to the light pen input of the VIC */
+    struct LightPenLine final : public CiaPortObserver {
+      explicit LightPenLine(Mos6569 & v) : vic(v) {}
+      void cia_port_changed(uint8_t port, data_t value) override
+      {
+        if (port == 1) vic.set_light_pen((value & 0x10) != 0);
+      }
+      Mos6569 & vic;
+    };
+    LightPenLine light_pen_;
     Keyboard keyboard_;
     NullSidBackend null_sid_;
     Mos6581_8580 sid_;

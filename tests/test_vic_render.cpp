@@ -79,6 +79,9 @@ void setup(Machine & m)
   m.vic().io_write(0x21, 6);
   m.vic().io_write(0x22, 3);
   m.vic().io_write(0x23, 4);
+  /* Opcode a late bad line halts the CPU on */
+  m.cpu().pc(0xc000);
+  m.ram().dma_write(0xc000, 0xff);
 }
 
 void test_display_off(void)
@@ -755,6 +758,118 @@ void test_fld_and_crunch(void)
   US_CHECK_EQ_U(col_at(f, 39, 60), cell(39 + 40), "no crunch one step later: row 1 on the following line");
 }
 
+/* Open the right border from line first up to the line before last */
+void open_side(std::vector<Wr> & w, int first, int last)
+{
+  for (int l = first; l < last; l++) {
+    w.push_back({ l, 57, 0x16, 0xc0 });
+    w.push_back({ l, 60, 0x16, 0xc8 });
+  }
+}
+
+void test_open_borders(void)
+{
+  /* CSEL clear in cycle 56 hits the 38 column compare: border closes */
+  {
+    Machine m;
+    setup(m);
+    vic_line_capture(m, true);
+    play(m, 3, { { 100, 56, 0x16, 0xc0 }, { 100, 60, 0x16, 0xc8 } });
+    US_CHECK_EQ_U(fpx(vic_render(m), 360, 100), 14u, "CSEL clear in cycle 56 closes the border");
+  }
+  /* Side border in bitmap mode: no g-access, zero bits in the colors of the last column */
+  {
+    Machine m;
+    setup(m);
+    m.vic().io_write(0x11, 0x3b);
+    for (int row = 0; row < 25; row++) m.ram().dma_write(static_cast<addr_t>(0x0400 + row * 40 + 39), 0x5a);
+    vic_line_capture(m, true);
+    std::vector<Wr> w;
+    open_side(w, 98, 125);
+    play(m, 3, w);
+    const std::vector<uint8_t> f = vic_render(m);
+    US_CHECK_EQ_U(fpx(f, 360, 105), 10u, "open right border holds the last matrix byte");
+    US_CHECK_EQ_U(fpx(f, 5, 106), 10u, "open left border still holds it");
+    US_CHECK_EQ_U(fpx(f, 40, 106), 0u, "window shows its own matrix");
+  }
+  /* Vertical border open first, sides after it: idle byte in cycles 16-55, background at the sides */
+  for (int vertical = 0; vertical < 2; vertical++) {
+    Machine m;
+    setup(m);
+    m.ram().dma_write(0x3fff, 0xf0);
+    vic_line_capture(m, true);
+    std::vector<Wr> w;
+    if (vertical) w.push_back({ 249, 1, 0x11, 0x13 });
+    open_side(w, 250, 262);
+    if (vertical) w.push_back({ 262, 1, 0x11, 0x1b });
+    play(m, 3, w);
+    const std::vector<uint8_t> f = vic_render(m);
+    US_CHECK_EQ_U(fpx(f, 32, 256), vertical ? 0u : 6u, vertical ? "open lower border: idle byte bit set"
+                                                               : "closed vertical flip-flop: no idle byte");
+    US_CHECK_EQ_U(fpx(f, 36, 256), 6u, "lower border: idle byte bit clear");
+    US_CHECK_EQ_U(fpx(f, 344, 256), vertical ? 0u : 6u, "last column of the lower border");
+    US_CHECK_EQ_U(fpx(f, 352, 256), 6u, "side of the lower border is background");
+    US_CHECK_EQ_U(fpx(f, 8, 256), 6u, "left side too");
+  }
+}
+
+void test_cycle_accuracy(void)
+{
+  /* Background write in cycle 30: pixel 129 on, as the border */
+  Machine m;
+  setup(m);
+  vic_line_capture(m, true);
+  play(m, 3, { { 140, 30, 0x21, 5 }, { 141, 1, 0x21, 6 } });
+  std::vector<uint8_t> f = vic_render(m);
+  US_CHECK_EQ_U(fpx(f, 128, 140), 6u, "background write: pixel before");
+  US_CHECK_EQ_U(fpx(f, 129, 140), 5u, "background write: first pixel");
+
+  /* Glyph byte changed in memory before cycle 36, column 20 is the first to read it */
+  for (addr_t a = 0x0400; a < 0x0800; a++) m.ram().dma_write(a, 1);
+  for (int i = 0; i < 1000; i++) m.ram().write_color(static_cast<addr_t>(i), 5);
+  run_to(m, 60, 36);
+  m.ram().dma_write(0x2008 + ((60 - 51) & 7), 0xff);
+  run_to(m, 61, 1);
+  m.ram().dma_write(0x2008 + ((60 - 51) & 7), 0x00);
+  run_to(m, 0, 1);
+  f = vic_render(m);
+  US_CHECK_EQ_U(col_at(f, 19, 60), 6u, "memory change: column read before it");
+  US_CHECK_EQ_U(col_at(f, 20, 60), 5u, "memory change: column read after it");
+
+  /* Columns fetched before the bus is free take their color from the opcode the CPU waits for */
+  std::vector<Wr> w = hold_off(60);
+  w.push_back({ 60, 1, 0x11, 0x1b });
+  w.push_back({ 60, 30, 0x11, 0x1c });
+  w.push_back({ 260, 1, 0x11, 0x1b });
+  Machine n;
+  setup_cells(n);
+  n.ram().dma_write(0xc000, 0xa5);
+  vic_line_capture(n, true);
+  play(n, 3, w);
+  f = vic_render(n);
+  US_CHECK_EQ_U(col_at(f, 15, 60), 5u, "first $ff column has the opcode nibble");
+  US_CHECK_EQ_U(col_at(f, 17, 60), 5u, "third $ff column too");
+  US_CHECK_EQ_U(col_at(f, 18, 60), cell(3), "fourth column reads color RAM");
+
+  /* Without a CPU on the bus the nibble is $f */
+  Bus bus;
+  Mos6569 vic(bus);
+  vic.set_line_capture(true, &n.mmu(), &n.ram());
+  vic.io_write(0x16, 0xc8);
+  vic.io_write(0x18, 0x18);
+  for (int frame = 0; frame < 3; frame++) {
+    for (const Wr & x : w) {
+      while (vic.raster() != x.raster || vic.cycle_in_line() != x.cycle) vic.tick();
+      vic.io_write(x.reg, x.value);
+    }
+    while (vic.raster() != 0) vic.tick();
+  }
+  US_CHECK(vic.line_frame() != nullptr, "frame without a CPU");
+  if (vic.line_frame() != nullptr) {
+    US_CHECK_EQ_U(vic.line_frame()[(60 - 15) * kVicLineW + 32 + 15 * 8], 15u, "no CPU: $ff column has nibble $f");
+  }
+}
+
 void test_den_edges(void)
 {
   /* Cycle 1 of a line sees a write done in the last cycle of the line before */
@@ -809,8 +924,8 @@ void test_sprites_lines(void)
     std::vector<Wr> w;
     if (open) {
       for (int l = 98; l < 125; l++) {
-        w.push_back({ l, 55, 0x16, 0xc0 });
-        w.push_back({ l, 58, 0x16, 0xc8 });
+        w.push_back({ l, 57, 0x16, 0xc0 }); /* after the 38 column compare, before the 40 column one */
+        w.push_back({ l, 60, 0x16, 0xc8 });
       }
     }
     play(m, 3, w);
@@ -966,6 +1081,8 @@ int us_test_vic_render(void)
   test_fli();
   test_forced_bad_lines();
   test_fld_and_crunch();
+  test_open_borders();
+  test_cycle_accuracy();
   test_den_edges();
   test_sprites_lines();
   test_collisions();

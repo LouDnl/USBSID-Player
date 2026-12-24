@@ -31,7 +31,7 @@ namespace usbsid {
 Machine::Machine(void)
   : mmu_(ram_, pla_), cpu_(mmu_, bus_),
     cia1_(bus_, CiaLine::Irq), cia2_(bus_, CiaLine::Nmi),
-    vic_(bus_, VideoModel::Pal6569), keyboard_(cia1_), sid_(bus_, null_sid_)
+    vic_(bus_, VideoModel::Pal6569), light_pen_(vic_), keyboard_(cia1_), sid_(bus_, null_sid_)
 {
   bus_.attach_cpu(&cpu_);
   /* Direct calls by real type, 4 per cycle */
@@ -48,6 +48,7 @@ Machine::Machine(void)
   /* FM/OPL addresses are in the second expansion IO page */
   mmu_.attach_io2(&sid_);
   cia2_.set_port_observer(this);
+  cia1_.set_port_observer(&light_pen_);
   vic_.set_frame_observer(&sid_);
   set_video_model(VideoModel::Pal6569);
   power_on();

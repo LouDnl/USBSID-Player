@@ -10,6 +10,7 @@
  *   - bad line condition (steals 40 cycles from the CPU)
  *   - sprite DMA and the cycles it steals
  *   - frame boundary, flushes the SID buffer
+ *   - light pen latch and its interrupt
  *
  * Sprite collisions are only emulated with line capture on (C64 display builds),
  * otherwise registers and interrupt bits exist but are never set
@@ -99,6 +100,9 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     VideoModel model(void) const { return model_; }
     const VicTiming & timing(void) const { return *timing_; }
 
+    /** @brief Light pen input (CIA1 PB4), a falling edge latches $d013 and $d014 once per frame */
+    void set_light_pen(bool high);
+
     /* Position in the frame, catches the chip up first (it runs behind the bus) */
     uint16_t raster(void) { catch_up_now(); return raster_; }
     uint16_t cycle_in_line(void) { catch_up_now(); return cycle_; }
@@ -127,8 +131,8 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     /**
      * @brief Capture every raster line while running (picture views and dumps only)
      *
-     * With capture on the VIC replays each line (registers, write log, bad lines, VC/RC,
-     * sprites, borders) into a 384x272 color index frame and sets the collision registers
+     * With capture on the VIC walks every cycle (bad lines, VC/RC, memory accesses, borders,
+     * sprites at the end of a line) and draws into a 384x272 color index frame and sets the collision registers
      * $d01e and $d01f with their interrupt bits. Costs about a millisecond per frame
      * With capture off nothing of this runs and playback is unchanged
      * The first complete frame is ready one frame wrap after switching on
@@ -174,6 +178,7 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     void set_raster_irq(uint16_t value) US_RAM_ATTR;
     void check_badline(void) US_RAM_ATTR;
     void update_ba(void) US_RAM_ATTR;
+    void latch_light_pen(uint16_t x);
     void catch_up_now(void) US_RAM_ATTR;
     void skip(uint32_t n) US_RAM_ATTR;
     void start_of_line(void) US_RAM_ATTR;
@@ -198,6 +203,8 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     bool badline_ = false;
     bool den_seen_ = false;    /* DEN set somewhere in raster $30 */
     bool ba_ = true;
+    bool lp_high_ = true;      /* Light pen input */
+    bool lp_latched_ = false;  /* Latched in this frame */
 
     data_t regs_[0x40] = { 0 };
     data_t irq_flags_ = 0;

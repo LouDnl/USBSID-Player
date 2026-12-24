@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Add VIC light pen latch, fix opened border graphics and cycle position of memory reads, colors and modes in the picture
 * Fix VIC bad line and display state logic for DMA delay, FLD, line crunch and display enable edges
 * Fix VIC sprite collisions needing the picture view in the command line player
 * Fix VIC raster compare writes, read only and unused register bits, sprite priority and invalid modes

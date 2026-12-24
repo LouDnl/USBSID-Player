@@ -49,15 +49,13 @@ constexpr uint16_t kLastDisplayLine  = 0xf7;
 constexpr uint16_t kBadlineBaFirst = 12;
 constexpr uint16_t kBadlineBaLast  = 54;
 
-/* Sprite n is fetched in cycles 58+2n and 59+2n, BA goes low 3 cycles earlier, wraps into the following line for the higher sprites */
-constexpr uint16_t kSpriteFirstCycle = 58;
+/* Sprite cycles the same on every model, the others count from VicTiming::sprite_fetch */
+constexpr uint16_t kSpriteCrunchCycle = 15;  /* A $d017 write in it damages MC */
+constexpr uint16_t kSpriteCountCycle  = 16;  /* MCBASE takes MC over, DMA ends at 63 */
+constexpr uint16_t kSpriteExpandCycle = 56;  /* Y expansion flip-flop toggles */
 
-/* Sprite bookkeeping cycles: DMA switch on (Y matches) and the line counter that ends DMA */
-constexpr uint16_t kSpriteDmaCycle   = 55;
-constexpr uint16_t kSpriteCountCycle = 15;
-
-/* Sprites are 21 lines tall, 42 when vertically expanded */
-constexpr uint8_t kSpriteHeight = 21;
+/* First of the two cycles that switch DMA on, sprite 0 pulls BA in the same cycle */
+constexpr uint16_t kSpriteDmaLead = 3;
 
 } /* namespace */
 
@@ -93,11 +91,10 @@ void Mos6569::set_line_capture(bool on, const Mmu * mmu, const Ram * ram)
   lines_.reset(new VicLines(mmu, ram));
 }
 
-/* Finish the line, collisions set the register on a 0 to nonzero change and raise their IRQ once */
-void Mos6569::capture_line_end(void)
+/* Draw one cycle, collisions set the register on a 0 to nonzero change and raise their IRQ once */
+void Mos6569::capture_cycle(void)
 {
-  const VicLineResult r = lines_->end_line(raster_, timing_->cycles_per_line,
-                                           timing_->lines_per_frame);
+  const VicCollisions r = lines_->step(*timing_, raster_, cycle_, regs_, badline_, !ba_, sprites_);
   if (r.sprite_sprite != 0) {
     if (regs_[kRegSprSprCol] == 0) raise_irq(kIrqSprite);
     regs_[kRegSprSprCol] = static_cast<data_t>(regs_[kRegSprSprCol] | r.sprite_sprite);
@@ -131,11 +128,8 @@ void Mos6569::reset(void)
   lp_high_ = true;
   lp_latched_ = false;
 
-  for (uint8_t i = 0; i < 8; i++) {
-    sprite_dma_[i] = false;
-    sprite_line_[i] = 0;
-    sprite_expand_toggle_[i] = false;
-  }
+  sprites_ = VicSprites();
+  sprite_match_ = 0;
   rebuild_sprite_ba();
 
   bus_.set_irq(IrqSource::Vic, false);
@@ -217,7 +211,7 @@ void Mos6569::check_badline(void)
 /**
  * @brief Work out the BA low cycles and the upcoming change from each of them
  *
- * Called when sprite DMA changes (cycle 55 or 15)
+ * Called when sprite DMA changes
  */
 void Mos6569::rebuild_sprite_ba(void)
 {
@@ -227,12 +221,12 @@ void Mos6569::rebuild_sprite_ba(void)
   sprite_ba_any_ = false;
 
   for (uint8_t n = 0; n < 8; n++) {
-    if (!sprite_dma_[n]) continue;
+    if (((sprites_.dma >> n) & 1) == 0) continue;
     sprite_ba_any_ = true;
 
     /* BA low from 3 cycles before the first fetch until the last, higher sprites wrap into the following line */
-    const uint16_t first = static_cast<uint16_t>(kSpriteFirstCycle + 2 * n - 3);
-    const uint16_t last  = static_cast<uint16_t>(kSpriteFirstCycle + 2 * n + 1);
+    const uint16_t first = static_cast<uint16_t>(timing_->sprite_fetch + 2 * n - kSpriteDmaLead);
+    const uint16_t last  = static_cast<uint16_t>(timing_->sprite_fetch + 2 * n + 1);
 
     for (uint16_t c = first; c <= last; c++) {
       uint16_t wrapped = c;
@@ -274,6 +268,86 @@ void Mos6569::update_ba(void)
   }
 }
 
+/* sprites */
+
+/* Enabled sprites with Y on this line, runs per line and on writes of the registers it reads */
+void Mos6569::match_sprites(void)
+{
+  const data_t enabled = regs_[kRegSprEnable];
+  const data_t line = static_cast<data_t>(raster_ & 0xff);
+  sprite_match_ = 0;
+  for (uint8_t n = 0; (enabled >> n) != 0; n++) {
+    if (((enabled >> n) & 1) != 0 && regs_[1 + 2 * n] == line) {
+      sprite_match_ = static_cast<uint8_t>(sprite_match_ | (1u << n));
+    }
+  }
+}
+
+/**
+ * @brief Sprite logic of the current cycle
+ *
+ * DMA is checked in two cycles from sprite_fetch - 3 on, register writes between them count
+ * MC is kept as the value after the three accesses of a row, they run from MCBASE on
+ */
+void Mos6569::update_sprites(void)
+{
+  if (cycle_ == kSpriteCountCycle) {
+    const uint8_t before = sprites_.dma;
+    for (uint8_t n = 0; n < 8; n++) {
+      if (((sprites_.advance >> n) & 1) == 0) continue;
+      sprites_.mcbase[n] = sprites_.mc[n];
+      if (sprites_.mcbase[n] == 63) sprites_.dma = static_cast<uint8_t>(sprites_.dma & ~(1u << n));
+    }
+    if (sprites_.dma != before) rebuild_sprite_ba();
+    return;
+  }
+
+  const uint16_t check = static_cast<uint16_t>(timing_->sprite_fetch - kSpriteDmaLead);
+  const uint8_t start = static_cast<uint8_t>(sprite_match_ & ~sprites_.dma);
+  if (start != 0 && (cycle_ == check || cycle_ == check + 1)) {
+    for (uint8_t n = 0; n < 8; n++) {
+      if (((start >> n) & 1) != 0) sprites_.mcbase[n] = 0;
+    }
+    sprites_.dma = static_cast<uint8_t>(sprites_.dma | start);
+    sprites_.advance = static_cast<uint8_t>(sprites_.advance | start);
+    rebuild_sprite_ba();
+  }
+
+  if (cycle_ == kSpriteExpandCycle) {
+    sprites_.advance = static_cast<uint8_t>(sprites_.advance ^ (sprites_.dma & regs_[kRegSprYExp]));
+  }
+
+  if (cycle_ == timing_->sprite_display) {
+    sprites_.display = static_cast<uint8_t>((sprites_.display | sprite_match_) & sprites_.dma);
+    for (uint8_t n = 0; n < 8; n++) {
+      const uint8_t step = ((sprites_.dma >> n) & 1) ? 3 : 0;
+      sprites_.mc[n] = static_cast<uint8_t>((sprites_.mcbase[n] + step) & 63);
+    }
+  }
+}
+
+/**
+ * @brief $d017 write: a cleared bit holds the expansion flip-flop set
+ *
+ * In cycle 15 that meets the MC to MCBASE transfer: bits 0, 2 and 4 come out as OR of both,
+ * bits 1, 3 and 5 as AND, the sprite goes on at another byte (sprite crunch)
+ */
+void Mos6569::write_sprite_expand(data_t value)
+{
+  regs_[kRegSprYExp] = value;
+  const uint8_t set = static_cast<uint8_t>(~(value | sprites_.advance));
+  if (set == 0) return;
+  /* cycle_ is one past the cycle of the write */
+  if (cycle_ == kSpriteCrunchCycle + 1) {
+    for (uint8_t n = 0; n < 8; n++) {
+      if (((set >> n) & 1) == 0) continue;
+      const uint8_t base = sprites_.mcbase[n], mc = sprites_.mc[n];
+      sprites_.mc[n] = static_cast<uint8_t>((0x2a & base & mc) | (0x15 & (base | mc)));
+    }
+  }
+  sprites_.advance = static_cast<uint8_t>(sprites_.advance | set);
+}
+
 /* the clock */
 
 void Mos6569::start_of_line(void)
@@ -286,12 +360,13 @@ void Mos6569::start_of_line(void)
   }
 
   check_badline();
+  match_sprites();
 }
 
 void Mos6569::end_of_line(void)
 {
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-  if (US_UNLIKELY(lines_ != nullptr)) capture_line_end();
+  if (US_UNLIKELY(lines_ != nullptr)) lines_->end_line(raster_, timing_->lines_per_frame);
 #endif
   raster_ = static_cast<uint16_t>(raster_ + 1);
   if (raster_ >= timing_->lines_per_frame) {
@@ -302,11 +377,7 @@ void Mos6569::end_of_line(void)
   }
   start_of_line();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-  if (US_UNLIKELY(lines_ != nullptr)) {
-    uint8_t snap[0x2f];
-    for (uint8_t i = 0; i < 0x2f; i++) snap[i] = regs_[i];
-    lines_->begin_line(raster_, snap);
-  }
+  if (US_UNLIKELY(lines_ != nullptr)) lines_->begin_line(raster_);
 #endif
 }
 
@@ -324,23 +395,23 @@ uint32_t Mos6569::cycles_to_event(void) const
   /* Line boundary moves the raster, at frame end the SID layer flushes */
   uint16_t next = timing_->cycles_per_line;
 
-  /* Sprites: cycle 55 (DMA switch on, Y matches), cycle 15 (line counter, once DMA is active)
-   * and the start/stop edges of each 5 cycle BA pull */
-  if (regs_[kRegSprEnable] != 0 && kSpriteDmaCycle >= cycle_ &&
-      kSpriteDmaCycle < next) {
-    next = kSpriteDmaCycle;
+  /* Sprites: DMA checks on a line one of them starts on. With DMA expansion flip-flop, display
+   * and counters, plus the start/stop edges of each 5 cycle BA pull */
+  const auto stop = [&](uint16_t at) { if (at >= cycle_ && at < next) next = at; };
+  if ((sprite_match_ & ~sprites_.dma) != 0) {
+    const uint16_t check = static_cast<uint16_t>(timing_->sprite_fetch - kSpriteDmaLead);
+    stop(check);
+    stop(static_cast<uint16_t>(check + 1));
   }
+  if ((sprites_.dma | sprites_.display) != 0) stop(timing_->sprite_display);
 
   if (sprite_ba_any_) {
-    /* Line counter and end of DMA at cycle 15 */
-    if (kSpriteCountCycle >= cycle_ && kSpriteCountCycle < next) {
-      next = kSpriteCountCycle;
-    }
+    stop(kSpriteCountCycle);
+    if ((sprites_.dma & regs_[kRegSprYExp]) != 0) stop(kSpriteExpandCycle);
 
     /* Where BA changes, sprite_ba_edges_ holds the union edges (windows are 5 cycles wide and 2 apart) */
     for (uint8_t i = 0; i < sprite_ba_nedges_; i++) {
-      const uint16_t at = sprite_ba_edges_[i];
-      if (at >= cycle_ && at < next) next = at;
+      stop(sprite_ba_edges_[i]);
     }
   }
 
@@ -424,46 +495,12 @@ void Mos6569::tick(void)
     check_badline();
   }
 
-  /* Sprite DMA switches on in cycle 55 for each enabled sprite whose Y matches this line */
-  if (cycle_ == kSpriteDmaCycle) {
-    const data_t enabled = regs_[kRegSprEnable];
-    const data_t line    = static_cast<data_t>(raster_ & 0xff);
-
-    bool changed = false;
-    for (uint8_t n = 0; n < 8; n++) {
-      const data_t sprite_y = regs_[static_cast<uint8_t>(0x01 + 2 * n)];
-      if ((enabled & (1u << n)) != 0 && sprite_y == line && !sprite_dma_[n]) {
-        sprite_dma_[n] = true;
-        sprite_line_[n] = 1; /* First of the 21 sprite lines */
-        sprite_expand_toggle_[n] = false;
-        changed = true;
-      }
-    }
-    if (changed) rebuild_sprite_ba();
-  }
-
-  /* Sprite lines are counted after the fetch windows (sprite 7 runs from cycle 55 into cycle 10 of the following line) */
-  if (cycle_ == kSpriteCountCycle) {
-    const data_t expand = regs_[kRegSprYExp];
-    bool changed = false;
-    for (uint8_t n = 0; n < 8; n++) {
-      if (!sprite_dma_[n]) continue;
-      if ((expand & (1u << n)) != 0) {
-        sprite_expand_toggle_[n] = !sprite_expand_toggle_[n];
-        if (sprite_expand_toggle_[n]) continue;
-      }
-      if (++sprite_line_[n] > kSpriteHeight) {
-        sprite_dma_[n] = false;
-        changed = true;
-      }
-    }
-    if (changed) rebuild_sprite_ba();
-  }
+  if (cycle_ == kSpriteCountCycle || (cycle_ >= 55 && cycle_ <= 59)) update_sprites();
 
   update_ba();
 
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-  if (US_UNLIKELY(lines_ != nullptr)) lines_->step(raster_, cycle_, regs_, badline_);
+  if (US_UNLIKELY(lines_ != nullptr)) capture_cycle();
 #endif
 
   if (++cycle_ > timing_->cycles_per_line) {
@@ -562,12 +599,18 @@ data_t Mos6569::io_read(addr_t addr)
   switch (r) {
     case kRegSprSprCol:
     case kRegSprBgCol: {
-      /* Collision registers clear on read, only line capture sets them */
+      /* Collision registers clear on read, only capture sets them */
       const data_t value = regs_[r];
       regs_[r] = 0;
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+      if (US_UNLIKELY(lines_ != nullptr)) lines_->note_bus(value);
+#endif
       return value;
     }
     default:
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+      if (US_UNLIKELY(lines_ != nullptr)) lines_->note_bus(peek(r));
+#endif
       return peek(r);
   }
 }
@@ -601,9 +644,8 @@ void Mos6569::io_write(addr_t addr, data_t value)
       set_raster_irq(static_cast<uint16_t>((raster_irq_ & 0x100) | value));
       break;
 
-    case kRegSprEnable:
     case kRegSprYExp:
-      regs_[r] = value;
+      write_sprite_expand(value);
       break;
 
     case kRegIrqFlags:
@@ -625,14 +667,15 @@ void Mos6569::io_write(addr_t addr, data_t value)
 
     default:
       if (r < 0x2f) regs_[r] = value;
+      if (r == kRegSprEnable || (r < 0x10 && (r & 1) != 0)) match_sprites();
       break;
   }
 
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-  if (US_UNLIKELY(lines_ != nullptr) && r < 0x2f) {
+  if (US_UNLIKELY(lines_ != nullptr)) {
     /* A late bad line halts the CPU in the opcode fetch after this write, without a CPU the bus reads $ff */
     if (r == kRegControl1 && bus_.cpu() != nullptr) lines_->note_fetch(bus_.cpu()->pc());
-    lines_->note_write(cycle_, r, value);
+    lines_->note_write(value);
   }
 #endif
 

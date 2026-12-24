@@ -5,12 +5,11 @@
  * vic_lines.h
  * Per raster line picture capture for the VIC-II (C64 display builds only)
  *
- * Mos6569 steps VicLines through every cycle with its registers and bad line state:
- * VC/VMLI/RC and the display or idle state, c- and g-accesses, graphics sequencer and
- * border flip-flops. The end of a line adds sprites from the register state at the start
- * of the line and a log of the writes during it, giving 384 color indices and the
- * collision bits. Two frame buffers swap at the frame wrap, vic_render() copies the
- * finished one.
+ * Mos6569 steps VicLines through every cycle with its registers, bad line, BA and sprite DMA
+ * state: VC/VMLI/RC and the display or idle state, c-, g- and s-accesses, graphics and sprite
+ * sequencers, border flip-flops. Each cycle gives 8 pixels and the collision bits, the end of
+ * a line merges the layers into 384 color indices. Two frame buffers swap at the frame wrap,
+ * vic_render() copies the finished one.
  *
  * Frame geometry: column 0 is cycle 12 (8 pixels per cycle), row 0 is raster line 15,
  * which puts the 320x200 window at x 32, y 36 as in vic_render.h
@@ -51,6 +50,7 @@
 #include "mmu.h"
 #include "ram.h"
 #include "types.h"
+#include "vic_timing.h"
 
 namespace usbsid {
 
@@ -58,8 +58,8 @@ constexpr int kVicLineW   = 384;  /* Frame width in pixels */
 constexpr int kVicLineH   = 272;  /* Frame height in lines */
 constexpr int kVicLineTop = 15;   /* Raster line of frame row 0 */
 
-/** @brief Collision bits found on one line, one bit per sprite */
-struct VicLineResult {
+/** @brief Collision bits of one cycle, one bit per sprite */
+struct VicCollisions {
   uint8_t sprite_sprite = 0;  /* $d01e */
   uint8_t sprite_data = 0;    /* $d01f */
 };
@@ -91,10 +91,8 @@ class VicLines
     /** @brief Last finished frame, kVicLineW * kVicLineH color indices, nullptr before one exists */
     const uint8_t * frame(void) const { return ready_ ? frame_[cur_ ^ 1].data() : nullptr; }
 
-    /**
-     * @brief Start a line, regs are the registers $d000-$d02e before any write of this line
-     */
-    void begin_line(uint16_t raster, const uint8_t * regs)
+    /** @brief Start a line */
+    void begin_line(uint16_t raster)
     {
       if (raster == 0) {
         /* The chip clears only VCBASE per frame. RC, display state, matrix line, sequencer and
@@ -109,45 +107,43 @@ class VicLines
           display_ = false;
           main_ = true;
           seq_ = Sequencer();
+          for (SpriteSequencer & s : sprite_) s = SpriteSequencer();
+          pending_ = active_ = 0;
+          written_ = true;
           std::memset(mat_, 0, sizeof(mat_));
           std::memset(col_, 0, sizeof(col_));
         }
-        std::memset(sp_show_, 0, sizeof(sp_show_));
-        std::memset(sp_row_, 0, sizeof(sp_row_));
-        std::memset(sp_sub_, 0, sizeof(sp_sub_));
-        std::memset(sp_data_, 0, sizeof(sp_data_));
       }
       if (!collecting_) return;
-      std::memcpy(regs0_, regs, kRegs);
-      nlog_ = 0;
       vc_ = vcbase_;
       vmli_ = 0;
-      ba_low_ = 0;
       edge_ = main_;
     }
 
-    /** @brief Register write inside the current line, takes effect from cycle (1 based) */
-    void note_write(uint16_t cycle, uint8_t reg, uint8_t value)
-    {
-      if (!collecting_ || reg >= kRegs || nlog_ >= kMaxLog) return;
-      log_[nlog_].cycle = static_cast<uint8_t>(cycle > 255 ? 255 : cycle);
-      log_[nlog_].reg = reg;
-      log_[nlog_].value = value;
-      nlog_++;
-    }
+    /** @brief Byte of a CPU access to a VIC register, on the bus for the rest of the cycle */
+    void note_bus(uint8_t value) { bus_ = value; }
+    void note_write(uint8_t value) { bus_ = value; written_ = true; }
 
     /**
      * @brief One cycle of the current line: memory accesses, border flip-flops and 8 pixels
      *
+     * @param t  timing of the model
      * @param raster  line number
      * @param c  cycle, 1 based
      * @param regs  registers as this cycle sees them
      * @param bad  bad line condition in this cycle
+     * @param ba_low  BA is low in this cycle
+     * @param sprites  sprite DMA state after this cycle
      */
-    void step(uint16_t raster, uint16_t c, const uint8_t * regs, bool bad)
+    VicCollisions step(const VicTiming & t, uint16_t raster, uint16_t c, const uint8_t * regs, bool bad,
+                       bool ba_low, const VicSprites & sprites)
     {
-      if (!collecting_ || mmu_ == nullptr || ram_ == nullptr) return;
+      if (!collecting_ || mmu_ == nullptr || ram_ == nullptr) return VicCollisions();
       const uint8_t d011 = regs[0x11];
+
+      /* Sprite accesses. slot counts cycles from the pointer access of sprite 0 */
+      const int slot = c - t.sprite_fetch + (c < t.sprite_fetch ? t.cycles_per_line : 0);
+      fetch_sprites(slot, regs[0x18], sprites);
 
       /* First clock phase. g-access in cycles 16-55, display or idle as the cycle before left it */
       const bool g = c >= 16 && c <= 55;
@@ -193,6 +189,7 @@ class VicLines
       } else {
         seq_.set_mode(d011, regs[0x16]);
       }
+      const VicCollisions hits = draw_sprites(t, c, slot - 1, regs, sprites);
       seq_.load(cell, g && !vborder_, regs[0x16]);
 
       /* Second clock phase: a bad line starts display state, it lasts when the condition goes away */
@@ -220,8 +217,8 @@ class VicLines
       /* c-access: matrix byte and color RAM nibble, from the screen pointer of this cycle
        * AEC follows BA after 3 cycles, accesses before that read $ff with the color nibble
        * from the CPU bus, the opcode the CPU waits for */
-      ba_low_ = (bad && c >= 12 && c <= 54) ? static_cast<uint8_t>(ba_low_ + 1) : 0;
-      if (ba_low_ != 0 && c >= 15) {
+      ba_low_ = ba_low ? static_cast<uint8_t>(std::min(ba_low_ + 1, 4)) : 0;
+      if (bad && c >= 15 && c <= 54) {
         if (ba_low_ <= 3) {
           mat_[vmli_] = 0xff;
           col_[vmli_] = opcode_ & 0x0f;
@@ -237,120 +234,29 @@ class VicLines
       if (raster == (rsel ? 51 : 55) && (d011 & 0x10)) vborder_ = vborder_set_ = false;
       if (bottom) vborder_set_ = true;
       if (c == 1) vborder_ = vborder_set_;
+      return hits;
     }
 
     /**
-     * @brief Finish a line: add sprites and border to the pixels, return the collisions
+     * @brief Finish a line: merge graphics, sprites and border
      *
      * @param raster  line number
-     * @param cpl  cycles per line
      * @param lines  lines per frame
      */
-    VicLineResult end_line(uint16_t raster, uint16_t cpl, uint16_t lines)
+    void end_line(uint16_t raster, uint16_t lines)
     {
-      VicLineResult result;
-      if (!collecting_ || mmu_ == nullptr || ram_ == nullptr) return result;
-
-      /* Register value at a cycle, for lookups out of order */
-      const auto at = [&](uint8_t reg, int c) -> uint8_t {
-        uint8_t v = regs0_[reg];
-        for (int i = 0; i < nlog_; i++) {
-          if (log_[i].reg == reg && log_[i].cycle <= c) v = log_[i].value;
-        }
-        return v;
-      };
-
-      /* Pixels with the color registers resolved */
-      uint8_t gpx[kVicLineW];
-      for (int x = 0; x < kVicLineW; x++) {
-        gpx[x] = (pix_[x] & kRegColor) ? reg_col_[pix_[x] & 7][(x + 7) / 8] : pix_[x];
-      }
-
-      /* Sprites shown on this line, data fetched on the line before */
-      uint8_t line[kVicLineW];
-      std::memcpy(line, gpx, sizeof(line));
-      uint8_t spmask[kVicLineW];
-      std::memset(spmask, 0, sizeof(spmask));
-      for (int n = 7; n >= 0; n--) {
-        if (!sp_show_[n]) continue;
-        const uint8_t xl = regs0_[2 * n];
-        const int est = ((regs0_[0x10] >> n) & 1 ? 0x100 : 0) + xl;
-        const int c = std::max(1, std::min<int>(cpl, 12 + (est + 8) / 8));
-        const int sx = (at(static_cast<uint8_t>(2 * n), c) | (((at(0x10, c) >> n) & 1) ? 0x100 : 0)) + 8;
-        const uint8_t own = at(static_cast<uint8_t>(0x27 + n), c) & 0x0f;
-        const uint8_t mc1 = at(0x25, c) & 0x0f;
-        const uint8_t mc2 = at(0x26, c) & 0x0f;
-        const bool xs = (at(0x1d, c) >> n) & 1;
-        const bool mc = (at(0x1c, c) >> n) & 1;
-        const bool back = (at(0x1b, c) >> n) & 1;
-        for (int b = 0; b < 3; b++) {
-          const data_t bits = sp_data_[n][b];
-          const int steps = mc ? 4 : 8;
-          for (int i = 0; i < steps; i++) {
-            uint8_t col;
-            if (mc) {
-              const int pair = (bits >> (6 - 2 * i)) & 3;
-              if (pair == 0) continue;
-              col = (pair == 1) ? mc1 : (pair == 2) ? own : mc2;
-            } else {
-              if (!(bits & (0x80 >> i))) continue;
-              col = own;
-            }
-            const int width = (mc ? 2 : 1) * (xs ? 2 : 1);
-            const int x = sx + (b * 8 + i * (mc ? 2 : 1)) * (xs ? 2 : 1);
-            for (int px = 0; px < width; px++) {
-              const int xx = x + px;
-              if (xx < 0 || xx >= kVicLineW) continue;
-              if (spmask[xx] != 0) result.sprite_sprite |= static_cast<uint8_t>(spmask[xx] | (1u << n));
-              if (fore_[xx] && !bord_[xx]) result.sprite_data |= static_cast<uint8_t>(1u << n);
-              spmask[xx] |= static_cast<uint8_t>(1u << n);
-              /* Lowest sprite wins, its own priority bit picks sprite or graphics */
-              line[xx] = (back && fore_[xx]) ? gpx[xx] : col;
-            }
-          }
-        }
-      }
+      if (!collecting_) return;
 
       /* Border over everything
        * Lines above the first row follow the last raster line on screen (NTSC lower border) */
       const int row = static_cast<int>(raster) + (raster < kVicLineTop ? lines : 0) - kVicLineTop;
       if (row < kVicLineH) {
         uint8_t * out = frame_[cur_].data() + static_cast<size_t>(row) * kVicLineW;
-        for (int x = 0; x < kVicLineW; x++) out[x] = bord_[x] ? reg_col_[0][(x + 7) / 8] : line[x];
-        last_border_ = reg_col_[0][kChunks];
-      }
-
-      /* Sprite DMA for the following line: Y compare in cycle 55, rows count after each line */
-      {
-        const int c55 = std::min<int>(cpl, 55);
-        const uint8_t enable = at(0x15, c55);
-        const uint8_t yexp = at(0x17, c55);
-        for (int n = 0; n < 8; n++) {
-          if (sp_show_[n]) {
-            if ((yexp >> n) & 1) {
-              sp_sub_[n] ^= 1;
-              if (sp_sub_[n] == 0) sp_row_[n]++;
-            } else {
-              sp_row_[n]++;
-            }
-            if (sp_row_[n] > 20) sp_show_[n] = false;
-          }
-          if (!sp_show_[n] && ((enable >> n) & 1) &&
-              at(static_cast<uint8_t>(1 + 2 * n), c55) == (raster & 0xff)) {
-            sp_show_[n] = true;
-            sp_row_[n] = 0;
-            sp_sub_[n] = 0;
-          }
-          if (sp_show_[n]) {
-            const int cp = std::min<int>(cpl, 58 + 2 * n);
-            const addr_t screen = static_cast<addr_t>((at(0x18, cp) & 0xf0) << 6);
-            const addr_t ptr = static_cast<addr_t>(
-              mmu_->vic_read(static_cast<addr_t>(screen + 0x3f8 + n)) * 64);
-            for (int b = 0; b < 3; b++) {
-              sp_data_[n][b] = mmu_->vic_read(static_cast<addr_t>(ptr + sp_row_[n] * 3 + b));
-            }
-          }
+        for (int x = 0; x < kVicLineW; x++) {
+          const uint8_t p = bord_[x] ? kRegColor : (spr_[x] != kNoSprite) ? spr_[x] : pix_[x];
+          out[x] = (p & kRegColor) ? reg_col_[p & 7][(x + 7) / 8] : p;
         }
+        last_border_ = reg_col_[0][kChunks];
       }
 
       /* Frame end: rows no raster line reaches (NTSC) take the border color, swap buffers */
@@ -362,18 +268,14 @@ class VicLines
         ready_ = true;
         collecting_ = false;
       }
-      return result;
     }
 
   private:
-    static constexpr int kRegs = 0x2f;
-    static constexpr int kMaxLog = 256;
     static constexpr int kChunks = 48;
-
-    struct Write { uint8_t cycle, reg, value; };
 
     /* Pixel value that stands for a color register: this bit plus the offset from $d020 */
     static constexpr uint8_t kRegColor = 0x10;
+    static constexpr uint8_t kNoSprite = 0xff;
 
     /* One character cell of a line: g-access byte, matrix byte, color nibble */
     struct Cell { uint8_t bits, code, color; };
@@ -468,6 +370,158 @@ class VicLines
       }
     };
 
+    /**
+     * @brief Shift register of one sprite
+     *
+     * An X match starts it. The accesses of the sprite hold it, clear it and load the row fetched,
+     * an X position past them shows that row on the same line
+     */
+    struct SpriteSequencer {
+      uint8_t pointer = 0;
+      uint8_t data[3] = { 0, 0, 0 };
+      uint32_t shift = 0;
+      uint8_t pixel = 0;      /* Value at the output: 0 none, 1 $d025, 2 own color, 3 $d026 */
+      bool active = false;
+      bool halt = false;
+      bool step_x = true;     /* X expansion flip-flop */
+      bool pair_start = true; /* Multicolor flip-flop */
+      uint16_t x = 0;         /* X position as the compare sees it, one cycle late */
+      /* Registers as of the X match */
+      bool wide = false, multi = false, behind = false;
+      uint8_t color[4] = { 0, 0, 0, 0 };
+
+      uint8_t next(void)
+      {
+        if (!active) return 0;
+        if (shift == 0 && pixel == 0) {
+          active = false;
+          return 0;
+        }
+        if (!halt) {
+          if (step_x) {
+            if (!multi) {
+              pixel = static_cast<uint8_t>((shift >> 22) & 2);
+            } else {
+              if (pair_start) pixel = static_cast<uint8_t>((shift >> 22) & 3);
+              pair_start = !pair_start;
+            }
+            shift = (shift << 1) & 0xffffff;
+          }
+          step_x = !wide || !step_x;
+        }
+        return pixel;
+      }
+    };
+
+    /**
+     * @brief s-accesses: second clock phase of the cycle before, first phase of this one
+     *
+     * The pointer is read on every line. Without DMA the data accesses return the idle byte in the
+     * first phase and the CPU bus in the second, as do those before BA was low for 3 cycles
+     */
+    void fetch_sprites(int slot, uint8_t d018, const VicSprites & sprites)
+    {
+      const auto read = [&](int n, int b) {
+        const int at = sprite_[n].pointer * 64 + ((sprites.mcbase[n] + b) & 63);
+        return mmu_->vic_read(static_cast<addr_t>(at));
+      };
+      if (slot >= 1 && slot <= 16) {
+        const int n = (slot - 1) >> 1;
+        const bool own = ((sprites.dma >> n) & 1) != 0 && ba_low_ > 3;
+        const int b = ((slot - 1) & 1) ? 2 : 0;
+        sprite_[n].data[b] = own ? read(n, b) : bus_;
+      }
+      bus_ = 0xff;
+      if (slot < 16) {
+        const int n = slot >> 1;
+        if ((slot & 1) == 0) {
+          sprite_[n].pointer = mmu_->vic_read(static_cast<addr_t>(((d018 & 0xf0) << 6) + 0x3f8 + n));
+        } else {
+          sprite_[n].data[1] = ((sprites.dma >> n) & 1) ? read(n, 1) : mmu_->vic_read(0x3fff);
+        }
+      }
+    }
+
+    /**
+     * @brief 8 pixels of all sprites, output runs one cycle behind the accesses
+     *
+     * @param slot  sprite access slot of the cycle before
+     */
+    VicCollisions draw_sprites(const VicTiming & t, uint16_t c, int slot, const uint8_t * regs,
+                               const VicSprites & sprites)
+    {
+      VicCollisions hits;
+      const bool shown = c >= 14 && c < 14 + kChunks;
+      const int column = (c - 14) * 8;
+      if (shown) std::memset(spr_ + column, kNoSprite, 8);
+
+      /* X position of the first pixel, 0 lies in cycle 15 */
+      const int before = (c == 1) ? t.cycles_per_line : c - 1;
+      int xpos = (before - 14) * 8;
+      if (before < 14) xpos += (t.cycles_per_line == 63) ? 504 : 512;
+      else if (t.cycles_per_line == 65 && before >= 63) xpos -= 8; /* X stands still for one cycle */
+
+      const uint8_t pending = (before == t.sprite_display) ? sprites.display : pending_;
+      /* Sprites with something to do: shifting, own accesses, X match in this cycle */
+      uint8_t busy = active_;
+      if (slot >= 0 && slot < 16) busy |= static_cast<uint8_t>(1u << (slot >> 1));
+      for (int n = 0; ((pending_ | pending) >> n) != 0; n++) {
+        if (((sprite_[n].x ^ xpos) & 0x1f8) == 0) busy |= static_cast<uint8_t>((pending_ | pending) & (1u << n));
+      }
+
+      uint8_t mask[8] = { 0 }, color[8] = { 0 };
+      bool behind[8] = { false };
+      bool any = false;
+      for (int n = 7; n >= 0 && busy != 0; n--) {
+        const uint8_t bit = static_cast<uint8_t>(1u << n);
+        if ((busy & bit) == 0) continue;
+        SpriteSequencer & s = sprite_[n];
+        const bool pointer = slot == 2 * n;
+        const bool load = slot == 2 * n + 1;
+        for (int i = 0; i < 8; i++) {
+          if (load && i == 2) s.active = false;
+          if (pointer && i == 3) s.halt = true;
+          if (load && i == 4) s.shift = static_cast<uint32_t>((s.data[0] << 16) | (s.data[1] << 8) | s.data[2]);
+          if (load && i == 7) s.halt = false;
+          if (!s.active && !s.halt && s.x == xpos + i && ((i < 4 ? pending_ : pending) & bit)) {
+            s.active = s.step_x = s.pair_start = true;
+            s.behind = ((ctl_[0] >> n) & 1) != 0;
+            s.multi = ((ctl_[1] >> n) & 1) != 0;
+            s.wide = ((ctl_[2] >> n) & 1) != 0;
+            s.color[1] = regs[0x25] & 0x0f;
+            s.color[2] = regs[0x27 + n] & 0x0f;
+            s.color[3] = regs[0x26] & 0x0f;
+          }
+          const uint8_t pixel = s.next();
+          if (pixel == 0) continue;
+          /* Lowest sprite wins, its own priority bit picks sprite or graphics */
+          any = true;
+          mask[i] |= bit;
+          color[i] = s.color[pixel];
+          behind[i] = s.behind;
+        }
+        active_ = static_cast<uint8_t>(s.active ? (active_ | bit) : (active_ & ~bit));
+      }
+      pending_ = pending;
+      if (written_) {
+        written_ = false;
+        for (int n = 0; n < 8; n++) {
+          sprite_[n].x = static_cast<uint16_t>(regs[2 * n] | (((regs[0x10] >> n) & 1) << 8));
+        }
+        for (int i = 0; i < 3; i++) ctl_[i] = regs[0x1b + i];
+      }
+      if (!any) return hits;
+
+      for (int i = 0; i < 8; i++) {
+        if (mask[i] == 0) continue;
+        const bool fore = shown && fore_[column + i] != 0;
+        if (mask[i] & (mask[i] - 1)) hits.sprite_sprite |= mask[i];
+        if (fore && !bord_[column + i]) hits.sprite_data |= mask[i];
+        if (shown && !(behind[i] && fore)) spr_[column + i] = color[i];
+      }
+      return hits;
+    }
+
     /* g-access in display state */
     data_t fetch_graphics(uint8_t d011, uint8_t d018, uint8_t code) const
     {
@@ -489,10 +543,6 @@ class VicLines
     bool collecting_ = false;
     uint8_t last_border_ = 0;
 
-    uint8_t regs0_[kRegs] = { 0 };
-    Write log_[kMaxLog];
-    int nlog_ = 0;
-
     /* State the chip carries from line to line */
     uint16_t vcbase_ = 0;
     uint8_t rc_ = 0;
@@ -501,23 +551,26 @@ class VicLines
     bool vborder_set_ = true;  /* Its flip-flop, taken over at the left compare */
     bool main_ = true;
     Sequencer seq_;
+    SpriteSequencer sprite_[8];
+    uint8_t pending_ = 0;      /* Sprites that start on X match */
+    uint8_t active_ = 0;       /* Sprites with a running shift register */
+    bool written_ = true;      /* Registers written, copies one cycle late follow */
+    uint8_t ctl_[3] = { 0 };   /* $d01b-$d01d one cycle late */
+    uint8_t ba_low_ = 0;       /* Cycles since BA went low, 4 at most */
+    uint8_t bus_ = 0xff;       /* Byte of the last CPU access to the VIC in this cycle */
     uint8_t opcode_ = 0xff;    /* Byte on the CPU bus while a late bad line halts the CPU */
 
     /* Line in progress */
     uint16_t vc_ = 0;
     uint8_t vmli_ = 0;
-    uint8_t ba_low_ = 0;       /* Cycles since the bad line pulled BA */
     bool edge_ = true;         /* Main border flip-flop as the output sees it, one chunk late */
     uint8_t pix_[kVicLineW] = { 0 };   /* Color, or kRegColor and a register */
     uint8_t fore_[kVicLineW] = { 0 };  /* Foreground */
+    uint8_t spr_[kVicLineW] = { 0 };   /* Sprite color or kNoSprite */
     uint8_t bord_[kVicLineW] = { 0 };  /* Main border */
     uint8_t reg_col_[5][kChunks + 1] = { { 0 } }; /* $d020-$d024 per chunk */
     uint8_t mat_[40] = { 0 };
     uint8_t col_[40] = { 0 };
-    bool sp_show_[8] = { false };
-    uint8_t sp_row_[8] = { 0 };
-    uint8_t sp_sub_[8] = { 0 };
-    uint8_t sp_data_[8][3] = { { 0 } };
 };
 
 } /* namespace usbsid */

@@ -25,6 +25,7 @@
  *
  */
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -974,6 +975,90 @@ void test_sprites_lines(void)
   }
 }
 
+/* One sprite in color 7 at line 100 with the given rows set, all borders open at the sides */
+std::vector<uint8_t> sprite_frame(int n, int x, const std::vector<int> & bytes, std::vector<Wr> writes, uint8_t enable = 0xff)
+{
+  Machine m;
+  setup(m);
+  for (int b : bytes) m.ram().dma_write(static_cast<addr_t>(0x3000 + 64 * n + b), 0xff);
+  sprite_on(m, n, x, 100);
+  m.vic().io_write(static_cast<uint8_t>(0x27 + n), 7);
+  m.vic().io_write(0x15, static_cast<uint8_t>((1 << n) & enable));
+  vic_line_capture(m, true);
+  open_side(writes, 98, 125);
+  std::stable_sort(writes.begin(), writes.end(), [](const Wr & a, const Wr & b) {
+    return a.raster != b.raster ? a.raster < b.raster : a.cycle < b.cycle;
+  });
+  play(m, 3, writes);
+  return vic_render(m);
+}
+
+void test_sprite_rows(void)
+{
+  std::vector<int> all;
+  for (int i = 0; i < 63; i++) all.push_back(i);
+
+  /* Accesses past the X position: the row shows on the line that fetched it */
+  std::vector<uint8_t> f = sprite_frame(0, 0x150, all, {});
+  US_CHECK_EQ_U(fpx(f, 350, 100), 6u, "X before the accesses: nothing on the line of the match");
+  US_CHECK_EQ_U(fpx(f, 350, 101), 7u, "first row one line below");
+  US_CHECK_EQ_U(fpx(f, 350, 121), 7u, "last row");
+  f = sprite_frame(0, 0x170, all, {});
+  US_CHECK_EQ_U(fpx(f, 380, 100), 7u, "X behind the accesses: first row on the line of the match");
+  US_CHECK_EQ_U(fpx(f, 380, 120), 7u, "last row one line higher");
+  US_CHECK_EQ_U(fpx(f, 380, 121), 6u, "and gone after it");
+  US_CHECK_EQ_U(fpx(f, 1, 101), 6u, "24 pixels end before the left edge");
+
+  /* X runs to $1f7 on a line of 63 cycles */
+  f = sprite_frame(0, 0x1f0, all, {});
+  US_CHECK_EQ_U(fpx(f, 0, 105), 7u, "X $1f0 is the first column of the frame");
+  US_CHECK_EQ_U(fpx(f, 24, 105), 6u, "24 pixels wide");
+  f = sprite_frame(0, 0x1f8, all, {});
+  US_CHECK_EQ_U(fpx(f, 0, 105), 6u, "X $1f8 never matches");
+  US_CHECK_EQ_U(fpx(f, 10, 105), 6u, "nor wraps");
+
+  /* Enabled between the two DMA checks: first byte is $ff, BA went low 2 cycles before it */
+  f = sprite_frame(0, 100, {}, { { 99, 1, 0x15, 0 }, { 100, 56, 0x15, 1 } });
+  US_CHECK_EQ_U(fpx(f, 108, 101), 7u, "late enable: first byte reads the open bus");
+  US_CHECK_EQ_U(fpx(f, 116, 101), 6u, "late enable: second byte comes from memory");
+  US_CHECK_EQ_U(fpx(f, 124, 101), 6u, "late enable: third too");
+  US_CHECK_EQ_U(fpx(f, 108, 102), 6u, "late enable: second row is right");
+
+  /* Y gone in the display cycle: DMA runs, no sprite */
+  f = sprite_frame(0, 100, all, { { 99, 1, 0x01, 100 }, { 100, 57, 0x01, 200 } });
+  US_CHECK_EQ_U(fpx(f, 110, 105), 6u, "no Y match in cycle 58: sprite stays hidden");
+
+  /* Same on the line DMA restarts: display was on, stays on */
+  f = sprite_frame(0, 100, all, { { 99, 1, 0x01, 100 }, { 121, 20, 0x01, 121 }, { 121, 57, 0x01, 200 } });
+  US_CHECK_EQ_U(fpx(f, 110, 130), 7u, "restart without a match in cycle 58 shows");
+  US_CHECK_EQ_U(fpx(f, 110, 142), 7u, "for 21 rows");
+  US_CHECK_EQ_U(fpx(f, 110, 143), 6u, "and ends");
+
+  /* Crunch: byte 1 leads the second row */
+  f = sprite_frame(0, 100, { 1 }, { { 99, 1, 0x17, 1 }, { 101, 16, 0x17, 0 } });
+  US_CHECK_EQ_U(fpx(f, 108, 101), 6u, "crunch: row 0 starts with byte 0");
+  US_CHECK_EQ_U(fpx(f, 116, 101), 7u, "crunch: byte 1 in the middle");
+  US_CHECK_EQ_U(fpx(f, 108, 102), 7u, "crunch: byte 1 at the left");
+  US_CHECK_EQ_U(fpx(f, 116, 102), 6u, "crunch: byte 2 follows");
+
+  /* Pointer read in cycle 58 */
+  for (int cycle = 58; cycle <= 59; cycle++) {
+    Machine m;
+    setup(m);
+    for (int i = 0; i < 63; i++) m.ram().dma_write(static_cast<addr_t>(0x3040 + i), 0xff);
+    sprite_on(m, 0, 100, 100);
+    m.vic().io_write(0x27, 7);
+    vic_line_capture(m, true);
+    play(m, 2, {});
+    run_to(m, 100, cycle);
+    m.ram().dma_write(0x07f8, 0xc1);
+    run_to(m, 0, 1);
+    f = vic_render(m);
+    US_CHECK_EQ_U(fpx(f, 110, 101), cycle == 58 ? 7u : 6u, "pointer changed before or after its access");
+    US_CHECK_EQ_U(fpx(f, 110, 102), 7u, "pointer changed: row after it");
+  }
+}
+
 void test_collisions(void)
 {
   Machine m;
@@ -1003,6 +1088,13 @@ void test_collisions(void)
   play(m, 2, {});
   US_CHECK_EQ_U(m.vic().irq_flags() & 0x04, 0u, "no new IRQ while the register holds bits");
   US_CHECK_EQ_U(m.vic().io_read(0x1e), 3u, "collision bits stay set meanwhile");
+
+  /* Set in the cycle of the pixel */
+  run_to(m, 106, 18);
+  US_CHECK_EQ_U(m.vic().io_read(0x1e), 0u, "no hit before X 30");
+  run_to(m, 106, 22);
+  US_CHECK_EQ_U(m.vic().io_read(0x1e), 3u, "hit on the same line");
+  run_to(m, 0, 1);
 
   /* Sprite against foreground graphics */
   m.vic().io_write(0x15, 0x01);
@@ -1085,6 +1177,7 @@ int us_test_vic_render(void)
   test_cycle_accuracy();
   test_den_edges();
   test_sprites_lines();
+  test_sprite_rows();
   test_collisions();
   test_dump_env();
 

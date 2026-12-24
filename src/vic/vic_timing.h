@@ -47,14 +47,25 @@ struct VicTiming {
   uint16_t lines_per_frame;
   uint32_t clock_hz;
   const char * name;
+  uint8_t sprite_fetch;    /* Cycle of the pointer access of sprite 0, sprite n follows 2n cycles later */
+  uint8_t sprite_display;  /* Cycle that switches sprite display on and loads MC */
 };
 
 /* Cycles and lines per chip, clock rates as accepted by USBSID-Pico (DEFAULT, PAL, NTSC, DREAN, NTSC2) */
 constexpr VicTiming kVicTiming[static_cast<uint8_t>(VideoModel::Count)] = {
-  { 63, 312,  985248, "PAL 6569"         },
-  { 65, 263, 1022727, "NTSC 6567R8"      },
-  { 64, 262, 1022727, "NTSC 6567R56A"    },
-  { 65, 312, 1023440, "PAL-N 6572"       },
+  { 63, 312,  985248, "PAL 6569",         58, 58 },
+  { 65, 263, 1022727, "NTSC 6567R8",      59, 59 },
+  { 64, 262, 1022727, "NTSC 6567R56A",    59, 58 },
+  { 65, 312, 1023440, "PAL-N 6572",       59, 59 },
+};
+
+/* Sprite DMA state, one bit or entry per sprite. Mos6569 owns it, the picture reads it */
+struct VicSprites {
+  uint8_t dma = 0;           /* Data accesses run, BA goes low for them */
+  uint8_t display = 0;       /* Sprite shows on X match */
+  uint8_t advance = 0xff;    /* Y expansion flip-flop, set: MCBASE takes MC over */
+  uint8_t mcbase[8] = { 0 }; /* First data byte of the row */
+  uint8_t mc[8] = { 0 };     /* Data counter past the accesses of the row */
 };
 
 US_ALWAYS_INLINE const VicTiming & vic_timing(VideoModel model)

@@ -76,7 +76,7 @@ class Mos6569 final : public ClockedDevice, public IoDevice
      * @brief Run up to the given tick count, skipping uneventful cycles
      *
      * Per line only BA low (bad line), BA back, the raster compare and the line boundary matter
-     * With sprites fetching every cycle is walked (fetch windows overlap and wrap into the following line)
+     * With sprites on the cycles of their DMA logic and the BA edges come on top
      */
     void catch_up(cycle_t target_ticks) US_RAM_ATTR;
 
@@ -125,14 +125,14 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     uint16_t visible_raster(void) const US_RAM_ATTR;
     data_t irq_flags(void) const { return irq_flags_; }
     data_t irq_enable(void) const { return irq_enable_; }
-    bool sprite_dma(uint8_t n) const { return sprite_dma_[n & 7]; }
+    bool sprite_dma(uint8_t n) const { return ((sprites_.dma >> (n & 7)) & 1) != 0; }
 
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
     /**
      * @brief Capture every raster line while running (picture views and dumps only)
      *
-     * With capture on the VIC walks every cycle (bad lines, VC/RC, memory accesses, borders,
-     * sprites at the end of a line) and draws into a 384x272 color index frame and sets the collision registers
+     * With capture on the VIC walks every cycle (bad lines, VC/RC, memory accesses, sprites, borders),
+     * draws into a 384x272 color index frame and sets the collision registers
      * $d01e and $d01f with their interrupt bits. Costs about a millisecond per frame
      * With capture off nothing of this runs and playback is unchanged
      * The first complete frame is ready one frame wrap after switching on
@@ -187,7 +187,7 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     Bus & bus_;
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
     std::unique_ptr<VicLines> lines_;
-    void capture_line_end(void);
+    void capture_cycle(void);
 #endif
     VideoModel model_ = VideoModel::Pal6569;
     const VicTiming * timing_ = &kVicTiming[0];
@@ -210,12 +210,10 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     data_t irq_flags_ = 0;
     data_t irq_enable_ = 0;
 
-    /* Sprite DMA, enough to steal the right cycles */
-    bool sprite_dma_[8] = { false };
-    uint8_t sprite_line_[8] = { 0 };
-    bool sprite_expand_toggle_[8] = { false };
+    VicSprites sprites_;
+    uint8_t sprite_match_ = 0; /* Enabled sprites whose Y is the current line */
 
-    /* Cycles of a line where sprite DMA pulls BA low, rebuilt when sprite DMA changes (max twice a line)
+    /* Cycles of a line where sprite DMA pulls BA low, rebuilt when sprite DMA changes (DMA check cycles and cycle 16)
      * Edge list = cycles whose BA differs from the previous cycle (previous line last cycle precedes cycle 1)
      * Sprite windows are 5 cycles wide and 2 apart, they merge, only the union edges count */
     static constexpr uint16_t kMaxLineCycles = 72; /* PAL 63, NTSC 65 */
@@ -224,8 +222,13 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     uint8_t sprite_ba_nedges_ = 0;
     bool sprite_ba_any_ = false;
 
-    /** @brief Rebuild the two tables above from sprite_dma_ */
+    /** @brief Rebuild the two tables above from sprites_.dma */
     void rebuild_sprite_ba(void) US_RAM_ATTR;
+
+    /** @brief Sprite DMA on and off, expansion flip-flop, display and counters of this cycle */
+    void update_sprites(void) US_RAM_ATTR;
+    void match_sprites(void) US_RAM_ATTR;
+    void write_sprite_expand(data_t value) US_RAM_ATTR;
 };
 
 } /* namespace usbsid */

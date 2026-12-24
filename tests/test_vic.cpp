@@ -27,6 +27,7 @@
  *
  */
 
+#include <vector>
 #include <cstdio>
 
 #include "core/bus.h"
@@ -411,6 +412,104 @@ int test_sprite_dma(void)
     US_CHECK_EQ_U(low, 0u, "a disabled sprite steals nothing");
   }
 
+  return 0;
+}
+
+/* Register write in a cycle of a line, cycle 1 is the first */
+struct LineWrite { uint16_t line; unsigned cycle; uint8_t reg; data_t value; };
+
+/* DMA of sprite 0 over one frame: lines it runs on and BA low cycles, display off */
+struct DmaCount { unsigned lines, ba_low; };
+
+DmaCount count_dma(VideoModel model, data_t enable, data_t expand, const std::vector<LineWrite> & writes)
+{
+  VicRig r(model);
+  r.write(0x11, 0x0b);
+  r.write(0x01, 100);
+  r.write(0x15, enable);
+  r.write(0x17, expand);
+  r.goto_line(0);
+  DmaCount count = { 0, 0 };
+  size_t at = 0;
+  const unsigned frame = vic_cycles_per_frame(model);
+  const unsigned cpl = vic_timing(model).cycles_per_line;
+  for (unsigned i = 0; i < frame; i++) {
+    r.run(1);
+    if (!r.bus.ba()) count.ba_low++;
+    if (i % cpl == 57 && r.vic.sprite_dma(0)) count.lines++;
+    while (at < writes.size() && writes[at].line * cpl + writes[at].cycle - 1 == i) {
+      r.write(writes[at].reg, writes[at].value);
+      at++;
+    }
+  }
+  return count;
+}
+
+int test_sprite_logic(void)
+{
+  const VideoModel pal = VideoModel::Pal6569;
+
+  /* BA of one sprite per model, cycles in line order, sprites past the line end run on into cycle 1 */
+  struct Window { VideoModel model; uint8_t sprite; unsigned first, last; };
+  const Window windows[] = {
+    { pal, 0, 55, 59 },                      { pal, 3, 61, 2 },                      { pal, 7, 6, 10 },
+    { VideoModel::Ntsc6567R8, 0, 56, 60 },   { VideoModel::Ntsc6567R8, 3, 62, 1 },   { VideoModel::Ntsc6567R8, 7, 5, 9 },
+    { VideoModel::Ntsc6567R56A, 0, 56, 60 }, { VideoModel::Ntsc6567R56A, 3, 62, 2 }, { VideoModel::Ntsc6567R56A, 7, 6, 10 },
+    { VideoModel::PalN6572, 0, 56, 60 },     { VideoModel::PalN6572, 3, 62, 1 },     { VideoModel::PalN6572, 7, 5, 9 },
+  };
+  for (const Window & w : windows) {
+    VicRig r(w.model);
+    r.write(0x11, 0x0b);
+    r.write(static_cast<uint8_t>(1 + 2 * w.sprite), 100);
+    r.write(0x15, static_cast<data_t>(1u << w.sprite));
+    r.goto_line(103);
+    const unsigned cpl = r.vic.timing().cycles_per_line;
+    bool right = true;
+    for (unsigned c = 1; c <= cpl; c++) {
+      r.run(1);
+      const bool want = (w.first <= w.last) ? (c >= w.first && c <= w.last) : (c >= w.first || c <= w.last);
+      if (r.bus.ba() == want) right = false;
+    }
+    US_CHECK(right, "%s: sprite %u holds BA in cycles %u-%u", r.vic.timing().name, w.sprite, w.first, w.last);
+  }
+
+  /* Late enable: two checks, the second one gives BA one cycle less on the first line */
+  struct Late { VideoModel model; unsigned cycle, lines, ba_low; };
+  const Late late[] = {
+    { pal, 54, 21, 105 },                    { pal, 55, 21, 104 },                    { pal, 56, 0, 0 },
+    { VideoModel::Ntsc6567R8, 55, 21, 105 }, { VideoModel::Ntsc6567R8, 56, 21, 104 }, { VideoModel::Ntsc6567R8, 57, 0, 0 },
+  };
+  for (const Late & l : late) {
+    const DmaCount n = count_dma(l.model, 0, 0, { { 100, l.cycle, 0x15, 1 } });
+    US_CHECK(n.lines == l.lines && n.ba_low == l.ba_low, "%s: enable in cycle %u: %u lines, BA low %u, want %u and %u",
+             vic_timing(l.model).name, l.cycle, n.lines, n.ba_low, l.lines, l.ba_low);
+  }
+  US_CHECK_EQ_U(count_dma(pal, 1, 0, { { 100, 54, 0x01, 90 } }).lines, 0u, "Y moved away before both checks");
+  US_CHECK_EQ_U(count_dma(pal, 1, 0, { { 100, 55, 0x01, 90 } }).lines, 21u, "Y moved away after the first check");
+  US_CHECK_EQ_U(count_dma(pal, 1, 0, { { 105, 20, 0x15, 0 } }).lines, 21u, "disable does not stop DMA");
+
+  /* Expansion */
+  US_CHECK_EQ_U(count_dma(pal, 1, 1, {}).lines, 42u, "expanded sprite");
+  US_CHECK_EQ_U(count_dma(pal, 1, 0, { { 100, 55, 0x17, 1 }, { 101, 20, 0x17, 0 } }).lines, 22u,
+                "expanded in cycle 56 of the first line only: one line more");
+  US_CHECK_EQ_U(count_dma(pal, 1, 0, { { 100, 56, 0x17, 1 }, { 101, 20, 0x17, 0 } }).lines, 21u,
+                "expanded one cycle later: flip-flop stays");
+  std::vector<LineWrite> stretch;
+  for (uint16_t l = 101; l <= 110; l++) {
+    stretch.push_back({ l, 20, 0x17, 0 });
+    stretch.push_back({ l, 24, 0x17, 1 });
+  }
+  US_CHECK_EQ_U(count_dma(pal, 1, 1, stretch).lines, 52u, "stretch: ten lines repeat the first row");
+
+  /* Crunch: MCBASE 0 and MC 3 give 1, the counter misses 63 once and wraps */
+  US_CHECK_EQ_U(count_dma(pal, 1, 1, { { 101, 14, 0x17, 0 } }).lines, 21u, "expansion cleared in cycle 14: plain sprite");
+  US_CHECK_EQ_U(count_dma(pal, 1, 1, { { 101, 15, 0x17, 0 } }).lines, 43u, "cleared in cycle 15: crunch");
+  US_CHECK_EQ_U(count_dma(pal, 1, 1, { { 101, 16, 0x17, 0 } }).lines, 22u, "cleared in cycle 16: row 0 repeats once");
+  US_CHECK_EQ_U(count_dma(VideoModel::Ntsc6567R8, 1, 1, { { 101, 15, 0x17, 0 } }).lines, 43u, "NTSC crunches in cycle 15 too");
+
+  /* DMA ends in cycle 16 of line 121 and starts again in cycle 55 of that line */
+  US_CHECK_EQ_U(count_dma(pal, 1, 0, { { 110, 20, 0x01, 121 } }).lines, 42u, "restart on the line DMA ends");
+  US_CHECK_EQ_U(count_dma(pal, 1, 0, { { 110, 20, 0x01, 120 } }).lines, 21u, "a match while DMA runs does nothing");
   return 0;
 }
 
@@ -851,6 +950,16 @@ void setup_one_sprite(Machine & m)
   m.vic().io_write(0xd015, 0x01);
 }
 
+/** @brief Eight sprites and a CPU loop writing $d017 at moving cycles: stretch and crunch */
+void setup_crunch(Machine & m)
+{
+  setup_sprites(m);
+  /* sei / loop: lda #0 / sta $d017 / lda #$ff / sta $d017 / jmp loop */
+  const data_t code[] = { 0x78, 0xa9, 0x00, 0x8d, 0x17, 0xd0, 0xa9, 0xff, 0x8d, 0x17, 0xd0, 0x4c, 0x41, 0x03 };
+  for (size_t i = 0; i < sizeof(code); i++) m.ram().dma_write(static_cast<addr_t>(0x0340 + i), code[i]);
+  m.cpu().pc(0x0340);
+}
+
 int test_skipping_matches_stepping(void)
 {
   /* No sprites: four cycles of a 63 cycle line do anything */
@@ -864,6 +973,7 @@ int test_skipping_matches_stepping(void)
      stops where the union of the windows changes and walks 5.2%. 10 is the tripwire:
      windows are 5 cycles wide and 2 apart, per sprite edges would stop every 2 cycles */
   lockstep("eight sprites", setup_sprites, 10);
+  lockstep("sprite crunch", setup_crunch, 100);
 
   return 0;
 }
@@ -886,6 +996,7 @@ int us_test_vic(void)
   test_badlines();
   test_light_pen();
   test_sprite_dma();
+  test_sprite_logic();
   test_kernal_boot_with_vic();
   test_cpu_cycles_per_frame();
   test_acid800_timing();

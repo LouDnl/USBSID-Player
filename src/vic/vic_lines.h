@@ -477,6 +477,15 @@ class VicLines
         }
         return pixel;
       }
+
+      /* 8565 and 8562: a multicolor pair that starts as the first data byte arrives takes its low bit
+       * from bit 7 of its pointer, on the bus before it. Accesses hold that pair for 8 pixels */
+      void race_pointer(void)
+      {
+        if (active && step_x && pair_start && shift != 0) {
+          shift = (shift & ~0x400000u) | (static_cast<uint32_t>(pointer & 0x80) << 15);
+        }
+      }
     };
 
     /**
@@ -554,7 +563,10 @@ class VicLines
         const bool plain = !pointer && !load && !written_ && (match & bit) == 0;
         for (int i = 0; i < 8; i++) {
           if (!plain) {
-            if (load && i == 2) s.active = false;
+            if (i == 2) {
+              if (load) s.active = false;
+              else if (pointer && multi && t.hmos) s.race_pointer();
+            }
             if (pointer && i == 3) s.halt = true;
             if (load && i == 4) s.shift = static_cast<uint32_t>((s.data[0] << 16) | (s.data[1] << 8) | s.data[2]);
             if (i == 6) {

@@ -1327,6 +1327,40 @@ void test_hmos_splits(void)
             "666" + gap + rep("66227733", 2) + "66677677" + gap, "8565: multicolor to hires inside a pair, its color stays");
 }
 
+/* 8565 and 8562: a multicolor pair that starts as its sprite reads data shows bit 7 of the pointer */
+void test_pointer_race(void)
+{
+  const auto row = [](VideoModel model, int x, uint8_t pointer, uint8_t byte) {
+    Machine m;
+    m.vic().set_model(model);
+    setup(m);
+    for (int i = 0; i < 63; i++) m.ram().dma_write(static_cast<addr_t>(64 * pointer + i), byte);
+    sprite_on(m, 0, x, 100);
+    m.ram().dma_write(0x07f8, pointer);
+    for (const Wr & w : { Wr{ 0, 0, 0x27, 7 }, Wr{ 0, 0, 0x25, 2 }, Wr{ 0, 0, 0x26, 3 }, Wr{ 0, 0, 0x1c, 1 }, Wr{ 0, 0, 0x15, 1 } }) {
+      m.vic().io_write(w.reg, w.value);
+    }
+    vic_line_capture(m, true);
+    std::vector<Wr> writes;
+    open_side(writes, 98, 125);
+    play(m, 3, writes);
+    const std::vector<uint8_t> f = vic_render(m);
+    std::string s;
+    for (int i = x + 8; i < 372; i++) s += "0123456789abcdef"[fpx(f, i, 110)];
+    return s;
+  };
+  const std::string end = "66", threes(18, '3'), sevens(18, '7');
+  check_row(row(VideoModel::Pal6569, 0x150, 0x30, 0xff), threes + "33333333" + end, "6569: held pair stays 11");
+  check_row(row(VideoModel::Pal6569, 0x150, 0xc0, 0xaa), sevens + "77777777" + end, "6569: held pair stays 10");
+  check_row(row(VideoModel::Pal8565, 0x150, 0x30, 0xff), threes + "77777777" + end, "8565: 11 turns 10, pointer below $80");
+  check_row(row(VideoModel::Pal8565, 0x150, 0xc0, 0xaa), sevens + "33333333" + end, "8565: 10 turns 11, pointer from $80");
+  check_row(row(VideoModel::Pal8565, 0x150, 0x30, 0xaa), sevens + "77777777" + end, "8565: 10 stays, pointer below $80");
+  check_row(row(VideoModel::Pal8565, 0x151, 0x30, 0xff), threes.substr(1) + "33333333" + end, "8565: pair that started a pixel earlier");
+  /* Accesses of a 65 cycle line are one cycle later */
+  check_row(row(VideoModel::Ntsc8562, 0x158, 0x30, 0xff), threes + "77", "8562: 11 turns 10");
+  check_row(row(VideoModel::Ntsc6567R8, 0x158, 0x30, 0xff), threes + "33", "6567R8: held pair stays 11");
+}
+
 /* 6569R1 switches sprite display on in time for a match at X $163: open bus bytes one line above it */
 void test_first_6569_sprite(void)
 {
@@ -1502,6 +1536,7 @@ int us_test_vic_render(void)
   test_mode_splits();
   test_sprite_splits();
   test_hmos_splits();
+  test_pointer_race();
   test_first_6569_sprite();
   test_split_collisions();
   test_collisions();

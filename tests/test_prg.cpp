@@ -177,14 +177,14 @@ int run_through_loader(const char * name, uint64_t cycle_limit)
   }
 
   uint64_t cycles = 0;
-  data_t border = c64.machine.vic().peek(kRegBorder);
+  data_t border = c64.machine.vic().peek(kRegBorder) & 0x0f;
   while (cycles < cycle_limit &&
          border != kBorderPassed && border != kBorderFailed) {
     c64.machine.tick();
     ++cycles;
-    if ((cycles & 0x3ff) == 0) border = c64.machine.vic().peek(kRegBorder);
+    if ((cycles & 0x3ff) == 0) border = c64.machine.vic().peek(kRegBorder) & 0x0f;
   }
-  border = c64.machine.vic().peek(kRegBorder);
+  border = c64.machine.vic().peek(kRegBorder) & 0x0f;
 
   const addr_t stopped_at = c64.machine.cpu().pc();
   const data_t code = c64.result();

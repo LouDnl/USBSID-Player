@@ -295,8 +295,8 @@ class VicLines
               if (spmask[xx] != 0) result.sprite_sprite |= static_cast<uint8_t>(spmask[xx] | (1u << n));
               if (gfore[xx] && !bord[xx]) result.sprite_data |= static_cast<uint8_t>(1u << n);
               spmask[xx] |= static_cast<uint8_t>(1u << n);
-              if (back && gfore[xx]) continue;
-              line[xx] = col;
+              /* Lowest sprite wins, its own priority bit picks sprite or graphics */
+              line[xx] = (back && gfore[xx]) ? gpx[xx] : col;
             }
           }
         }
@@ -375,13 +375,9 @@ class VicLines
       const auto put = [&](int i, uint8_t c, bool fore) {
         const int x = x0 + i;
         if (x < 0 || x >= kVicLineW) return;
-        gpx[x] = c;
+        gpx[x] = invalid ? 0 : c; /* Invalid mode is black, foreground stays */
         gfore[x] = (fore && fetched) ? 1 : 0;
       };
-      if (invalid) {
-        for (int i = 0; i < 8; i++) put(i, 0, false);
-        return;
-      }
       data_t bits;
       if (!disp) {
         /* Idle access: byte $3fff, $39ff with ECM, matrix and color read as zero */
@@ -390,7 +386,9 @@ class VicLines
         color = 0;
       } else if (bmm) {
         const addr_t base = (d018 & 0x08) ? 0x2000 : 0;
-        bits = mmu_->vic_read(static_cast<addr_t>(base + cell * 8 + rc));
+        addr_t at = static_cast<addr_t>(base + cell * 8 + rc);
+        if (ecm) at &= 0xf9ff; /* ECM holds address bits 9 and 10 low */
+        bits = mmu_->vic_read(at);
       } else {
         const int glyph = ecm ? (code & 0x3f) : code;
         const addr_t chars = static_cast<addr_t>(((d018 >> 1) & 0x07) << 11);

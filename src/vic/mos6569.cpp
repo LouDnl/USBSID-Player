@@ -152,6 +152,14 @@ void Mos6569::raise_irq(data_t source)
   update_irq_line();
 }
 
+/* Compare is edge triggered: a new value matching the current line raises at once */
+void Mos6569::set_raster_irq(uint16_t value)
+{
+  if (value == raster_irq_) return;
+  raster_irq_ = value;
+  if (value == visible_raster()) raise_irq(kIrqRaster);
+}
+
 /* bad lines and BA */
 
 void Mos6569::check_badline(void)
@@ -480,8 +488,13 @@ data_t Mos6569::peek(uint8_t reg) const
         (((irq_flags_ & irq_enable_ & 0x0f) != 0) ? kIrqAny : 0));
     case kRegIrqEnable:
       return static_cast<data_t>(irq_enable_ | 0xf0);
+    case kRegControl2:
+      return static_cast<data_t>(regs_[r] | 0xc0); /* Unused bits read 1 */
+    case kRegMemPtr:
+      return static_cast<data_t>(regs_[r] | 0x01);
     default:
       if (r >= 0x2f) return 0xff; /* Unconnected registers read $ff */
+      if (r >= 0x20) return static_cast<data_t>(regs_[r] | 0xf0); /* 4 bit colors */
       return regs_[r];
   }
 }
@@ -515,8 +528,8 @@ void Mos6569::io_write(addr_t addr, data_t value)
   switch (r) {
     case kRegControl1:
       regs_[kRegControl1] = value;
-      raster_irq_ = static_cast<uint16_t>((raster_irq_ & 0x00ff) |
-                                          ((value & 0x80) ? 0x100 : 0));
+      set_raster_irq(static_cast<uint16_t>((raster_irq_ & 0x00ff) |
+                                           ((value & 0x80) ? 0x100 : 0)));
       /* Enabling the display inside the first display line counts */
       if (raster_ == kFirstDisplayLine && (value & 0x10) != 0) den_seen_ = true;
       check_badline();
@@ -524,7 +537,7 @@ void Mos6569::io_write(addr_t addr, data_t value)
       break;
 
     case kRegRaster:
-      raster_irq_ = static_cast<uint16_t>((raster_irq_ & 0x100) | value);
+      set_raster_irq(static_cast<uint16_t>((raster_irq_ & 0x100) | value));
       break;
 
     case kRegSprEnable:
@@ -542,6 +555,12 @@ void Mos6569::io_write(addr_t addr, data_t value)
       irq_enable_ = static_cast<data_t>(value & 0x0f);
       update_irq_line();
       break;
+
+    case kRegLightPenX:
+    case kRegLightPenY:
+    case kRegSprSprCol:
+    case kRegSprBgCol:
+      break; /* Read only */
 
     default:
       if (r < 0x2f) regs_[r] = value;

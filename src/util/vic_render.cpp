@@ -87,12 +87,10 @@ void draw_graphics(Machine & machine, const Regs & r, Window & w)
       for (int line = 0; line < 8; line++) {
         const int y = row * 8 + line;
         const int x0 = col * 8;
-        if (invalid) {
-          for (int i = 0; i < 8; i++) put_px(w, x0 + i, y, 0, false);
-          continue;
-        }
         if (r.bmm) {
-          const data_t bits = mmu.vic_read(static_cast<addr_t>(r.bitmap + cell * 8 + line));
+          addr_t at = static_cast<addr_t>(r.bitmap + cell * 8 + line);
+          if (r.ecm) at &= 0xf9ff; /* ECM holds address bits 9 and 10 low */
+          const data_t bits = mmu.vic_read(at);
           if (!r.mcm) {
             for (int i = 0; i < 8; i++) {
               const bool on = (bits & (0x80 >> i)) != 0;
@@ -134,6 +132,8 @@ void draw_graphics(Machine & machine, const Regs & r, Window & w)
       }
     }
   }
+  /* Invalid mode is black, foreground stays */
+  if (invalid) std::fill(std::begin(w.color), std::end(w.color), static_cast<uint8_t>(0));
 }
 
 void draw_sprites(Machine & machine, const Regs & r, Window & w)
@@ -149,8 +149,8 @@ void draw_sprites(Machine & machine, const Regs & r, Window & w)
   const uint8_t mc1 = vic.peek(0x25) & 0x0f;
   const uint8_t mc2 = vic.peek(0x26) & 0x0f;
 
-  /* Sprite 7 first, sprite 0 ends on top */
-  for (int n = 7; n >= 0; n--) {
+  /* Sprite 0 first, a pixel belongs to the lowest sprite: fore bit 1 marks it taken */
+  for (int n = 0; n < 8; n++) {
     if (!(enable & (1 << n))) continue;
     const int sx = (vic.peek(static_cast<uint8_t>(2 * n)) | ((msb & (1 << n)) ? 0x100 : 0)) - kSpriteX0;
     const int sy = vic.peek(static_cast<uint8_t>(2 * n + 1)) - kSpriteY0;
@@ -185,7 +185,9 @@ void draw_sprites(Machine & machine, const Regs & r, Window & w)
               const int xx = x + px;
               if (xx < 0 || xx >= kVicDisplayW) continue;
               const int at = y * kVicDisplayW + xx;
-              if (back && w.fore[at]) continue;
+              if (w.fore[at] & 2) continue;
+              w.fore[at] |= 2;
+              if (back && (w.fore[at] & 1)) continue;
               w.color[at] = c;
             }
           }

@@ -35,6 +35,9 @@
 #include "test_common.h"
 #include "tests.h"
 #include "vic_timing.h"
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#include "vic_render.h"
+#endif
 
 #ifndef US_ASSET_DIR
 #define US_ASSET_DIR "assets"
@@ -385,6 +388,234 @@ int test_kernal_boot_with_vic(void)
 }
 
 
+/* ---- raster compare writes ---------------------------------------------- */
+
+int test_raster_compare_write(void)
+{
+  {
+    VicRig r;
+    r.write(0x1a, 0x01);
+    r.write(0x12, 0x20);
+    r.goto_line(0x64);
+    r.run(10);
+    r.write(0x19, 0x0f);
+    r.write(0x12, 0x64);
+    US_CHECK(r.bus.irq_asserted(), "compare written to the current line fires at once");
+    r.write(0x19, 0x01);
+    r.write(0x12, 0x64);
+    US_CHECK(r.bus.irq_asserted() == false, "same value again is no edge");
+    r.run(40);
+    US_CHECK(r.bus.irq_asserted() == false, "no second interrupt in the line");
+    r.write(0x12, 0x20);
+    US_CHECK(r.bus.irq_asserted() == false, "another line does not fire");
+  }
+
+  {
+    /* bit 8 of the compare through $d011 */
+    VicRig r;
+    r.write(0x12, 0x04);
+    r.goto_line(0x104);
+    r.run(10);
+    r.write(0x19, 0x0f);
+    r.write(0x11, 0x9b);
+    US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x01u, "$d011 bit 7 completes the match");
+    r.write(0x19, 0x01);
+    r.write(0x11, 0x9b);
+    US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x00u, "unchanged $d011 is no edge");
+  }
+
+  {
+    /* a write around the line start fires once */
+    VicRig r;
+    r.write(0x12, 0x20);
+    r.goto_line(0x64);
+    r.write(0x19, 0x0f);
+    r.write(0x12, 0x64);          /* still reads as line $63 */
+    US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x00u, "not ahead of the line");
+    r.run(1);
+    US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x01u, "cycle 1 fires");
+    r.write(0x19, 0x01);
+    r.run(30);
+    US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x00u, "once only");
+  }
+
+  {
+    /* line 0 before its compare in cycle 2 */
+    VicRig r;
+    r.write(0x12, 0x20);
+    r.goto_line(0);
+    r.run(1);
+    r.write(0x19, 0x0f);
+    r.write(0x12, 0x00);
+    US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x00u, "counter still shows the last line");
+    r.run(1);
+    US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x01u, "cycle 2 fires for line 0");
+    r.write(0x19, 0x01);
+    r.write(0x12, 0x00);
+    r.run(30);
+    US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x00u, "line 0 once only");
+  }
+
+  return 0;
+}
+
+/* ---- register read back ------------------------------------------------- */
+
+int test_register_reads(void)
+{
+  VicRig r;
+  const uint8_t ro[] = { 0x13, 0x14, 0x1e, 0x1f };
+  for (uint8_t reg : ro) {
+    r.write(reg, 0xff);
+    US_CHECK_EQ_U(r.read(reg), 0x00u, "read only register ignores writes");
+  }
+
+  r.write(0x16, 0x00);
+  US_CHECK_EQ_U(r.read(0x16), 0xc0u, "$d016 bits 6 and 7 read 1");
+  r.write(0x18, 0x14);
+  US_CHECK_EQ_U(r.read(0x18), 0x15u, "$d018 bit 0 reads 1");
+  for (uint8_t reg = 0x20; reg <= 0x2e; reg++) {
+    r.write(reg, 0x05);
+    US_CHECK_EQ_U(r.read(reg), 0xf5u, "color upper nybble reads 1");
+    US_CHECK_EQ_U(r.vic.peek(reg), 0xf5u, "peek matches the read");
+  }
+  r.write(0x15, 0x00);
+  US_CHECK_EQ_U(r.read(0x15), 0x00u, "other registers read as written");
+
+  return 0;
+}
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+/* ---- picture: sprite priority and invalid modes ------------------------- */
+
+/* Text screen of glyph 1 (left half set) with color 5, two solid sprites at the top left of the window */
+void setup_picture(Machine & m)
+{
+  for (addr_t a = 0x0400; a < 0x0800; a++) m.ram().dma_write(a, 1);
+  for (addr_t a = 0x2000; a < 0x4000; a++) m.ram().dma_write(a, 0);
+  for (addr_t a = 0x2008; a < 0x2010; a++) m.ram().dma_write(a, 0xf0);
+  for (addr_t a = 0x3000; a < 0x3080; a++) m.ram().dma_write(a, 0xff);
+  for (int i = 0; i < 1000; i++) m.ram().write_color(static_cast<addr_t>(i), 5);
+  m.ram().dma_write(0x07f8, 0xc0);
+  m.ram().dma_write(0x07f9, 0xc1);
+  m.vic().io_write(0x11, 0x1b);
+  m.vic().io_write(0x16, 0xc8);
+  m.vic().io_write(0x18, 0x18);
+  m.vic().io_write(0x21, 6);
+  m.vic().io_write(0x00, 24);
+  m.vic().io_write(0x01, 50);
+  m.vic().io_write(0x02, 24);
+  m.vic().io_write(0x03, 50);
+  m.vic().io_write(0x27, 7);
+  m.vic().io_write(0x28, 8);
+  m.vic().io_write(0x15, 0x03);
+}
+
+/* Pixel of the display window */
+uint8_t pic(const std::vector<uint8_t> & f, int x, int y)
+{
+  return f[static_cast<size_t>(y + kVicBorderY) * kVicFrameW + static_cast<size_t>(x + kVicBorderX)];
+}
+
+/* Snapshot renderer first, then three frames of line capture */
+std::vector<uint8_t> picture(Machine & m, bool capture)
+{
+  vic_line_capture(m, false);
+  if (capture) {
+    vic_line_capture(m, true);
+    for (int f = 0; f < 3; f++) {
+      const uint64_t target = m.vic().frames() + 1;
+      while (m.vic().frames() < target) m.vic().tick();
+    }
+  }
+  return vic_render(m);
+}
+
+int test_sprite_priority(void)
+{
+  for (int capture = 0; capture < 2; capture++) {
+    Machine m;
+    setup_picture(m);
+    m.vic().io_write(0x1b, 0x01); /* sprite 0 behind, sprite 1 in front */
+    std::vector<uint8_t> f = picture(m, capture != 0);
+    US_CHECK_EQ_U(pic(f, 0, 0), 5u, "sprite 0 behind hides sprite 1, graphics show");
+    US_CHECK_EQ_U(pic(f, 4, 0), 7u, "sprite 0 over background");
+    m.vic().io_write(0x1b, 0x02);
+    f = picture(m, capture != 0);
+    US_CHECK_EQ_U(pic(f, 0, 0), 7u, "sprite 0 in front decides alone");
+    m.vic().io_write(0x15, 0x02);
+    f = picture(m, capture != 0);
+    US_CHECK_EQ_U(pic(f, 0, 0), 5u, "sprite 1 alone behind foreground");
+    US_CHECK_EQ_U(pic(f, 4, 0), 8u, "sprite 1 alone over background");
+  }
+
+  return 0;
+}
+
+int test_invalid_modes(void)
+{
+  Machine m;
+  setup_picture(m);
+  m.vic().io_write(0x15, 0x01);
+
+  /* ECM + MCM text: hires cell, bit 1 is foreground */
+  m.vic().io_write(0x11, 0x5b);
+  m.vic().io_write(0x16, 0xd8);
+  m.vic().io_write(0x1b, 0x01);
+  std::vector<uint8_t> f = picture(m, false);
+  US_CHECK_EQ_U(pic(f, 0, 0), 0u, "foreground hides the sprite in black");
+  US_CHECK_EQ_U(pic(f, 4, 0), 7u, "sprite over background");
+  US_CHECK_EQ_U(pic(f, 100, 100), 0u, "graphics are black");
+  picture(m, true);
+  m.vic().io_read(0x1f);
+  picture(m, false);
+
+  /* collisions, one mode at a time: sprite pixels over graphics columns 0-23 */
+  struct Case { const char * what; data_t d011, d016, color, bits; bool hit; };
+  const Case cases[] = {
+    { "ECM MCM text hires bit",    0x5b, 0xd8, 5,  0xf0, true },
+    { "ECM MCM text hires empty",  0x5b, 0xd8, 5,  0x00, false },
+    { "ECM MCM text pair 01",      0x5b, 0xd8, 13, 0x55, false },
+    { "ECM MCM text pair 10",      0x5b, 0xd8, 13, 0xaa, true },
+    { "ECM BMM bit",               0x7b, 0xc8, 5,  0x80, true },
+    { "ECM BMM MCM pair 01",       0x7b, 0xd8, 5,  0x55, false },
+    { "ECM BMM MCM pair 11",       0x7b, 0xd8, 5,  0xff, true },
+  };
+  for (const Case & c : cases) {
+    Machine n;
+    setup_picture(n);
+    n.vic().io_write(0x15, 0x01);
+    const bool bitmap = (c.d011 & 0x20) != 0;
+    const addr_t from = bitmap ? 0x2000 : 0x2008;
+    const addr_t to = bitmap ? 0x3000 : 0x2010;
+    for (addr_t a = from; a < to; a++) n.ram().dma_write(a, c.bits);
+    for (int i = 0; i < 1000; i++) n.ram().write_color(static_cast<addr_t>(i), c.color);
+    n.vic().io_write(0x11, c.d011);
+    n.vic().io_write(0x16, c.d016);
+    f = picture(n, true);
+    US_CHECK(((n.vic().io_read(0x1f) & 1) != 0) == c.hit, "%s: sprite data collision", c.what);
+    US_CHECK(pic(f, 100, 100) == 0, "%s: black", c.what);
+  }
+
+  /* ECM bitmap: address bits 9 and 10 stay low, cell 64 reads the data of cell 0 */
+  for (int capture = 0; capture < 2; capture++) {
+    Machine n;
+    setup_picture(n);
+    n.vic().io_write(0x15, 0x01);
+    for (addr_t a = 0x2000; a < 0x2008; a++) n.ram().dma_write(a, 0xff);
+    for (addr_t a = 0x2008; a < 0x2010; a++) n.ram().dma_write(a, 0x00);
+    n.vic().io_write(0x11, 0x7b);
+    n.vic().io_write(0x1b, 0x01);
+    n.vic().io_write(0x00, 24 + 24 * 8); /* cell 64: row 1, column 24 */
+    n.vic().io_write(0x01, 58);
+    f = picture(n, capture != 0);
+    US_CHECK_EQ_U(pic(f, 24 * 8, 8), 0u, "ECM bitmap foreground from the wrapped address");
+  }
+
+  return 0;
+}
+#endif
+
 /* ---- skipping equals stepping ------------------------------------------- */
 
 /**
@@ -510,6 +741,12 @@ int us_test_vic(void)
 
   test_frame_timing();
   test_raster_irq();
+  test_raster_compare_write();
+  test_register_reads();
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  test_sprite_priority();
+  test_invalid_modes();
+#endif
   test_badlines();
   test_sprite_dma();
   test_kernal_boot_with_vic();

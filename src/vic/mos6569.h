@@ -157,6 +157,8 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     enum : uint8_t {
       kRegControl1  = 0x11,
       kRegRaster    = 0x12,
+      kRegLightPenX = 0x13,
+      kRegLightPenY = 0x14,
       kRegSprEnable = 0x15,
       kRegControl2  = 0x16,
       kRegSprYExp   = 0x17,
@@ -169,6 +171,7 @@ class Mos6569 final : public ClockedDevice, public IoDevice
 
     void update_irq_line(void) US_RAM_ATTR;
     void raise_irq(data_t source) US_RAM_ATTR;
+    void set_raster_irq(uint16_t value) US_RAM_ATTR;
     void check_badline(void) US_RAM_ATTR;
     void update_ba(void) US_RAM_ATTR;
     void catch_up_now(void) US_RAM_ATTR;

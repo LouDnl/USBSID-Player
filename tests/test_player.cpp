@@ -126,7 +126,7 @@ static uint16_t cia1_latch_after_setup(uint8_t video_flags)
 }
 
 /* Video model after loading a one song PSID with the given flags, on a machine preset to NTSC */
-static VideoModel model_after_load(uint8_t video_flags, bool keep)
+static VideoModel model_after_load(uint8_t video_flags, bool keep, VideoModel model = VideoModel::Ntsc6567R8)
 {
   std::vector<data_t> file(0x7c + 4, 0);
   memcpy(file.data(), "PSID", 4);
@@ -138,7 +138,7 @@ static VideoModel model_after_load(uint8_t video_flags, bool keep)
   file[0x78] = 0x04; file[0x79] = 0x02;
   file[0x7c] = 0x60;
 
-  TestC64 c64(VideoModel::Ntsc6567R8);
+  TestC64 c64(model);
   Player player(c64.machine);
   player.keep_video_model(keep);
   if (!player.load_sid(file.data(), file.size())) return VideoModel::Count;
@@ -153,6 +153,14 @@ int test_unspecified_clock_is_pal(void)
            "a tune that states NTSC keeps NTSC");
   US_CHECK(model_after_load(0x00, true) == VideoModel::Ntsc6567R8,
            "a forced model survives an unspecified clock");
+
+  /* A forced chip goes with tunes of its own standard */
+  const VideoModel c64c = VideoModel::Pal8565;
+  US_CHECK(model_after_load(0x00, true, c64c) == c64c, "a forced chip survives an unspecified clock");
+  US_CHECK(model_after_load(0x04, true, c64c) == c64c, "a forced chip survives a tune of its standard");
+  US_CHECK(model_after_load(0x08, true, c64c) == VideoModel::Ntsc6567R8, "a tune of the other standard gets its default chip");
+  US_CHECK(model_after_load(0x04, true, VideoModel::Ntsc6567R8) == VideoModel::Pal6569, "forced NTSC gives way to a PAL tune");
+  US_CHECK(model_after_load(0x04, false, c64c) == VideoModel::Pal6569, "a chip that is not forced does not stay");
   return 0;
 }
 

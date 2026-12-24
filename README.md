@@ -118,6 +118,11 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
                     for anyone relying on that behavior specifically
   -P,  --pal        force PAL timing
   -N,  --ntsc       force NTSC timing
+  --vic MODEL       VIC chip: 6569 (default for PAL), 6569r1, 6569r5,
+                    8565, 6572 (PAL-N), 6567 (default for NTSC), 6567r56a
+                    or 8562. Forces its video standard like -P or -N,
+                    refused with the other one. A SID file that asks for
+                    another standard plays on its default chip
 
   hardware:
   -rr               read the SID back from the chip, not the mirror

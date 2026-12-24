@@ -97,6 +97,11 @@ const Opt kOpts[] = {
     "run without hardware, useful for checking a tune", Gate::Always },
   { "pal", "-P,  --pal", "force PAL timing", "force PAL timing", Gate::Always },
   { "ntsc", "-N,  --ntsc", "force NTSC timing", "force NTSC timing", Gate::Always },
+  { "vic", "--vic MODEL", nullptr,
+    "VIC chip: 6569 (default for PAL), 6569r1, 6569r5, 8565, 6572 (PAL-N), 6567 (default for NTSC), "
+    "6567r56a or 8562. Forces its video standard like -P or -N, refused with the other one. A SID "
+    "file that asks for another standard plays on its default chip",
+    Gate::Always },
   { "noroms", "--no-roms", nullptr,
     "run on the stub KERNAL, without BASIC and character ROM, the way a build without ROMs does",
     Gate::Always },
@@ -304,7 +309,7 @@ struct Section {
 
 const Section kSections[] = {
   { "player", Gate::Always,
-    { "song", "single", "seconds", "info", "nodevice", "pal", "ntsc", "noroms", "sidcount", "selectsids",
+    { "song", "single", "seconds", "info", "nodevice", "pal", "ntsc", "vic", "noroms", "sidcount", "selectsids",
       "songlengths", "nosonglengths", "mute", "solo", "mutesolo", "scope", "type", "expect", "help",
       nullptr },
     nullptr },
@@ -330,12 +335,12 @@ const Section kSections[] = {
     { "output", "listmidi", "asid", "midiin", "help", nullptr }, nullptr },
   { "display", Gate::Display,
     { "display", "displayfps", "scope", "displaydump", "displayat", "displayansi", "displayascii",
-      "displaypixels", "type", "expect", "midiin", "pal", "ntsc", "nodevice", "seconds", "help",
+      "displaypixels", "type", "expect", "midiin", "pal", "ntsc", "vic", "nodevice", "seconds", "help",
       nullptr },
     "keys with --display: Tab toggles player keys and C64 keyboard, g text or picture screen, v "
     "picture mode, i info rows (off at start), o toggle scope, d next disk, Ctrl-C quits" },
   { "disk", Gate::Always,
-    { "disk", "d64file", "drive1541", "driverom", "type", "expect", "display", "pal", "ntsc", "help",
+    { "disk", "d64file", "drive1541", "driverom", "type", "expect", "display", "pal", "ntsc", "vic", "help",
       nullptr },
     nullptr },
   { "debug", Gate::Always,

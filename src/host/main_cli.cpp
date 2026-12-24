@@ -80,6 +80,7 @@
 #include "midi_in.h"
 #endif
 #include "cli_help.h"
+#include "vic_option.h"
 
 #include <cstdarg>
 
@@ -711,6 +712,7 @@ int main(int argc, char ** argv)
   const char * songlengths_path = nullptr;
   bool use_songlengths = true;
   VideoModel forced_model = VideoModel::Count; /* means "not forced" */
+  const char * vic_name = nullptr;             /* --vic MODEL, nullptr: standard chip */
 
   /* Output mode, usbsid is tried first and falls back to audio with no board */
   OutputMode output = OutputMode::USBSID;
@@ -787,6 +789,7 @@ int main(int argc, char ** argv)
     else if (!strcmp(a, "--no-roms")) no_roms = true;
     else if (!strcmp(a, "-P") || !strcmp(a, "--pal")) forced_model = VideoModel::Pal6569;
     else if (!strcmp(a, "-N") || !strcmp(a, "--ntsc")) forced_model = VideoModel::Ntsc6567R8;
+    else if (!strcmp(a, "--vic") && i + 1 < argc) vic_name = argv[++i];
     else if (!strcmp(a, "-1") || !strcmp(a, "--single")) single = true;
     else if ((!strcmp(a, "-s") || !strcmp(a, "--song")) && i + 1 < argc)
       song = static_cast<uint16_t>(atoi(argv[++i]));
@@ -962,6 +965,23 @@ int main(int argc, char ** argv)
     else if (!strcmp(a, "-lmem")) us_log.memstate = true;
     else if (a[0] != '-' || !strcmp(a, "-")) path = a;
     else { printf("unknown option %s\n", a); usage(argv[0]); return 2; }
+  }
+
+  /* --vic names a chip of the standard -P or -N force, without them it forces its own */
+  if (vic_name != nullptr) {
+    VideoModel chip = VideoModel::Count;
+    if (!vic_chip_parse(vic_name, chip)) {
+      printf("--vic MODEL is ");
+      for (const VicChipName & known : kVicChipNames) printf("%s%s", &known == kVicChipNames ? "" : ", ", known.name);
+      printf(", not %s\n", vic_name);
+      return 2;
+    }
+    if (!vic_chip_fits(chip, forced_model)) {
+      printf("--vic %s is %s chip, %s\n", vic_name, vic_is_pal(chip) ? "a PAL" : "an NTSC",
+             vic_is_pal(chip) ? "-N asks for NTSC" : "-P asks for PAL");
+      return 2;
+    }
+    forced_model = chip;
   }
 
   if (list_boards) {
@@ -1205,6 +1225,7 @@ int main(int argc, char ** argv)
     else if (mute_solo_spec != nullptr) refused = "-ms";
     else if (select_sids_spec != nullptr) refused = "-ss";
     else if (force_address) refused = "-fa";
+    else if (vic_name != nullptr) refused = "--vic";
     else if (wav_path != nullptr) refused = "-w";
     if (refused != nullptr) {
       printf("%s cannot be used with --output=onboard\n", refused);
@@ -1353,6 +1374,11 @@ int main(int argc, char ** argv)
     } else {
       printf("  start    : SYS %u\n", program.load_addr);
     }
+  }
+  if (vic_name != nullptr) {
+    const bool used = !is_sid || !info.video_known || vic_chip_fits(forced_model, info.video_model);
+    printf("  vic      : %s%s\n", vic_timing(forced_model).name,
+           used ? "" : vic_is_pal(info.video_model) ? ", not used: tune asks for PAL" : ", not used: tune asks for NTSC");
   }
   if (info_only) return 0;
   if (is_sid && info.is_mus_player) {

@@ -117,9 +117,11 @@ bool Player::load_sid(const data_t * bytes, size_t len, uint16_t song)
 
   if (!sidfile_parse(bytes, len, tune_)) return false;
 
-  /* Use the video standard the tune asks for, PAL when it states none unless one is forced */
-  if (tune_.video_known) machine_.set_video_model(tune_.video_model);
-  else if (!keep_video_) machine_.set_video_model(VideoModel::Pal6569);
+  /* Use the video standard a tune asks for, PAL when it states none unless one is forced
+   * A forced chip of the same standard stays */
+  const VideoModel wanted = tune_.video_known ? tune_.video_model : VideoModel::Pal6569;
+  const bool forced_fits = kVicRevisions && vic_is_pal(machine_.video_model()) == vic_is_pal(wanted);
+  if (!keep_video_ || (tune_.video_known && !forced_fits)) machine_.set_video_model(wanted);
 
   /* Wire up the tune's SID addresses (up to kMaxSids). Boards only have 4 sockets and drop the rest */
   SidConfig & sid = machine_.sid().config();
@@ -192,8 +194,7 @@ bool Player::init_prg_without_roms(void)
   if (needs_roms()) return false;
 
   const addr_t entry = prg_.has_sys_stub ? prg_.sys_addr : prg_.load_addr;
-  const bool is_pal = (machine_.video_model() == VideoModel::Pal6569 ||
-                       machine_.video_model() == VideoModel::PalN6572);
+  const bool is_pal = vic_is_pal(machine_.video_model());
 
   machine_.power_on();
   machine_.sid().reset();
@@ -333,8 +334,7 @@ bool Player::init_tune(uint16_t song)
     song_ = (song < 1 || song > tune_.songs) ? tune_.start_song : song;
   }
 
-  const bool is_pal = (machine_.video_model() == VideoModel::Pal6569 ||
-                       machine_.video_model() == VideoModel::PalN6572);
+  const bool is_pal = vic_is_pal(machine_.video_model());
 
   /* Fresh machine every time */
   machine_.power_on();

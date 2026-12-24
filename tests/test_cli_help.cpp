@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "cli_help.h"
+#include "vic_option.h"
 #include "test_common.h"
 #include "tests.h"
 
@@ -105,6 +106,25 @@ void test_options_repeat(void)
   }
 }
 
+void test_vic_option(void)
+{
+  VideoModel model = VideoModel::Count;
+  for (const VicChipName & chip : kVicChipNames) {
+    US_CHECK(vic_chip_parse(chip.name, model) && model == chip.model, "%s is a chip", chip.name);
+    US_CHECK(has(cli_help_text("player"), chip.name), "help names %s", chip.name);
+  }
+  US_CHECK(vic_chip_parse("6567R56A", model) && model == VideoModel::Ntsc6567R56A, "upper case works");
+  for (const char * bad : { "", "656", "65690", "6569r", "pal", "8566" }) {
+    model = VideoModel::Count;
+    US_CHECK(!vic_chip_parse(bad, model) && model == VideoModel::Count, "'%s' is no chip", bad);
+  }
+  US_CHECK(vic_chip_fits(VideoModel::Pal8565, VideoModel::Pal6569), "8565 goes with -P");
+  US_CHECK(!vic_chip_fits(VideoModel::Pal8565, VideoModel::Ntsc6567R8), "8565 does not go with -N");
+  US_CHECK(vic_chip_fits(VideoModel::PalN6572, VideoModel::Pal6569), "6572 counts as PAL");
+  US_CHECK(!vic_chip_fits(VideoModel::Ntsc6567R56A, VideoModel::Pal6569), "6567R56A does not go with -P");
+  US_CHECK(vic_chip_fits(VideoModel::Ntsc8562, VideoModel::Count), "any chip goes without -P and -N");
+}
+
 void test_alias(void)
 {
   if (cli_help_resolve("midi").empty()) return;  /* build without midi */
@@ -141,6 +161,7 @@ int us_test_cli_help(void)
   test_items();
   test_default_view();
   test_options_repeat();
+  test_vic_option();
   test_alias();
   test_all();
 

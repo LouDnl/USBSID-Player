@@ -549,8 +549,7 @@ uint32_t usplayer_clock_hz(void)
 
 bool usplayer_is_pal(void)
 {
-  const VideoModel model = g_machine.video_model();
-  return model == VideoModel::Pal6569 || model == VideoModel::PalN6572;
+  return vic_is_pal(g_machine.video_model());
 }
 
 /**

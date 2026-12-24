@@ -46,7 +46,10 @@ class Player
     /** @brief Parse a SID file and install it without starting (bytes must outlive the player) */
     bool load_sid(const data_t * bytes, size_t len, uint16_t song = 0);
 
-    /** @brief Keep the machine video model when a tune states no clock (forced -P or -N) */
+    /**
+     * @brief Keep the machine video model when a tune states no clock (forced -P or -N) or when it
+     * asks for the standard of that model (forced chip)
+     */
     void keep_video_model(bool keep) { keep_video_ = keep; }
 
     /** @brief Parse a PRG or P00 without starting (bytes must outlive the player) */

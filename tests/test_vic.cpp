@@ -35,6 +35,7 @@
 #include "mos6569.h"
 #include "test_common.h"
 #include "tests.h"
+#include "vic_fetch.h"
 #include "vic_timing.h"
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
 #include "vic_render.h"
@@ -77,6 +78,8 @@ int test_frame_timing(void)
   const VideoModel models[] = {
     VideoModel::Pal6569, VideoModel::Ntsc6567R8,
     VideoModel::Ntsc6567R56A, VideoModel::PalN6572,
+    VideoModel::Pal8565, VideoModel::Ntsc8562,
+    VideoModel::Pal6569R1, VideoModel::Pal6569R5,
   };
 
   for (VideoModel model : models) {
@@ -92,6 +95,7 @@ int test_frame_timing(void)
       ++cycles;
     } while (r.vic.frames() == frame_before);
 
+    US_CHECK(vic_is_pal(model) == (t.lines_per_frame == 312), "%s has the lines of its standard", t.name);
     ++us_test_checks;
     const unsigned expected = vic_cycles_per_frame(model);
     if (cycles != expected) {
@@ -284,6 +288,10 @@ int test_light_pen(void)
     { VideoModel::Pal6569, 63, 0xc6 },     { VideoModel::Pal6569, 1, 0xca },
     { VideoModel::Ntsc6567R8, 13, 0xfe },  { VideoModel::Ntsc6567R8, 62, 0xc2 },
     { VideoModel::Ntsc6567R8, 63, 0xc2 },  { VideoModel::Ntsc6567R8, 65, 0xca },
+    { VideoModel::PalN6572, 63, 0xc2 },    { VideoModel::PalN6572, 65, 0xca },
+    { VideoModel::Ntsc6567R56A, 13, 0xfe }, { VideoModel::Ntsc6567R56A, 64, 0xca },
+    { VideoModel::Pal8565, 14, 0x01 },     { VideoModel::Pal8565, 63, 0xc5 },
+    { VideoModel::Ntsc8562, 13, 0xfd },    { VideoModel::Ntsc8562, 65, 0xc9 },
   };
   for (const Case & c : cases) {
     VicRig r(c.model);
@@ -352,6 +360,19 @@ int test_light_pen(void)
     u.run(2);
     u.vic.set_light_pen(false);
     US_CHECK_EQ_U(u.read(0x13), pal ? 0xd2u : 0xd6u, "edge in cycle 2 latches its own X");
+  }
+
+  /* 6569R1 and 6567R56A latch every edge, only a line held low interrupts */
+  for (const VideoModel model : { VideoModel::Pal6569R1, VideoModel::Ntsc6567R56A }) {
+    VicRig t(model);
+    t.goto_line(100);
+    t.vic.set_light_pen(false);
+    US_CHECK_EQ_U(t.read(0x14), 100u, "old chip: edge latches");
+    US_CHECK_EQ_U(t.read(0x19) & 0x08, 0u, "old chip: edge does not interrupt");
+    t.goto_line(0);
+    t.run(2);
+    US_CHECK_EQ_U(t.read(0x14), 0u, "old chip: held low latches");
+    US_CHECK_EQ_U(t.read(0x19) & 0x08, 0x08u, "old chip: held low interrupts");
   }
 
   /* Last line of the frame */
@@ -865,6 +886,38 @@ int test_bus_byte(void)
   return 0;
 }
 
+/* ---- fetch addresses per chip ------------------------------------------- */
+
+int test_chip_fetches(void)
+{
+  Machine m;
+  setup_bus(m);
+  const Mmu & mmu = m.mmu();
+  const auto ram = [&](addr_t a) { return m.ram().dma_read(a); };
+  const auto idle = [&](VideoModel model, data_t d011, data_t late, bool bad) {
+    return vic_fetch_idle_graphics(mmu, vic_timing(model), d011, late, bad);
+  };
+  const VideoModel nmos = VideoModel::Pal6569, hmos = VideoModel::Pal8565, r5 = VideoModel::Pal6569R5;
+  US_CHECK_EQ_U(idle(nmos, 0x1b, 0x1b, true), ram(0x38ff), "6569: idle byte as a bad line rises");
+  US_CHECK_EQ_U(idle(hmos, 0x1b, 0x1b, true), ram(0x3807), "8565: idle byte as a bad line rises");
+  US_CHECK_EQ_U(idle(nmos, 0x5b, 0x1b, false), ram(0x39ff), "6569: idle byte, ECM at once");
+  US_CHECK_EQ_U(idle(hmos, 0x5b, 0x1b, false), ram(0x3fff), "8565: idle byte, ECM one cycle late");
+
+  /* Bitmap at $2000, cell $155, row 2 */
+  const auto display = [&](VideoModel model, data_t d011, data_t late) {
+    return vic_fetch_graphics(mmu, vic_timing(model), d011, late, 0x18, 0x21, 0x155, 2);
+  };
+  const data_t bitmap = ram(0x2000 + 0x155 * 8 + 2), held = ram((0x2000 + 0x155 * 8 + 2) & 0x39ff);
+  const data_t glyph = ram(0x2000 + 0x21 * 8 + 2);
+  US_CHECK(bitmap != held && bitmap != glyph, "test bytes differ");
+  US_CHECK_EQ_U(display(nmos, 0x3b, 0x7b), bitmap, "6569: ECM clears at once");
+  US_CHECK_EQ_U(display(r5, 0x3b, 0x7b), held, "6569R5: ECM clears one cycle late in a bitmap");
+  US_CHECK_EQ_U(display(hmos, 0x3b, 0x7b), held, "8565: ECM clears one cycle late");
+  US_CHECK_EQ_U(display(nmos, 0x3b, 0x1b), bitmap, "6569: BMM sets at once");
+  US_CHECK_EQ_U(display(hmos, 0x3b, 0x1b), glyph, "8565: BMM sets one cycle late");
+  return 0;
+}
+
 /* ---- register read back ------------------------------------------------- */
 
 int test_register_reads(void)
@@ -1160,6 +1213,7 @@ int us_test_vic(void)
   test_raster_irq();
   test_raster_compare_write();
   test_bus_byte();
+  test_chip_fetches();
   test_register_reads();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   test_sprite_priority();

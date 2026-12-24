@@ -123,7 +123,12 @@ class VicLines
 
     /** @brief Byte of a CPU access to a VIC register, on the bus for the rest of the cycle */
     void note_bus(uint8_t value) { bus_ = value; }
-    void note_write(uint8_t value) { bus_ = value; written_ = true; }
+    void note_write(uint8_t reg, uint8_t value)
+    {
+      bus_ = value;
+      written_ = true;
+      dot_ = reg;
+    }
 
     /** @brief Read of a collision register: it stays clear for one and a half cycles, hits in there are lost */
     void note_clear(uint8_t value, bool sprite_sprite)
@@ -160,13 +165,13 @@ class VicLines
       if (disp) {
         cell.code = mat_[vmli_];
         cell.color = col_[vmli_];
-        cell.bits = vic_fetch_graphics(*mmu_, d011, d011_late_, regs[0x18], cell.code, vc_, rc_);
+        cell.bits = vic_fetch_graphics(*mmu_, t, d011, d011_late_, regs[0x18], cell.code, vc_, rc_);
         /* VC and VMLI count only in display state */
         vc_ = static_cast<uint16_t>((vc_ + 1) & 0x3ff);
         vmli_++;
       } else if (g) {
         /* Idle access, matrix and color read as zero */
-        cell.bits = vic_fetch_idle_graphics(*mmu_, d011, bad);
+        cell.bits = vic_fetch_idle_graphics(*mmu_, t, d011, d011_late_, bad);
       }
 
       /* Left border compare in cycle 17, 18 with CSEL clear: takes the vertical flip-flop over,
@@ -183,13 +188,15 @@ class VicLines
 
       /* Output, 8 pixels per cycle, the picture starts with cycle 14
        * Color registers resolve at the pins: a write shows from the second pixel of a chunk on,
-       * reg_col_[n][j] holds for the last 7 pixels of chunk j - 1 and the first of chunk j */
+       * reg_col_[n][j] holds for the last 7 pixels of chunk j - 1 and pixel 0 of chunk j
+       * 8565 and 8562 resolve 8 pixels of chunk j - 1, first one is light grey in the written color */
       if (c >= 13 && c <= 13 + kChunks) {
         for (int n = 0; n < 5; n++) reg_col_[n][c - 13] = regs[0x20 + n] & 0x0f;
+        dots_[c - 13] = dot_;
       }
       if (c >= 14 && c < 14 + kChunks) {
         const int x = (c - 14) * 8;
-        seq_.draw(pix_ + x, fore_ + x, d011, regs[0x16], t.cycles_per_line == 63);
+        seq_.draw(pix_ + x, fore_ + x, d011, regs[0x16], t);
         std::memset(bord_ + x, edge_ ? 1 : 0, 8);
         edge_ = main_;
         if (!csel) bord_[x + 7] = edge_ ? 1 : 0;
@@ -198,6 +205,7 @@ class VicLines
       }
       const VicCollisions hits = draw_sprites(t, c, slot - 1, regs, sprites);
       for (uint8_t & lost : lost_) lost = static_cast<uint8_t>(lost > 8 ? lost - 8 : 0);
+      dot_ = 0;
       seq_.load(cell, g && !vborder_, regs[0x16]);
 
       /* Second clock phase: a bad line starts display state, it lasts when the condition goes away */
@@ -250,11 +258,12 @@ class VicLines
      * @brief Finish a line: merge graphics, sprites and border
      *
      * @param raster  line number
-     * @param lines  lines per frame
+     * @param t  timing of the model
      */
-    void end_line(uint16_t raster, uint16_t lines)
+    void end_line(uint16_t raster, const VicTiming & t)
     {
       if (!collecting_) return;
+      const uint16_t lines = t.lines_per_frame;
 
       /* Border over everything
        * Lines above the first row follow the last raster line on screen (NTSC lower border) */
@@ -263,7 +272,10 @@ class VicLines
         uint8_t * out = frame_[cur_].data() + static_cast<size_t>(row) * kVicLineW;
         for (int x = 0; x < kVicLineW; x++) {
           const uint8_t p = bord_[x] ? kRegColor : (spr_[x] != kNoSprite) ? spr_[x] : pix_[x];
-          out[x] = (p & kRegColor) ? reg_col_[p & 7][(x + 7) / 8] : p;
+          if ((p & kRegColor) == 0) out[x] = p;
+          else if (!t.hmos) out[x] = reg_col_[p & 7][(x + 7) / 8];
+          else if ((x & 7) == 0 && dots_[x / 8 + 1] == 0x20 + (p & 7)) out[x] = kGreyDot;
+          else out[x] = reg_col_[p & 7][x / 8 + 1];
         }
         last_border_ = reg_col_[0][kChunks];
       }
@@ -285,6 +297,7 @@ class VicLines
     /* Pixel value that stands for a color register: this bit plus the offset from $d020 */
     static constexpr uint8_t kRegColor = 0x10;
     static constexpr uint8_t kNoSprite = 0xff;
+    static constexpr uint8_t kGreyDot = 0x0f;
 
     /* First register kept one cycle late for sprites */
     static constexpr int kLate = 0x1b;
@@ -342,14 +355,27 @@ class VicLines
        * Colors: MCM and rising ECM or BMM from pixel 4, falling ones from pixel 6. Pixel pairs
        * follow MCM at pixel 7. On a 6569 BMM falls at pixel 5 with ECM or MCM set, and MCM falls
        * one pixel later with ECM set: colors at 5, pairs after pixel 7
+       * On 8565 and 8562 ECM and BMM change behind pixel 7
        */
-      void draw(uint8_t * out, uint8_t * fore, uint8_t d011, uint8_t d016, bool is_6569)
+      void draw(uint8_t * out, uint8_t * fore, uint8_t d011, uint8_t d016, const VicTiming & t)
       {
         const uint8_t wanted = static_cast<uint8_t>((d011 & 0x60) | (d016 & 0x10));
         if (wanted == mode) {
           pixels(out, fore, 0, 8);
           return;
         }
+        if (t.hmos) {
+          pixels(out, fore, 0, 4);
+          mode = static_cast<uint8_t>((mode & 0x60) | (wanted & 0x10));
+          colors();
+          pixels(out, fore, 4, 7);
+          pairs_follow_mcm();
+          pixels(out, fore, 7, 8);
+          mode = wanted;
+          colors();
+          return;
+        }
+        const bool is_6569 = t.cycles_per_line == 63;
         const uint8_t cleared = is_6569 ? static_cast<uint8_t>(mode & ~wanted) : 0;
         const bool bmm_at_5 = (cleared & 0x20) != 0 && (mode & 0x50) != 0;
         const bool mcm_at_5 = (cleared & 0x10) != 0 && (mode & 0x40) != 0;
@@ -364,13 +390,16 @@ class VicLines
         mode = wanted;
         colors();
         pixels(out, fore, 6, 7);
-        if (!mcm_at_5) {
-          const bool mcm = (mode & 0x10) != 0;
-          if (mcm && !mcm_late) pair_start = false;
-          mcm_late = mcm;
-        }
+        if (!mcm_at_5) pairs_follow_mcm();
         pixels(out, fore, 7, 8);
         if (mcm_at_5) mcm_late = false;
+      }
+
+      void pairs_follow_mcm(void)
+      {
+        const bool mcm = (mode & 0x10) != 0;
+        if (mcm && !mcm_late) pair_start = false;
+        mcm_late = mcm;
       }
 
       /* Draw pixels first to end - 1 of the 8, mode bits stay */
@@ -425,7 +454,7 @@ class VicLines
       bool pair_start = true; /* Multicolor flip-flop */
       uint16_t x = 0;         /* X position as the compare sees it, one cycle late */
 
-      uint8_t next(bool multi, bool wide)
+      uint8_t next(bool multi, bool wide, bool hmos)
       {
         if (!active) return 0;
         if (shift == 0 && pixel == 0) {
@@ -435,7 +464,9 @@ class VicLines
         if (!halt) {
           if (step_x) {
             if (!multi) {
-              pixel = static_cast<uint8_t>((shift >> 22) & 2);
+              /* 8565 and 8562 finish a pair cut by a mode change first */
+              if (pair_start || !hmos) pixel = static_cast<uint8_t>((shift >> 22) & 2);
+              else pair_start = true;
             } else {
               if (pair_start) pixel = static_cast<uint8_t>((shift >> 22) & 3);
               pair_start = !pair_start;
@@ -482,6 +513,7 @@ class VicLines
      *
      * A register write shows inside the sprite: colors from pixel 1 on, X expansion and priority
      * from pixel 6, multicolor from pixel 7, X position from the following cycle
+     * On 8565 and 8562 colors come one pixel earlier, that pixel is light grey, multicolor from pixel 6
      *
      * @param slot  sprite access slot of the cycle before
      */
@@ -528,6 +560,11 @@ class VicLines
             if (i == 6) {
               behind = on(regs[0x1b]);
               wide = on(regs[0x1d]);
+              /* Mode change in the second half of a wide pixel: hires starts over, multicolor flips */
+              if (t.hmos && multi != on(regs[0x1c])) {
+                multi = !multi;
+                if (!s.step_x) s.pair_start = !multi || !s.pair_start;
+              }
             }
             if (i == 7) {
               if (load) s.halt = false;
@@ -535,17 +572,21 @@ class VicLines
               if (multi != on(regs[0x1c])) s.pair_start = false;
               multi = on(regs[0x1c]);
             }
-            if (!s.active && !s.halt && s.x == xpos + i && ((i < 4 ? pending_ : pending) & bit)) {
+            /* Display switches on at pixel 4, on 6569R1 in time for a match of pixel 3: starts one late */
+            const bool match_3 = i == 4 && t.quirk == VicQuirk::First6569 && s.x == xpos + 3 && !(pending_ & bit);
+            if (!s.active && !s.halt && (s.x == xpos + i || match_3) && ((i < 4 ? pending_ : pending) & bit)) {
               s.active = s.step_x = s.pair_start = true;
             }
           }
-          const uint8_t pixel = s.next(multi, wide);
+          const uint8_t pixel = s.next(multi, wide, t.hmos);
           if (pixel == 0) continue;
           /* Lowest sprite wins, its own priority bit picks sprite or graphics */
           const int reg = (pixel == 2) ? 0x27 + n : (pixel == 1) ? 0x25 : 0x26;
           any = true;
           mask[i] |= bit;
-          color[i] = (i == 0 ? late_[reg - kLate] : regs[reg]) & 0x0f;
+          if (i != 0) color[i] = regs[reg] & 0x0f;
+          else if (t.hmos) color[i] = dot_ == reg ? kGreyDot : regs[reg] & 0x0f;
+          else color[i] = late_[reg - kLate] & 0x0f;
           front[i] = !behind;
         }
         active_ = static_cast<uint8_t>(s.active ? (active_ | bit) : (active_ & ~bit));
@@ -590,6 +631,7 @@ class VicLines
     uint8_t pending_ = 0;      /* Sprites that start on X match */
     uint8_t active_ = 0;       /* Sprites with a running shift register */
     bool written_ = true;      /* Registers written, copies one cycle late follow */
+    uint8_t dot_ = 0;          /* Register written before this cycle, 0 for none */
     uint8_t late_[0x2f - kLate] = { 0 }; /* $d01b-$d02e one cycle late */
     uint8_t lost_[2] = { 0 };  /* Pixels a read keeps $d01e and $d01f clear for */
     uint8_t d011_late_ = 0;    /* $d011 as the cycle before saw it */
@@ -606,6 +648,7 @@ class VicLines
     uint8_t spr_[kVicLineW] = { 0 };   /* Sprite color or kNoSprite */
     uint8_t bord_[kVicLineW] = { 0 };  /* Main border */
     uint8_t reg_col_[5][kChunks + 1] = { { 0 } }; /* $d020-$d024 per chunk */
+    uint8_t dots_[kChunks + 1] = { 0 }; /* Register written before that chunk */
     uint8_t mat_[40] = { 0 };
     uint8_t col_[40] = { 0 };
 };

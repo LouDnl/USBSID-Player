@@ -1055,9 +1055,11 @@ void test_sprites_lines(void)
 }
 
 /* One sprite in color 7 at line 100 with the given rows set, all borders open at the sides */
-std::vector<uint8_t> sprite_frame(int n, int x, const std::vector<int> & bytes, std::vector<Wr> writes, uint8_t enable = 0xff)
+std::vector<uint8_t> sprite_frame(int n, int x, const std::vector<int> & bytes, std::vector<Wr> writes, uint8_t enable = 0xff,
+                                  VideoModel model = VideoModel::Pal6569)
 {
   Machine m;
+  m.vic().set_model(model);
   setup(m);
   for (int b : bytes) m.ram().dma_write(static_cast<addr_t>(0x3000 + 64 * n + b), 0xff);
   sprite_on(m, n, x, 100);
@@ -1140,9 +1142,11 @@ void test_sprite_rows(void)
 
 /* Colors of line 105 from frame column 104 on, one hex digit per pixel
  * Sprite 0 in color 7, $d025 2 and $d026 3, every byte holds the pattern, first pixel in column 108 at X 100 */
-std::string split_row(uint8_t pattern, const std::vector<Wr> & start, std::vector<Wr> writes, int n, bool solid = false)
+std::string split_row(uint8_t pattern, const std::vector<Wr> & start, std::vector<Wr> writes, int n, bool solid = false,
+                      VideoModel model = VideoModel::Pal6569)
 {
   Machine m;
+  m.vic().set_model(model);
   setup(m);
   for (int i = 0; i < 63; i++) m.ram().dma_write(static_cast<addr_t>(0x3000 + i), pattern);
   for (int i = 0; solid && i < 40; i++) {
@@ -1292,6 +1296,50 @@ void test_sprite_splits(void)
   US_CHECK_EQ_U(fpx(f, 380, 105), 7u, "second match on the same line draws");
   US_CHECK_EQ_U(fpx(f, 110, 106), 6u, "row is used up on the line below");
   US_CHECK_EQ_U(fpx(f, 110, 107), 7u, "and back after it");
+}
+
+/* 8565 and 8562: modes, colors and sprite multicolor change at other pixels than on 6569 and 6567 */
+void test_hmos_splits(void)
+{
+  const std::string gap = "6666";
+  const auto rep = [](const char * part, int n) { std::string r; while (n-- > 0) r += part; return r; };
+  for (const VideoModel model : { VideoModel::Pal8565, VideoModel::Ntsc8562 }) {
+    check_row(mode_edge(model, 0x00, 0x60, 0xff), "dddddddd", "8565: ECM and BMM change behind pixel 7");
+    check_row(mode_edge(model, 0x20, 0x00, 0xff), "22222222", "8565: a cleared BMM as well");
+    check_row(mode_edge(model, 0x50, 0x40, 0x1b), "0000dddd", "8565: MCM clears at pixel 4");
+  }
+
+  /* A written color is light grey for one pixel, the same value too */
+  const VideoModel c64c = VideoModel::Pal8565;
+  check_row(split_row(0xff, {}, { { 105, 29, 0x27, 5 } }, 32, false, c64c), gap + rep("7", 12) + "f" + rep("5", 11) + gap,
+            "8565: split of $d027");
+  check_row(split_row(0xff, {}, { { 105, 29, 0x27, 7 } }, 32, false, c64c), gap + rep("7", 12) + "f" + rep("7", 11) + gap,
+            "8565: $d027 written with its own value");
+  check_row(split_row(0x00, {}, { { 105, 29, 0x21, 5 } }, 32), rep("6", 17) + rep("5", 15), "6569: split of $d021");
+  check_row(split_row(0x00, {}, { { 105, 29, 0x21, 5 } }, 32, false, c64c), rep("6", 16) + "f" + rep("5", 15),
+            "8565: split of $d021");
+  check_row(split_row(0x00, {}, { { 105, 29, 0x22, 5 } }, 32, false, c64c), rep("6", 32), "8565: no dot in other colors");
+
+  /* Multicolor: from pixel 6 */
+  check_row(split_row(0x1b, { { 0, 0, 0x1c, 1 } }, { { 105, 29, 0x1c, 0 } }, 32, false, c64c),
+            gap + rep("66227733", 2) + "66677677" + gap, "8565: multicolor to hires");
+  check_row(split_row(0x1b, { { 0, 0, 0x1c, 1 }, { 0, 0, 0x00, 103 } }, { { 105, 29, 0x1c, 0 } }, 35, false, c64c),
+            "666" + gap + rep("66227733", 2) + "66677677" + gap, "8565: multicolor to hires inside a pair, its color stays");
+}
+
+/* 6569R1 switches sprite display on in time for a match at X $163: open bus bytes one line above it */
+void test_first_6569_sprite(void)
+{
+  std::vector<int> all;
+  for (int i = 0; i < 63; i++) all.push_back(i);
+  for (const VideoModel model : { VideoModel::Pal6569, VideoModel::Pal6569R1 }) {
+    const uint8_t want = (model == VideoModel::Pal6569) ? 6 : 7;
+    const std::vector<uint8_t> f = sprite_frame(3, 0x163, all, {}, 0xff, model);
+    US_CHECK_EQ_U(fpx(f, 0x16b, 100), 6u, "X $163: line above the sprite, first pixel");
+    US_CHECK_EQ_U(fpx(f, 0x16c, 100), want, "X $163: one pixel later");
+    US_CHECK_EQ_U(fpx(f, 0x16b, 101), 7u, "X $163: sprite itself");
+    US_CHECK_EQ_U(fpx(sprite_frame(3, 0x162, all, {}, 0xff, model), 0x16c, 100), 6u, "X $162: nothing above");
+  }
 }
 
 void test_split_collisions(void)
@@ -1453,6 +1501,8 @@ int us_test_vic_render(void)
   test_sprite_rows();
   test_mode_splits();
   test_sprite_splits();
+  test_hmos_splits();
+  test_first_6569_sprite();
   test_split_collisions();
   test_collisions();
   test_dump_env();

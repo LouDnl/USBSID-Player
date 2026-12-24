@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Add VIC chip models 8565, 8562, 6569R1 and 6569R5: color writes with grey dots, mode changes, light pen and idle fetches differ
 * Fix reads of open I/O addresses and color RAM bits 4-7: give the byte VIC fetches in that cycle, embedded builds keep an approximation
 * Fix VIC raster interrupt firing again when its compare value moves along with the counter, light pen edge at frame start
 * Fix VIC mode changes inside a line: fetch address after leaving bitmap mode, first pixel of a cleared mode bit on PAL

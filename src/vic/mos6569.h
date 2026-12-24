@@ -3,7 +3,7 @@
  * command line playback, websites and for embedding on RP2040/RP2350.
  *
  * mos6569.h
- * MOS 6569 / 6567 video interface controller, timing only
+ * MOS 6569 / 6567 video interface controller and its revisions, timing only
  * (no pixel pipeline, no display)
  *
  *   - raster counter and raster interrupt
@@ -185,7 +185,7 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     void set_raster_irq(uint16_t value) US_RAM_ATTR;
     void check_badline(void) US_RAM_ATTR;
     void update_ba(void) US_RAM_ATTR;
-    void latch_light_pen(uint16_t x);
+    void latch_light_pen(uint16_t x, bool held);
     void catch_up_now(void) US_RAM_ATTR;
     void skip(uint32_t n) US_RAM_ATTR;
     void start_of_line(void) US_RAM_ATTR;

@@ -184,11 +184,14 @@ void Mos6569::set_raster_irq(uint16_t value)
 /**
  * @brief Latch the beam position in $d013 and $d014, once per frame
  *
- * X counts pixels divided by two, 0 lies in cycle 14, the latch adds 2
+ * X counts pixels divided by two, 0 lies in cycle 14, the latch adds 2, on 8565 and 8562 1
  * The last raster line latches in its first cycle only. Cycle 1 of line 0 still counts for it,
  * the frame starts one cycle later
+ *
+ * @param x  position with the latch delay
+ * @param held  line is still low at frame start, the only case that interrupts on 6569R1 and 6567R56A
  */
-void Mos6569::latch_light_pen(uint16_t x)
+void Mos6569::latch_light_pen(uint16_t x, bool held)
 {
   if (lp_latched_) return;
   const uint16_t last = static_cast<uint16_t>(timing_->lines_per_frame - 1);
@@ -197,6 +200,8 @@ void Mos6569::latch_light_pen(uint16_t x)
   if (raster_ == last && cycle_ > 1) return;
   regs_[kRegLightPenX] = static_cast<data_t>(x);
   regs_[kRegLightPenY] = static_cast<data_t>((wrap ? last : raster_) & 0xff);
+  if (kVicRevisions && !held &&
+      (timing_->quirk == VicQuirk::OldPenIrq || timing_->quirk == VicQuirk::First6569)) return;
   raise_irq(kIrqLightpen);
 }
 
@@ -213,7 +218,7 @@ void Mos6569::set_light_pen(bool high)
     uint16_t x = static_cast<uint16_t>((cycle_ >= 14) ? 4 * (cycle_ - 14)
                                                       : ((cpl == 63) ? 0xc8 : 0xcc) + 4 * (cycle_ - 1));
     if (cpl == 65 && cycle_ >= 63) x = static_cast<uint16_t>(x - 4); /* X stands still for one cycle */
-    latch_light_pen(static_cast<uint16_t>(x + 2));
+    latch_light_pen(static_cast<uint16_t>(x + ((kVicRevisions && timing_->hmos) ? 1 : 2)), false);
   }
   bus_.vic_rescheduled();
 }
@@ -394,7 +399,7 @@ void Mos6569::start_of_line(void)
 void Mos6569::end_of_line(void)
 {
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-  if (US_UNLIKELY(lines_ != nullptr)) lines_->end_line(raster_, timing_->lines_per_frame);
+  if (US_UNLIKELY(lines_ != nullptr)) lines_->end_line(raster_, *timing_);
 #endif
 #if US_VIC_ROW
   row_.end_line(timing_->cycles_per_line, badline_, ba_fell_, regs_[kRegMemPtr], mmu_);
@@ -521,7 +526,7 @@ void Mos6569::tick(void)
     if (raster_irq_ == 0 && !raster_held_) raise_irq(kIrqRaster);
     raster_held_ = false;
     /* A light pen line still low latches again at the top of the frame */
-    if (!lp_high_) latch_light_pen((timing_->cycles_per_line == 65) ? 0xd5 : 0xd1);
+    if (!lp_high_) latch_light_pen((timing_->cycles_per_line == 63) ? 0xd1 : 0xd5, true);
   }
 
   /* DEN is sampled while the first display line runs */
@@ -726,7 +731,7 @@ void Mos6569::io_write(addr_t addr, data_t value)
   if (US_UNLIKELY(lines_ != nullptr)) {
     /* A late bad line halts the CPU in the opcode fetch after this write, without a CPU the bus reads $ff */
     if (r == kRegControl1 && bus_.cpu() != nullptr) lines_->note_fetch(bus_.cpu()->pc());
-    lines_->note_write(value);
+    lines_->note_write(r, value);
   }
 #endif
 

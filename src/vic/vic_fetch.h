@@ -63,15 +63,19 @@ inline addr_t vic_graphics_address(data_t d011, data_t d018, data_t code, uint16
 /**
  * @brief g-access in display state
  *
- * A cleared BMM reaches the address one cycle late, a set one at once. RAM takes a whole address
- * early in the access, character ROM only its low byte: an access that moves from RAM to ROM
- * mixes the low byte of its old address with upper bits of its new one
+ * A cleared BMM reaches the address one cycle late, a set one at once. On 6569R5 a cleared ECM is
+ * as late in a bitmap mode. RAM takes a whole address early in the access, character ROM only its
+ * low byte: an access that moves from RAM to ROM mixes the low byte of its old address with upper
+ * bits of its new one
+ * 8565 and 8562 see any change one cycle late and mix nothing
  *
+ * @param t  timing of the model
  * @param late  $d011 as the cycle before saw it
  */
-inline data_t vic_fetch_graphics(const Mmu & mmu, data_t d011, data_t late, data_t d018, data_t code,
-                                 uint16_t vc, uint8_t rc)
+inline data_t vic_fetch_graphics(const Mmu & mmu, const VicTiming & t, data_t d011, data_t late, data_t d018,
+                                 data_t code, uint16_t vc, uint8_t rc)
 {
+  if (t.hmos) return mmu.vic_read(vic_graphics_address(late, d018, code, vc, rc));
   if (((d011 ^ late) & 0x20) != 0) {
     const addr_t from = vic_graphics_address(late, d018, code, vc, rc);
     const addr_t to = vic_graphics_address(d011, d018, code, vc, rc);
@@ -79,17 +83,20 @@ inline data_t vic_fetch_graphics(const Mmu & mmu, data_t d011, data_t late, data
       return mmu.vic_read(static_cast<addr_t>((from & 0x00ff) | (to & 0x3f00)));
     }
   }
-  return mmu.vic_read(vic_graphics_address(static_cast<data_t>(d011 | (late & 0x20)), d018, code, vc, rc));
+  const data_t held = (t.quirk == VicQuirk::LateEcm && (d011 & 0x20)) ? 0x60 : 0x20;
+  return mmu.vic_read(vic_graphics_address(static_cast<data_t>(d011 | (late & held)), d018, code, vc, rc));
 }
 
 /**
  * @brief Idle g-access: $3fff, $39ff with ECM
  *
- * A bad line condition rising in this access puts $38ff on the 6569 and 6567 bus
+ * A bad line condition rising in this access pulls address bits low: $38ff on 6569 and 6567,
+ * $3807 on 8565 and 8562. ECM arrives as in vic_fetch_graphics()
  */
-inline data_t vic_fetch_idle_graphics(const Mmu & mmu, data_t d011, bool bad)
+inline data_t vic_fetch_idle_graphics(const Mmu & mmu, const VicTiming & t, data_t d011, data_t late, bool bad)
 {
-  return mmu.vic_read(bad ? 0x38ff : (d011 & 0x40) ? 0x39ff : 0x3fff);
+  if (bad) return mmu.vic_read(t.hmos ? 0x3807 : 0x38ff);
+  return mmu.vic_read(((t.hmos ? late : d011) & 0x40) ? 0x39ff : 0x3fff);
 }
 
 #if US_VIC_ROW
@@ -184,8 +191,8 @@ class VicRow
     {
       const data_t d011 = regs[0x11], d018 = regs[0x18];
       if (c >= kFirstG && c <= kLastG) {
-        if (!display_) return vic_fetch_idle_graphics(mmu, d011, bad);
-        return vic_fetch_graphics(mmu, d011, late, d018, matrix_[vmli_], vc_, rc_);
+        if (!display_) return vic_fetch_idle_graphics(mmu, t, d011, late, bad);
+        return vic_fetch_graphics(mmu, t, d011, late, d018, matrix_[vmli_], vc_, rc_);
       }
       /* Refresh: 5 rows per line, counting down from $ff in line 0 */
       if (c >= kFirstRefresh && c < kFirstG) {

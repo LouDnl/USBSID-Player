@@ -530,8 +530,15 @@ void Mos6569::io_write(addr_t addr, data_t value)
       regs_[kRegControl1] = value;
       set_raster_irq(static_cast<uint16_t>((raster_irq_ & 0x00ff) |
                                            ((value & 0x80) ? 0x100 : 0)));
-      /* Enabling the display inside the first display line counts */
-      if (raster_ == kFirstDisplayLine && (value & 0x10) != 0) den_seen_ = true;
+      /* Enabling the display inside the first display line counts
+       * cycle_ is one past the cycle of the write: in cycle 1 it belongs to the line before,
+       * DEN cleared there is gone before the first display line, DEN set there still counts for it */
+      if (raster_ == kFirstDisplayLine) {
+        if (cycle_ == 1) den_seen_ = false;
+        if ((value & 0x10) != 0) den_seen_ = true;
+      } else if (raster_ == kFirstDisplayLine + 1 && cycle_ == 1 && (value & 0x10) != 0) {
+        den_seen_ = true;
+      }
       check_badline();
       update_ba();
       break;

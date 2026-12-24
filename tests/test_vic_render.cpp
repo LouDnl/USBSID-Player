@@ -594,10 +594,26 @@ void test_raster_bars(void)
   US_CHECK_EQ_U(fpx(f, 10, 160), 14u, "split line keeps old border left");
   US_CHECK_EQ_U(fpx(f, 370, 160), 8u, "split line has new border right");
   US_CHECK_EQ_U(fpx(f, 370, 161), 14u, "line after split");
+  /* A border write takes effect one pixel into its chunk: cycle 58 is pixel 353 */
+  play(m, 2, { { 170, 58, 0x20, 8 }, { 171, 1, 0x20, 14 } });
+  const std::vector<uint8_t> late = vic_render(m);
+  US_CHECK_EQ_U(fpx(late, 352, 170), 14u, "border write: pixel before");
+  US_CHECK_EQ_U(fpx(late, 353, 170), 8u, "border write: first pixel");
   /* The same frame without capture shows none of it */
   vic_line_capture(m, false);
   const std::vector<uint8_t> snap = vic_render(m);
   US_CHECK_EQ_U(fpx(snap, 0, 105), 14u, "snapshot has no bar");
+
+  /* NTSC: lines 0-11 of the frame show below line 262 */
+  Machine n;
+  n.vic().set_model(VideoModel::Ntsc6567R8);
+  setup(n);
+  vic_line_capture(n, true);
+  play(n, 3, { { 5, 1, 0x20, 2 }, { 6, 1, 0x20, 14 } });
+  const std::vector<uint8_t> ntsc = vic_render(n);
+  US_CHECK_EQ_U(fpx(ntsc, 0, 262), 14u, "NTSC line 262");
+  US_CHECK_EQ_U(fpx(ntsc, 0, 263 + 5), 2u, "NTSC line 5 below it");
+  US_CHECK_EQ_U(fpx(ntsc, 0, 263 + 6), 14u, "NTSC line 6");
 }
 
 void test_fli(void)
@@ -646,6 +662,117 @@ void test_fli(void)
   const std::vector<uint8_t> g = vic_render(m);
   US_CHECK_EQ_U(px(g, 24, 8), 0u, "FLI: row 1 line 0 reads its own bitmap byte");
   US_CHECK_EQ_U(px(g, 24, 9), 2u, "FLI: row 1 line 1 reads its own bitmap byte");
+}
+
+/* Solid glyphs, every cell in a color of its own: 7-13 by cell number, idle black, $ff grey 15 */
+void setup_cells(Machine & m)
+{
+  setup(m);
+  for (addr_t a = 0x0400; a < 0x0800; a++) m.ram().dma_write(a, 1);
+  for (int i = 0; i < 1024; i++) m.ram().write_color(static_cast<addr_t>(i), static_cast<data_t>(7 + i % 7));
+  for (addr_t a = 0x2008; a < 0x2010; a++) m.ram().dma_write(a, 0xff);
+  for (addr_t a = 0x27f8; a < 0x2800; a++) m.ram().dma_write(a, 0xff);
+  m.ram().dma_write(0x3fff, 0xff);
+}
+
+unsigned cell(int n) { return static_cast<unsigned>(7 + n % 7); }
+
+/* Pixel of character column col on raster line */
+unsigned col_at(const std::vector<uint8_t> & f, int col, int raster) { return px(f, col * 8, raster - 51); }
+
+std::vector<uint8_t> cells_frame(const std::vector<Wr> & writes)
+{
+  Machine m;
+  setup_cells(m);
+  m.ram().dma_write(0x38ff, 0x00);
+  vic_line_capture(m, true);
+  play(m, 4, writes);
+  return vic_render(m);
+}
+
+/* Keep YSCROLL one behind the line from $30 up to the line before last: no bad line */
+std::vector<Wr> hold_off(int last)
+{
+  std::vector<Wr> w;
+  for (int l = 48; l < last; l++) w.push_back({ l, 1, 0x11, static_cast<uint8_t>(0x18 | ((l - 1) & 7)) });
+  return w;
+}
+
+void test_forced_bad_lines(void)
+{
+  /* DMA delay in line $30: condition for one cycle, 35 g-accesses follow, every row moves by 35 cells */
+  std::vector<uint8_t> f = cells_frame({ { 48, 20, 0x11, 0x18 }, { 48, 21, 0x11, 0x1b } });
+  US_CHECK_EQ_U(col_at(f, 0, 51), cell(35), "DMA delay: first row starts at cell 35");
+  US_CHECK_EQ_U(col_at(f, 39, 51), cell(74), "DMA delay: first row runs on into the following cells");
+  US_CHECK_EQ_U(col_at(f, 0, 59), cell(75), "DMA delay: second row keeps the shift");
+
+  /* DMA delay inside the window at cycle 30, condition stays for the rest of line 60 */
+  std::vector<Wr> w = hold_off(60);
+  w.push_back({ 60, 1, 0x11, 0x1b });
+  w.push_back({ 60, 30, 0x11, 0x1c });
+  w.push_back({ 260, 1, 0x11, 0x1b });
+  f = cells_frame(w);
+  US_CHECK_EQ_U(col_at(f, 13, 60), 0u, "forced line: idle before the condition");
+  US_CHECK_EQ_U(col_at(f, 14, 60), 6u, "forced line: idle byte $38ff in the cycle of the condition");
+  US_CHECK_EQ_U(col_at(f, 15, 60), 15u, "forced line: first column reads $ff");
+  US_CHECK_EQ_U(col_at(f, 17, 60), 15u, "forced line: third column reads $ff");
+  US_CHECK_EQ_U(col_at(f, 18, 60), cell(3), "forced line: matrix from the fourth column on");
+  US_CHECK_EQ_U(col_at(f, 39, 60), cell(24), "forced line: last column");
+  US_CHECK_EQ_U(col_at(f, 0, 61), 15u, "line after: matrix line shows from its first entry");
+  US_CHECK_EQ_U(col_at(f, 3, 61), cell(3), "line after: entry 3");
+  US_CHECK_EQ_U(col_at(f, 0, 68), cell(25), "following row starts where the forced line stopped");
+  US_CHECK_EQ_U(col_at(f, 0, 76), cell(65), "row after that counts on by 40");
+
+  /* Condition for one cycle inside a displayed row: one $ff entry, RC and VC run on */
+  f = cells_frame({ { 53, 40, 0x11, 0x1d }, { 53, 41, 0x11, 0x1b } });
+  US_CHECK_EQ_U(col_at(f, 25, 52), cell(25), "cancelled line: row intact before it");
+  US_CHECK_EQ_U(col_at(f, 24, 53), cell(24), "cancelled line: column before the condition");
+  US_CHECK_EQ_U(col_at(f, 25, 53), 15u, "cancelled line: one column reads $ff");
+  US_CHECK_EQ_U(col_at(f, 26, 53), cell(26), "cancelled line: column after keeps its matrix");
+  US_CHECK_EQ_U(col_at(f, 0, 59), cell(40), "cancelled line: second row stays in place");
+}
+
+void test_fld_and_crunch(void)
+{
+  /* FLD: no bad line before line 61, idle until then, rows move down whole */
+  std::vector<Wr> w = hold_off(61);
+  w.push_back({ 61, 1, 0x11, 0x1d });
+  w.push_back({ 260, 1, 0x11, 0x1b });
+  std::vector<uint8_t> f = cells_frame(w);
+  US_CHECK_EQ_U(col_at(f, 0, 51), 0u, "FLD: idle at the top");
+  US_CHECK_EQ_U(col_at(f, 39, 60), 0u, "FLD: idle up to the first bad line");
+  US_CHECK_EQ_U(col_at(f, 0, 61), cell(0), "FLD: first row");
+  US_CHECK_EQ_U(col_at(f, 0, 69), cell(40), "FLD: second row");
+
+  /* Line crunch: condition of line 59 gone before cycle 14, RC stays 7, row 1 is one line high */
+  f = cells_frame({ { 59, 13, 0x11, 0x1c }, { 260, 1, 0x11, 0x1b } });
+  US_CHECK_EQ_U(col_at(f, 0, 58), cell(0), "crunch: row 0 complete");
+  US_CHECK_EQ_U(col_at(f, 0, 59), cell(0), "crunch: display state with the old matrix");
+  US_CHECK_EQ_U(col_at(f, 0, 60), cell(80), "crunch: row 2 follows one line later");
+
+  /* Condition still there in cycle 14: RC clears, row 1 stays */
+  f = cells_frame({ { 59, 15, 0x11, 0x1c }, { 260, 1, 0x11, 0x1b } });
+  US_CHECK_EQ_U(col_at(f, 39, 60), cell(39 + 40), "no crunch one step later: row 1 on the following line");
+}
+
+void test_den_edges(void)
+{
+  /* Cycle 1 of a line sees a write done in the last cycle of the line before */
+  std::vector<uint8_t> f = cells_frame({ { 49, 1, 0x11, 0x1b }, { 260, 1, 0x11, 0x0b } });
+  US_CHECK_EQ_U(col_at(f, 0, 51), cell(0), "DEN set in the last cycle of line $30 shows the screen");
+  f = cells_frame({ { 49, 2, 0x11, 0x1b }, { 260, 1, 0x11, 0x0b } });
+  US_CHECK_EQ_U(col_at(f, 0, 51), 0u, "DEN set in cycle 1 of line $31 is too late, idle");
+  f = cells_frame({ { 48, 1, 0x11, 0x0b }, { 49, 2, 0x11, 0x1b } });
+  US_CHECK_EQ_U(col_at(f, 0, 51), 0u, "DEN cleared in the last cycle of line $2f, idle");
+  f = cells_frame({ { 48, 2, 0x11, 0x0b }, { 49, 2, 0x11, 0x1b } });
+  US_CHECK_EQ_U(col_at(f, 0, 51), cell(0), "DEN cleared in cycle 1 of line $30 shows the screen");
+
+  /* DEN for one cycle anywhere in line 51 opens the vertical border, from the following line when late */
+  f = cells_frame({ { 49, 1, 0x11, 0x0b }, { 51, 19, 0x11, 0x1b }, { 51, 20, 0x11, 0x0b }, { 260, 1, 0x11, 0x1b } });
+  US_CHECK_EQ_U(col_at(f, 0, 51), 14u, "DEN after the left compare of line 51: border");
+  US_CHECK_EQ_U(col_at(f, 0, 52), cell(0), "DEN after the left compare of line 51: line 52 is open");
+  f = cells_frame({ { 49, 1, 0x11, 0x0b }, { 260, 1, 0x11, 0x1b } });
+  US_CHECK_EQ_U(col_at(f, 0, 52), 14u, "no DEN in line 51: border");
 }
 
 void test_sprites_lines(void)
@@ -837,6 +964,9 @@ int us_test_vic_render(void)
   test_lines_equal_snapshot();
   test_raster_bars();
   test_fli();
+  test_forced_bad_lines();
+  test_fld_and_crunch();
+  test_den_edges();
   test_sprites_lines();
   test_collisions();
   test_dump_env();

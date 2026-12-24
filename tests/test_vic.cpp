@@ -229,6 +229,47 @@ int test_badlines(void)
     US_CHECK(r.vic.badline(), "line $38 is, eight lines later");
   }
 
+  {
+    /* DEN edges of line $30: a write in the last cycle of a line shows in cycle 1 of the following one */
+    struct Case { const char * what; uint16_t line; unsigned cycle; data_t before, after; bool on; };
+    const Case cases[] = {
+      { "DEN set in the last cycle of line $30",     0x31, 1, 0x0b, 0x1b, true },
+      { "DEN set in cycle 1 of line $31",            0x31, 2, 0x0b, 0x1b, false },
+      { "DEN cleared in the last cycle of line $2f", 0x30, 1, 0x1b, 0x0b, false },
+      { "DEN cleared in cycle 1 of line $30",        0x30, 2, 0x1b, 0x0b, true },
+    };
+    for (const Case & c : cases) {
+      VicRig r;
+      r.write(0x11, c.before);
+      r.goto_line(c.line);
+      r.run(c.cycle - 1);
+      r.write(0x11, c.after);
+      unsigned ba_low = 0;
+      for (unsigned i = 0; i < 210u * 63u; i++) {
+        r.run(1);
+        if (!r.bus.ba()) ba_low++;
+      }
+      US_CHECK(ba_low == (c.on ? 25u * 43u : 0u), "%s: BA low for %u cycles", c.what, ba_low);
+    }
+  }
+
+  {
+    /* a condition made late pulls BA at once and lets go when it is taken away */
+    VicRig r;
+    r.write(0x11, 0x1b);
+    r.goto_line(0x34);
+    r.run(19);
+    US_CHECK(r.bus.ba(), "line $34 is no bad line with yscroll 3");
+    r.write(0x11, 0x1c);
+    US_CHECK(!r.bus.ba(), "yscroll 4 in cycle 19 makes it one");
+    r.run(1);
+    US_CHECK(!r.bus.ba(), "BA stays low");
+    r.write(0x11, 0x1b);
+    US_CHECK(r.bus.ba(), "yscroll 3 takes the condition away");
+    r.run(30);
+    US_CHECK(r.bus.ba(), "and BA stays high");
+  }
+
   return 0;
 }
 

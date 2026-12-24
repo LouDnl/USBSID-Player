@@ -7,7 +7,7 @@
  *
  * Mos6569 hands every finished line to VicLines together with the register state at the
  * start of that line and a log of the writes during it. VicLines replays them cycle by
- * cycle: bad lines, VC/RC and the display or idle state, c- and g-accesses, fine
+ * cycle: bad lines, VC/VMLI/RC and the display or idle state, c- and g-accesses, fine
  * scroll, border flip-flops, sprite DMA rows, then composes 384 color indices and the
  * collision bits. Two frame buffers swap at the frame wrap, vic_render() copies the
  * finished one.
@@ -94,16 +94,19 @@ class VicLines
     void begin_line(uint16_t raster, const uint8_t * regs)
     {
       if (raster == 0) {
-        /* Everything the chip carries over a frame starts from a known state
-         * Vertical border flip-flop keeps its state: a demo that opens top and bottom border
-         * misses both compares, its border stays open through every frame on a real VIC */
+        /* The chip clears only VCBASE per frame. RC, display state, matrix line and vertical
+         * border flip-flop carry over: a demo that opens top and bottom border misses both
+         * compares, its border stays open through every frame on a real VIC */
         collecting_ = true;
         vcbase_ = 0;
-        rc_ = 0;
-        display_ = false;
         main_ = true;
-        std::memset(mat_, 0, sizeof(mat_));
-        std::memset(col_, 0, sizeof(col_));
+        if (!ready_) {
+          /* No frame before this one: idle, RC stopped at 7 */
+          rc_ = 7;
+          display_ = false;
+          std::memset(mat_, 0, sizeof(mat_));
+          std::memset(col_, 0, sizeof(col_));
+        }
         std::memset(sp_show_, 0, sizeof(sp_show_));
         std::memset(sp_row_, 0, sizeof(sp_row_));
         std::memset(sp_sub_, 0, sizeof(sp_sub_));
@@ -157,102 +160,106 @@ class VicLines
 
       uint8_t gpx[kVicLineW];
       uint8_t gfore[kVicLineW];
-      uint8_t bcol[kChunks];
+      uint8_t bcol[kChunks + 1];
       std::memset(gfore, 0, sizeof(gfore));
       std::memset(gpx, regs0_[0x21] & 0x0f, sizeof(gpx));
       std::memset(bcol, regs0_[0x20] & 0x0f, sizeof(bcol));
 
-      bool bad = false;
-      int bad_from = 0;
+      /* DEN enables bad lines from the cycle it is first seen in line $30, all lines after it */
+      bool allow = den_seen && raster != 0x30;
       uint16_t vc = vcbase_;
-      int vcount = 0;
+      int vmli = 0;
+      int ba_low = 0;
+
+      /* Vertical border flip-flop: line compares run every cycle, the state at the left compare
+       * (cycle 17, 18 with CSEL clear) decides if the main border opens on this line */
+      bool vb = vborder_;
+      bool vb_left[2] = { vb, vb }; /* State at the left compare, CSEL 1 and 0 */
 
       const uint16_t last_cycle = std::min<uint16_t>(cpl, 59);
       for (uint16_t c = 1; c <= cpl; c++) {
         adv(c);
         const uint8_t d011 = cur[0x11];
 
-        /* Bad line condition: DEN seen, inside $30-$f7, low bits of the line equal YSCROLL */
-        if (!bad && c >= 12 && c <= 54 && den_seen && raster >= 0x30 && raster <= 0xf7 &&
-            (raster & 7) == (d011 & 7)) {
-          bad = true;
-          bad_from = c;
-          const bool was_display = display_;
-          display_ = true;
-          /* A bad line forced after cycle 12 starts its c-accesses late, the first columns read garbage */
-          const int bug = std::min(40, std::max(0, bad_from - 12));
-          for (int i = 0; i < bug; i++) { mat_[i] = 0xff; col_[i] = 0x0f; }
-          /* A write is logged with the cycle it takes effect, one executed in cycle 14 shows as 15
-           * Early conditions reset RC, and a condition that ends the idle state does too (first line of a row, also in FLI)
-           * A forced bad line inside a row keeps counting RC, that is what makes FLI show 8 distinct lines */
-          if (c <= 14 || !was_display) rc_ = 0;
-        }
-        if (c == 14) {
-          vc = vcbase_;
-          vcount = 0;
-        }
+        if (raster == 0x30 && (d011 & 0x10)) allow = true;
+        /* Bad line condition, live in every cycle: inside $30-$f7, low bits of the line equal YSCROLL */
+        const bool bad = allow && raster >= 0x30 && raster <= 0xf7 && (raster & 7) == (d011 & 7);
 
-        /* c-access: matrix byte and color RAM nibble, from the screen pointer of this cycle */
-        if (bad && c >= 15 && c <= 54) {
-          const int col = c - 15;
-          const int bug = std::min(40, std::max(0, bad_from - 12));
-          if (col >= bug) {
-            const addr_t cell = static_cast<addr_t>((vc + col) & 0x3ff);
-            const addr_t screen = static_cast<addr_t>((cur[0x18] & 0xf0) << 6);
-            mat_[col] = mmu_->vic_read(static_cast<addr_t>(screen + cell));
-            col_[col] = static_cast<uint8_t>(ram_->read_color(cell) & 0x0f);
-          }
-        }
+        /* Border color reaches the output one pixel into the chunk two cycles before this one */
+        if (c >= 13 && c <= 13 + kChunks) bcol[c - 13] = cur[0x20] & 0x0f;
 
-        /* One chunk of 8 pixels per cycle from 12: g-access in cycles 16-55, idle around it */
+        /* First clock phase, one chunk of 8 pixels per cycle from 12: g-access in cycles 16-55,
+         * display or idle as the cycle before left it, idle around it */
         if (c >= 12 && c <= last_cycle) {
           const int k = c - 12;
-          bcol[k] = cur[0x20] & 0x0f;
           const bool g = (c >= 16 && c <= 55);
-          const int col = c - 16;
           const bool disp = g && display_;
           uint8_t bg[4];
           for (int i = 0; i < 4; i++) bg[i] = cur[0x21 + i] & 0x0f;
-          chunk(gpx, gfore, k * 8 + (cur[0x16] & 7), disp, g, cur[0x11], cur[0x16], cur[0x18], bg,
-                disp ? mat_[col] : 0, disp ? col_[col] : 0,
-                static_cast<addr_t>((vc + col) & 0x3ff), rc_);
-          if (disp) vcount++;
+          chunk(gpx, gfore, k * 8 + (cur[0x16] & 7), disp, g, bad, cur[0x11], cur[0x16], cur[0x18], bg,
+                disp ? mat_[vmli] : 0, disp ? col_[vmli] : 0, vc, rc_);
+          /* VC and VMLI count only in display state */
+          if (disp) {
+            vc = static_cast<uint16_t>((vc + 1) & 0x3ff);
+            vmli++;
+          }
         }
 
-        /* Cycle 58: RC 7 ends the row and takes VC over, any other line of a display row counts on */
+        /* Second clock phase: a bad line starts display state, it lasts when the condition goes away */
+        if (bad) display_ = true;
+
+        /* Cycle 14: VC loads, RC clears only with the condition present in this cycle */
+        if (c == 14) {
+          vc = vcbase_;
+          vmli = 0;
+          if (bad) rc_ = 0;
+        }
+
+        /* Cycle 58: RC 7 ends the row and takes VC over, display state or a bad line counts on */
         if (c == 58) {
           if (rc_ == 7) {
             display_ = false;
-            vcbase_ = static_cast<uint16_t>((vc + vcount) & 0x3ff);
-          } else if (display_) {
-            rc_ = static_cast<uint8_t>(rc_ + 1);
+            vcbase_ = vc;
+          }
+          if (display_ || bad) {
+            display_ = true;
+            rc_ = static_cast<uint8_t>((rc_ + 1) & 7);
           }
         }
+
+        /* c-access: matrix byte and color RAM nibble, from the screen pointer of this cycle
+         * AEC follows BA after 3 cycles, accesses before that read $ff with a color nibble
+         * off the CPU bus, taken as $f */
+        ba_low = (bad && c >= 12 && c <= 54) ? ba_low + 1 : 0;
+        if (ba_low != 0 && c >= 15) {
+          if (ba_low <= 3) {
+            mat_[vmli] = 0xff;
+            col_[vmli] = 0x0f;
+          } else {
+            const addr_t screen = static_cast<addr_t>((cur[0x18] & 0xf0) << 6);
+            mat_[vmli] = mmu_->vic_read(static_cast<addr_t>(screen + vc));
+            col_[vmli] = static_cast<uint8_t>(ram_->read_color(vc) & 0x0f);
+          }
+        }
+
+        const bool rsel = (d011 & 0x08) != 0;
+        if (raster == (rsel ? 251 : 247)) vb = true;
+        if (c == 17 || c == 18) vb_left[c - 17] = vb;
+        if (raster == (rsel ? 51 : 55) && (d011 & 0x10)) vb = false;
       }
       /* Registers as they stand at the end of the line */
       adv(255);
 
-      /* Border: main flip-flop by CSEL compares, vertical flip-flop by RSEL, DEN and the line */
+      /* Main border flip-flop by CSEL compares, opens only with the vertical flip-flop clear */
       uint8_t bord[kVicLineW];
-      bool vb = vborder_;
       bool mb = main_;
       for (int x = 0; x < kVicLineW; x++) {
-        const int c = 12 + x / 8;
-        const bool csel = (at(0x16, c) & 0x08) != 0;
+        const bool csel = (at(0x16, 12 + x / 8) & 0x08) != 0;
         if ((x == 32 && csel) || (x == 39 && !csel)) {
-          const uint8_t d011 = at(0x11, c);
-          const bool rsel = (d011 & 0x08) != 0;
-          if (raster == (rsel ? 251 : 247)) vb = true;
-          if (raster == (rsel ? 51 : 55) && (d011 & 0x10)) vb = false;
-          if (!vb) mb = false;
+          if (!vb_left[csel ? 0 : 1]) mb = false;
         }
         if ((x == 343 && !csel) || (x == 352 && csel)) mb = true;
         bord[x] = mb ? 1 : 0;
-      }
-      {
-        const bool rsel = (cur[0x11] & 0x08) != 0;
-        if (raster == (rsel ? 251 : 247)) vb = true;
-        if (raster == (rsel ? 51 : 55) && (cur[0x11] & 0x10)) vb = false;
       }
       vborder_ = vb;
       main_ = mb;
@@ -302,12 +309,13 @@ class VicLines
         }
       }
 
-      /* Border over everything */
-      if (static_cast<int>(raster) >= kVicLineTop && static_cast<int>(raster) < kVicLineTop + kVicLineH) {
-        uint8_t * out = frame_[cur_].data() +
-                        static_cast<size_t>(raster - kVicLineTop) * kVicLineW;
-        for (int x = 0; x < kVicLineW; x++) out[x] = bord[x] ? bcol[x / 8] : line[x];
-        last_border_ = bcol[kChunks - 1];
+      /* Border over everything
+       * Lines above the first row follow the last raster line on screen (NTSC lower border) */
+      const int row = static_cast<int>(raster) + (raster < kVicLineTop ? lines : 0) - kVicLineTop;
+      if (row < kVicLineH) {
+        uint8_t * out = frame_[cur_].data() + static_cast<size_t>(row) * kVicLineW;
+        for (int x = 0; x < kVicLineW; x++) out[x] = bord[x] ? bcol[(x + 7) / 8] : line[x];
+        last_border_ = bcol[kChunks];
       }
 
       /* Sprite DMA for the following line: Y compare in cycle 55, rows count after each line */
@@ -343,10 +351,9 @@ class VicLines
         }
       }
 
-      /* Frame end: rows below the last raster line (NTSC) take the border color, swap buffers */
+      /* Frame end: rows no raster line reaches (NTSC) take the border color, swap buffers */
       if (raster + 1 >= lines) {
-        const int rows = std::max(0, std::min<int>(kVicLineH, lines - kVicLineTop));
-        for (int y = rows; y < kVicLineH; y++) {
+        for (int y = lines; y < kVicLineH; y++) {
           std::memset(frame_[cur_].data() + static_cast<size_t>(y) * kVicLineW, last_border_, kVicLineW);
         }
         cur_ ^= 1;
@@ -364,7 +371,7 @@ class VicLines
     struct Write { uint8_t cycle, reg, value; };
 
     /* Eight pixels of the graphics sequencer, placed at x0, one cell of a text or bitmap mode */
-    void chunk(uint8_t * gpx, uint8_t * gfore, int x0, bool disp, bool fetched, uint8_t d011,
+    void chunk(uint8_t * gpx, uint8_t * gfore, int x0, bool disp, bool fetched, bool bad, uint8_t d011,
                uint8_t d016, uint8_t d018, const uint8_t * bg, uint8_t code, uint8_t color,
                addr_t cell, uint8_t rc) const
     {
@@ -380,8 +387,9 @@ class VicLines
       };
       data_t bits;
       if (!disp) {
-        /* Idle access: byte $3fff, $39ff with ECM, matrix and color read as zero */
-        bits = mmu_->vic_read(ecm ? 0x39ff : 0x3fff);
+        /* Idle access: byte $3fff, $39ff with ECM, matrix and color read as zero
+         * A bad line condition rising in this access puts $38ff on the 6569 and 6567 bus */
+        bits = mmu_->vic_read((fetched && bad) ? 0x38ff : ecm ? 0x39ff : 0x3fff);
         code = 0;
         color = 0;
       } else if (bmm) {

@@ -97,7 +97,10 @@ data_t Mmu::read_io(addr_t addr)
     case 0x0400: case 0x0500: case 0x0600: case 0x0700: /* $d400-$d7ff SID */
       return (sid_ != nullptr) ? sid_->io_read(addr) : ram_.read(addr);
     case 0x0800: case 0x0900: case 0x0a00: case 0x0b00: /* $d800-$dbff color */
-      /* color RAM is 4 bits wide, upper nybble is not driven */
+      /* color RAM is 4 bits wide, nothing drives the upper nybble: VIC bus byte shows there */
+#if US_VIC_ROW
+      if (vic_ != nullptr) return static_cast<data_t>(ram_.read_color(addr) | (vic_->bus_byte(*this) & 0xf0));
+#endif
       return ram_.read_color(addr);
     case 0x0c00:                                        /* $dc00-$dcff CIA1 */
       return (cia1_ != nullptr) ? cia1_->io_read(addr) : ram_.read(addr);
@@ -217,5 +220,12 @@ data_t Mmu::vic_read(addr_t addr) const
   }
   return ram_.dma_read(full);
 }
+
+#if US_VIC_ROW
+void Mmu::vic_read_block(addr_t addr, data_t * to, size_t n) const
+{
+  for (size_t i = 0; i < n; i++) to[i] = vic_read(static_cast<addr_t>(addr + i));
+}
+#endif
 
 } /* namespace usbsid */

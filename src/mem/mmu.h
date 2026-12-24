@@ -76,6 +76,9 @@ class Mmu final : public Memory
      */
     data_t vic_read(addr_t addr) const US_RAM_ATTR;
 
+    /** @brief Consecutive VIC reads, addresses stay inside the bank */
+    void vic_read_block(addr_t addr, data_t * to, size_t n) const;
+
     /** @brief True if a VIC read at this address hits character ROM */
     US_ALWAYS_INLINE bool vic_reads_chargen(addr_t addr) const
     {

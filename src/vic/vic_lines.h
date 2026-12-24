@@ -50,6 +50,7 @@
 #include "mmu.h"
 #include "ram.h"
 #include "types.h"
+#include "vic_fetch.h"
 #include "vic_timing.h"
 
 namespace usbsid {
@@ -159,14 +160,13 @@ class VicLines
       if (disp) {
         cell.code = mat_[vmli_];
         cell.color = col_[vmli_];
-        cell.bits = fetch_graphics(d011, regs[0x18], cell.code);
+        cell.bits = vic_fetch_graphics(*mmu_, d011, d011_late_, regs[0x18], cell.code, vc_, rc_);
         /* VC and VMLI count only in display state */
         vc_ = static_cast<uint16_t>((vc_ + 1) & 0x3ff);
         vmli_++;
       } else if (g) {
-        /* Idle access: $3fff, $39ff with ECM, matrix and color read as zero
-         * A bad line condition rising in this access puts $38ff on the 6569 and 6567 bus */
-        cell.bits = mmu_->vic_read(bad ? 0x38ff : (d011 & 0x40) ? 0x39ff : 0x3fff);
+        /* Idle access, matrix and color read as zero */
+        cell.bits = vic_fetch_idle_graphics(*mmu_, d011, bad);
       }
 
       /* Left border compare in cycle 17, 18 with CSEL clear: takes the vertical flip-flop over,
@@ -568,38 +568,6 @@ class VicLines
         if (shown && (front[i] || !fore)) spr_[column + i] = color[i];
       }
       return hits;
-    }
-
-    /* Address of a g-access in display state */
-    addr_t graphics_address(uint8_t d011, uint8_t d018, uint8_t code) const
-    {
-      addr_t at;
-      if (d011 & 0x20) {
-        at = static_cast<addr_t>(((d018 & 0x08) << 10) | (vc_ << 3) | rc_);
-      } else {
-        at = static_cast<addr_t>(((d018 & 0x0e) << 10) | (code << 3) | rc_);
-      }
-      if (d011 & 0x40) at &= 0x39ff; /* ECM holds address bits 9 and 10 low */
-      return at;
-    }
-
-    /**
-     * @brief g-access in display state
-     *
-     * A cleared BMM reaches the address one cycle late, a set one at once. RAM takes a whole address
-     * early in the access, character ROM only its low byte: an access that moves from RAM to ROM
-     * mixes the low byte of its old address with upper bits of its new one
-     */
-    data_t fetch_graphics(uint8_t d011, uint8_t d018, uint8_t code) const
-    {
-      if (((d011 ^ d011_late_) & 0x20) != 0) {
-        const addr_t from = graphics_address(d011_late_, d018, code);
-        const addr_t to = graphics_address(d011, d018, code);
-        if (!mmu_->vic_reads_chargen(from) && mmu_->vic_reads_chargen(to)) {
-          return mmu_->vic_read(static_cast<addr_t>((from & 0x00ff) | (to & 0x3f00)));
-        }
-      }
-      return mmu_->vic_read(graphics_address(static_cast<uint8_t>(d011 | (d011_late_ & 0x20)), d018, code));
     }
 
     const Mmu * mmu_;

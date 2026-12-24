@@ -871,6 +871,85 @@ void test_cycle_accuracy(void)
   }
 }
 
+/* Memory changes by the cycle that reads first */
+void test_memory_timing(void)
+{
+  Machine m;
+  setup(m);
+  for (addr_t a = 0x0400; a < 0x0800; a++) m.ram().dma_write(a, 1);
+  for (int i = 0; i < 1000; i++) m.ram().write_color(static_cast<addr_t>(i), 5);
+  for (addr_t a = 0x2008; a < 0x2010; a++) m.ram().dma_write(a, 0xff);
+  for (addr_t a = 0x4000; a < 0x8000; a++) m.ram().dma_write(a, 0);
+  sprite_on(m, 0, 100, 99);
+  m.vic().io_write(0x27, 7);
+  for (addr_t a = 0x3000; a < 0x3040; a++) m.ram().dma_write(a, 0xff); /* pointer $c0 solid, $c1 empty */
+  vic_line_capture(m, true);
+  play(m, 2, {});
+
+  /* VIC bank by data and by direction register, a g-access in cycle 16 + column */
+  m.cia2().io_write(0x02, 0x03);
+  m.cia2().io_write(0x00, 0x03);
+  run_to(m, 60, 36);
+  m.cia2().io_write(0x00, 0x02);
+  run_to(m, 60, 40);
+  m.cia2().io_write(0x02, 0x00);
+  run_to(m, 60, 45);
+  m.cia2().io_write(0x02, 0x03);
+  run_to(m, 60, 47);
+  m.cia2().io_write(0x00, 0x03);
+
+  /* Matrix and color of row 2: c-access of column n in cycle 15 + n of line 67 */
+  run_to(m, 67, 15);
+  m.ram().write_color(80, 7);
+  run_to(m, 67, 16);
+  m.ram().write_color(80, 3);
+  m.ram().write_color(81, 3);
+  m.ram().dma_write(0x0400 + 81, 0);
+  run_to(m, 67, 17);
+  m.ram().dma_write(0x0400 + 81, 1);
+  m.ram().dma_write(0x0400 + 82, 0);
+
+  /* Sprite 0: pointer in cycle 58, middle byte in 59, last byte in the second phase of 59 */
+  run_to(m, 105, 58);
+  m.ram().dma_write(0x07f8, 0xc1);
+  run_to(m, 105, 59);
+  m.ram().dma_write(0x07f8, 0xc0);
+  run_to(m, 107, 59);
+  m.ram().dma_write(0x07f8, 0xc1);
+  run_to(m, 108, 58);
+  m.ram().dma_write(0x07f8, 0xc0);
+  const addr_t row = static_cast<addr_t>(0x3000 + 3 * (111 - 100));
+  run_to(m, 110, 59);
+  m.ram().dma_write(static_cast<addr_t>(row + 1), 0);
+  run_to(m, 110, 60);
+  m.ram().dma_write(row, 0);
+  m.ram().dma_write(static_cast<addr_t>(row + 1), 0xff);
+  run_to(m, 111, 1);
+  m.ram().dma_write(row, 0xff);
+
+  run_to(m, 0, 1);
+  const std::vector<uint8_t> f = vic_render(m);
+  US_CHECK_EQ_U(col_at(f, 19, 60), 5u, "$dd00: column before the write");
+  US_CHECK_EQ_U(col_at(f, 20, 60), 6u, "$dd00: first column of the new bank");
+  US_CHECK_EQ_U(col_at(f, 23, 60), 6u, "$dd02: column before the write");
+  US_CHECK_EQ_U(col_at(f, 24, 60), 5u, "$dd02: bits as input read high, bank 0");
+  US_CHECK_EQ_U(col_at(f, 28, 60), 5u, "$dd02: output again, column before");
+  US_CHECK_EQ_U(col_at(f, 29, 60), 6u, "$dd02: output again");
+  US_CHECK_EQ_U(col_at(f, 31, 60), 5u, "$dd00: back to bank 0");
+  US_CHECK_EQ_U(col_at(f, 0, 67), 7u, "color RAM: write ahead of its c-access");
+  US_CHECK_EQ_U(col_at(f, 0, 74), 7u, "color RAM: a later write waits for the following bad line");
+  US_CHECK_EQ_U(col_at(f, 1, 67), 6u, "matrix: write ahead of its c-access");
+  US_CHECK_EQ_U(col_at(f, 1, 74), 6u, "matrix: a later write waits");
+  US_CHECK_EQ_U(col_at(f, 2, 67), 6u, "matrix: column after it");
+  US_CHECK_EQ_U(fpx(f, 110, 105), 7u, "sprite pointer: line of the write");
+  US_CHECK_EQ_U(fpx(f, 110, 106), 5u, "sprite pointer: write ahead of the access");
+  US_CHECK_EQ_U(fpx(f, 110, 107), 7u, "sprite pointer: written back after it");
+  US_CHECK_EQ_U(fpx(f, 110, 108), 7u, "sprite pointer: write behind the access");
+  US_CHECK_EQ_U(fpx(f, 110, 111), 7u, "sprite data: first byte read before the write");
+  US_CHECK_EQ_U(fpx(f, 118, 111), 5u, "sprite data: middle byte written ahead");
+  US_CHECK_EQ_U(fpx(f, 126, 111), 7u, "sprite data: last byte");
+}
+
 void test_den_edges(void)
 {
   /* Cycle 1 of a line sees a write done in the last cycle of the line before */
@@ -1368,6 +1447,7 @@ int us_test_vic_render(void)
   test_fld_and_crunch();
   test_open_borders();
   test_cycle_accuracy();
+  test_memory_timing();
   test_den_edges();
   test_sprites_lines();
   test_sprite_rows();

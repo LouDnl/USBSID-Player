@@ -43,6 +43,7 @@
 #include "io_device.h"
 #include "types.h"
 #include "vic_timing.h"
+#include "vic_fetch.h"
 #include "vic_lines.h"
 
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
@@ -112,11 +113,17 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     /**
      * @brief Byte the VIC fetched in the current cycle, what an undriven CPU read of $de00-$dfff sees
      *
-     * Display window cycles 16-55 give the glyph or bitmap byte (row, column and line counter derived
-     * from raster and cycle), anything else the idle fetch at $3fff ($39ff with ECM) of the VIC bank
+     * Graphics, idle, refresh and sprite accesses, worked out at the read
+     * Embedded builds derive row and column from raster and cycle in cycles 16-55 and give the idle
+     * byte in all others
      * Read only, catches the chip up like a register read
      */
     data_t bus_byte(const Mmu & mmu) US_RAM_ATTR;
+
+#if US_VIC_ROW
+    /** @brief Memory the matrix line is read from, for bus_byte() */
+    void attach_mmu(const Mmu * mmu) { mmu_ = mmu; }
+#endif
 
     /* Register state */
     data_t peek(uint8_t reg) const US_RAM_ATTR;
@@ -212,6 +219,17 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     data_t irq_enable_ = 0;
 
     VicSprites sprites_;
+
+#if US_VIC_ROW
+    /* Row state for bus_byte() */
+    const Mmu * mmu_ = nullptr;
+    VicRow row_;
+    uint16_t ba_fell_ = 1;     /* Cycle BA went low in */
+    data_t ctrl1_before_ = 0;  /* $d011 before its last write */
+    cycle_t ctrl1_ticks_ = 0;  /* Tick of that write */
+    void follow_row(uint16_t end) { row_.follow(end, badline_, ba_fell_, regs_[kRegMemPtr], mmu_); }
+#endif
+
     uint8_t sprite_match_ = 0; /* Enabled sprites whose Y is the current line */
 
     /* Cycles of a line where sprite DMA pulls BA low, rebuilt when sprite DMA changes (DMA check cycles and cycle 16)

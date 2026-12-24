@@ -231,7 +231,7 @@ int test_memory_map(void)
   /* colour RAM lives inside the IO block and is four bits wide */
   m.mmu().write(0x0001, 0x37);
   m.mmu().write(0xd800, 0xff);
-  US_CHECK_EQ_U(m.mmu().read(0xd800), 0x0fu, "colour RAM is four bits wide");
+  US_CHECK_EQ_U(m.mmu().read(0xd800) & 0x0f, 0x0fu, "colour RAM is four bits wide");
 
   return 0;
 }
@@ -286,6 +286,32 @@ int test_unmapped_io_vic_bus(void)
   m.ram().dma_write(0x7fff, 0x3c);
   m.mmu().set_vic_bank(1);
   US_CHECK_EQ_U(m.mmu().read(0xdf00), 0x3cu, "idle fetch follows the VIC bank");
+
+  /* Color RAM drives four bits, VIC bus shows in the others */
+  m.mmu().write(0xd800, 0xf5);
+  US_CHECK_EQ_U(m.mmu().read(0xd800), 0x35u, "upper nybble of color RAM reads the VIC bus");
+
+  /* lda $de00: its fourth cycle reads what VIC fetched there */
+  Machine c;
+  while (!c.cpu().instruction_done()) c.tick();
+  c.mmu().write(0x0000, 0x2f);
+  c.mmu().write(0x0001, 0x37);
+  c.ram().dma_write(0x3fff, 0x7e);
+  c.ram().dma_write(0x07f8 + 4, 0x44);
+  const data_t code[] = { 0x78, 0xad, 0x00, 0xde, 0x4c, 0x41, 0x03 }; /* sei / loop: lda $de00 / jmp loop */
+  for (size_t i = 0; i < sizeof(code); i++) c.ram().dma_write(static_cast<addr_t>(0x0340 + i), code[i]);
+  c.vic().io_write(0xd018, 0x14);
+  c.cpu().pc(0x0340);
+  unsigned pointer = 0, wrong = 0;
+  for (unsigned i = 0; i < 60000; i++) {
+    c.tick();
+    if (!c.cpu().instruction_done() || c.cpu().instruction_pc() != 0x0341) continue;
+    /* PAL: pointer access of sprite 4 in cycle 3 */
+    const bool hit = c.vic().cycle_in_line() == 4;
+    if (hit && c.vic().raster() < 40) pointer++;
+    if (hit != (c.cpu().a() == 0x44) && c.vic().raster() < 40) wrong++;
+  }
+  US_CHECK(pointer > 0 && wrong == 0, "lda $de00: %u pointer reads, %u wrong", pointer, wrong);
 
   return 0;
 }

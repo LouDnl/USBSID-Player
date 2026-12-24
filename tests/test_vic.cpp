@@ -743,6 +743,128 @@ int test_raster_compare_write(void)
   return 0;
 }
 
+/* ---- byte on the VIC bus ------------------------------------------------ */
+
+/* Tick VIC alone until the CPU phase of (line, cycle) */
+void goto_cycle(Machine & m, uint16_t line, uint16_t cycle)
+{
+  for (unsigned i = 0; i < 400000; i++) {
+    if (m.vic().raster() == line && m.vic().cycle_in_line() == cycle) break;
+    m.vic().tick();
+  }
+  m.vic().tick();
+}
+
+/* Screen $0400 with code n in cell n, glyph and bitmap bytes by address, refresh page by its low byte */
+void setup_bus(Machine & m)
+{
+  for (unsigned a = 0; a < 0x4000; a++) m.ram().dma_write(static_cast<addr_t>(a), static_cast<data_t>(a * 7 + (a >> 8) * 3));
+  for (unsigned i = 0; i < 1000; i++) m.ram().dma_write(static_cast<addr_t>(0x0400 + i), static_cast<data_t>(i));
+  for (unsigned n = 0; n < 8; n++) m.ram().dma_write(static_cast<addr_t>(0x07f8 + n), static_cast<data_t>(0x10 + n));
+  m.vic().io_write(0x11, 0x1b);
+  m.vic().io_write(0x18, 0x18);
+}
+
+int test_bus_byte(void)
+{
+  /* All accesses of a line above the window, ECM moves idle graphics to $39ff only */
+  for (const VideoModel model : { VideoModel::Pal6569, VideoModel::Ntsc6567R8 }) {
+    Machine m;
+    m.set_video_model(model);
+    setup_bus(m);
+    m.vic().io_write(0x11, 0x5b);
+    const uint16_t line = 20, last = m.vic().timing().cycles_per_line;
+    const uint16_t sprite0 = (model == VideoModel::Pal6569) ? 58 : 59;
+    unsigned wrong = 0;
+    for (uint16_t c = 1; c <= last; c++) {
+      addr_t want = 0x3fff;
+      if (c >= 16 && c <= 55) want = 0x39ff;
+      if (c >= 11 && c <= 15) want = static_cast<addr_t>(0x3f00 + 0xff - 5 * line - (c - 11));
+      for (uint16_t n = 0; n < 8; n++) {
+        uint16_t at = static_cast<uint16_t>(sprite0 + 2 * n);
+        if (at > last) at = static_cast<uint16_t>(at - last);
+        if (c == at) want = static_cast<addr_t>(0x07f8 + n);
+      }
+      goto_cycle(m, line, c);
+      if (m.vic().bus_byte(m.mmu()) != m.ram().dma_read(want)) wrong++;
+    }
+    US_CHECK(wrong == 0, "%s: %u cycles with a wrong byte", m.vic().timing().name, wrong);
+  }
+
+  const auto at = [](Machine & m, uint16_t line, uint16_t col) {
+    goto_cycle(m, line, static_cast<uint16_t>(16 + col));
+    return m.vic().bus_byte(m.mmu());
+  };
+  const auto glyph = [](Machine & m, unsigned code, unsigned row) {
+    return m.ram().dma_read(static_cast<addr_t>(0x2000 + (code & 0xff) * 8 + row));
+  };
+
+  {
+    /* Text: the matrix line stays as its bad line read it */
+    Machine m;
+    setup_bus(m);
+    goto_cycle(m, 200, 1);
+    US_CHECK_EQ_U(at(m, 51, 5), glyph(m, 5, 0), "text, first line");
+    goto_cycle(m, 51, 56);
+    m.ram().dma_write(0x0400 + 5, 0x80);
+    US_CHECK_EQ_U(at(m, 52, 5), glyph(m, 5, 1), "screen write shows from the following bad line on");
+    US_CHECK_EQ_U(at(m, 58, 39), glyph(m, 39, 7), "last column and line of a row");
+    US_CHECK_EQ_U(at(m, 59, 0), glyph(m, 40, 0), "second row");
+    goto_cycle(m, 200, 1);
+    US_CHECK_EQ_U(at(m, 52, 5), glyph(m, 0x80, 1), "new code a frame later");
+    m.vic().io_write(0x18, 0x1a);
+    US_CHECK_EQ_U(at(m, 53, 0), m.ram().dma_read(0x2800 + 2), "character base works at once");
+    m.vic().io_write(0x18, 0x18);
+    m.vic().io_write(0x11, 0x3b);
+    US_CHECK_EQ_U(at(m, 62, 3), m.ram().dma_read(0x2000 + 43 * 8 + 3), "bitmap");
+    m.vic().io_write(0x11, 0x1b);
+    US_CHECK_EQ_U(at(m, 251, 3), m.ram().dma_read(0x3fff), "idle below the window");
+  }
+
+  {
+    /* DMA delay in line $30 moves the columns, no bad line at all leaves display idle */
+    Machine m;
+    setup_bus(m);
+    goto_cycle(m, 200, 1);
+    goto_cycle(m, 48, 19);
+    m.vic().io_write(0x11, 0x18);
+    goto_cycle(m, 48, 20);
+    m.vic().io_write(0x11, 0x1b);
+    US_CHECK_EQ_U(at(m, 51, 0), glyph(m, 35, 0), "DMA delay: row starts at cell 35");
+    goto_cycle(m, 200, 1);
+    m.vic().io_write(0x11, 0x0b);
+    US_CHECK_EQ_U(at(m, 60, 7), m.ram().dma_read(0x3fff), "display off reads idle");
+  }
+
+  {
+    /* Row state does not depend on how often it is read, nor on line capture */
+    Machine a, b;
+    for (Machine * m : { &a, &b }) {
+      setup_bus(*m);
+      /* sei / loop: inc $d011 / lda #$1b / sta $d011 / inc $0400 / jmp loop */
+      const data_t code[] = { 0x78, 0xee, 0x11, 0xd0, 0xa9, 0x1b, 0x8d, 0x11, 0xd0, 0xee, 0x00, 0x04, 0x4c, 0x41, 0x03 };
+      for (size_t i = 0; i < sizeof(code); i++) m->ram().dma_write(static_cast<addr_t>(0x0340 + i), code[i]);
+      while (!m->cpu().instruction_done()) m->tick();
+      m->mmu().write(0x0000, 0x2f);
+      m->mmu().write(0x0001, 0x37);
+      m->cpu().pc(0x0340);
+    }
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    b.vic().set_line_capture(true, &b.mmu(), &b.ram());
+#endif
+    unsigned wrong = 0;
+    for (unsigned i = 0; i < 200000; i++) {
+      a.tick();
+      b.tick();
+      const data_t every = a.vic().bus_byte(a.mmu());
+      if (i % 101 == 0 && b.vic().bus_byte(b.mmu()) != every) wrong++;
+    }
+    US_CHECK_EQ_U(wrong, 0u, "seldom read equals read in every cycle");
+  }
+
+  return 0;
+}
+
 /* ---- register read back ------------------------------------------------- */
 
 int test_register_reads(void)
@@ -1037,6 +1159,7 @@ int us_test_vic(void)
   test_frame_timing();
   test_raster_irq();
   test_raster_compare_write();
+  test_bus_byte();
   test_register_reads();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   test_sprite_priority();

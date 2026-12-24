@@ -132,6 +132,12 @@ void Mos6569::reset(void)
   sprites_ = VicSprites();
   sprite_match_ = 0;
   rebuild_sprite_ba();
+#if US_VIC_ROW
+  row_.reset();
+  ba_fell_ = 1;
+  ctrl1_before_ = regs_[kRegControl1];
+  ctrl1_ticks_ = ticks_;
+#endif
 
   bus_.set_irq(IrqSource::Vic, false);
   bus_.set_ba(true);
@@ -218,9 +224,13 @@ void Mos6569::check_badline(void)
 {
   /* Bad line: DEN set in the first display line, raster inside the window, low 3 raster bits equal the vertical scroll */
   const data_t yscroll = static_cast<data_t>(regs_[kRegControl1] & 0x07);
-  badline_ = den_seen_ &&
-             raster_ >= kFirstDisplayLine && raster_ <= kLastDisplayLine &&
-             (static_cast<data_t>(raster_ & 0x07) == yscroll);
+  const bool bad = den_seen_ &&
+                   raster_ >= kFirstDisplayLine && raster_ <= kLastDisplayLine &&
+                   (static_cast<data_t>(raster_ & 0x07) == yscroll);
+#if US_VIC_ROW
+  if (bad != badline_) follow_row(cycle_);
+#endif
+  badline_ = bad;
 }
 
 /**
@@ -280,6 +290,9 @@ void Mos6569::update_ba(void)
   if (low == ba_) {
     ba_ = !low;
     bus_.set_ba(ba_);
+#if US_VIC_ROW
+    if (low) ba_fell_ = cycle_;
+#endif
   }
 }
 
@@ -383,6 +396,9 @@ void Mos6569::end_of_line(void)
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   if (US_UNLIKELY(lines_ != nullptr)) lines_->end_line(raster_, timing_->lines_per_frame);
 #endif
+#if US_VIC_ROW
+  row_.end_line(timing_->cycles_per_line, badline_, ba_fell_, regs_[kRegMemPtr], mmu_);
+#endif
   raster_ = static_cast<uint16_t>(raster_ + 1);
   if (raster_ >= timing_->lines_per_frame) {
     raster_ = 0;
@@ -390,6 +406,9 @@ void Mos6569::end_of_line(void)
     ++frames_;
     if (observer_ != nullptr) observer_->vic_frame_ended();
   }
+#if US_VIC_ROW
+  row_.begin_line(raster_);
+#endif
   start_of_line();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   if (US_UNLIKELY(lines_ != nullptr)) lines_->begin_line(raster_);
@@ -512,6 +531,11 @@ void Mos6569::tick(void)
     check_badline();
   }
 
+#if US_VIC_ROW
+  /* c-accesses are over, CPU gets its bus back and may change the matrix */
+  if (badline_ && cycle_ == kBadlineBaLast + 1) follow_row(cycle_);
+#endif
+
   if (cycle_ == kSpriteCountCycle || (cycle_ >= 55 && cycle_ <= 59)) update_sprites();
 
   update_ba();
@@ -552,13 +576,18 @@ uint16_t Mos6569::visible_raster(void) const
 data_t Mos6569::bus_byte(const Mmu & mmu)
 {
   catch_up_now();
+  /* CPU read follows the VIC phase, cycle_ is one past the executing cycle */
+  const uint16_t cyc = static_cast<uint16_t>((cycle_ == 1) ? timing_->cycles_per_line : cycle_ - 1);
+
+#if US_VIC_ROW
+  if (cycle_ != 1) follow_row(cyc);
+  const data_t late = (ctrl1_ticks_ + 1 == ticks_) ? ctrl1_before_ : regs_[kRegControl1];
+  return row_.phi1(mmu, *timing_, raster_, cyc, regs_, late, badline_, sprites_);
+#else
   const data_t ctrl1 = regs_[kRegControl1];
   const data_t memptr = regs_[kRegMemPtr];
   const bool ecm = (ctrl1 & 0x40) != 0;
   const addr_t idle = ecm ? 0x39ff : 0x3fff;
-
-  /* CPU read follows the VIC phase, cycle_ is one past the executing cycle */
-  const uint16_t cyc = static_cast<uint16_t>((cycle_ == 1) ? timing_->cycles_per_line : cycle_ - 1);
   const uint16_t line = visible_raster();
   const uint16_t first = static_cast<uint16_t>(kFirstDisplayLine + (ctrl1 & 0x07));
 
@@ -579,6 +608,7 @@ data_t Mos6569::bus_byte(const Mmu & mmu)
   if (ecm) glyph &= 0x3f;
   const addr_t chars = static_cast<addr_t>((memptr & 0x0e) << 10);
   return mmu.vic_read(static_cast<addr_t>(chars + (glyph << 3) + rc));
+#endif
 }
 
 data_t Mos6569::peek(uint8_t reg) const
@@ -641,6 +671,10 @@ void Mos6569::io_write(addr_t addr, data_t value)
 
   switch (r) {
     case kRegControl1:
+#if US_VIC_ROW
+      ctrl1_before_ = regs_[kRegControl1];
+      ctrl1_ticks_ = ticks_;
+#endif
       regs_[kRegControl1] = value;
       set_raster_irq(static_cast<uint16_t>((raster_irq_ & 0x00ff) |
                                            ((value & 0x80) ? 0x100 : 0)));

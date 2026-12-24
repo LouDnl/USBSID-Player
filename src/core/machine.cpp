@@ -43,6 +43,9 @@ Machine::Machine(void)
   mmu_.attach_cia1(&cia1_);
   mmu_.attach_cia2(&cia2_);
   mmu_.attach_vic(&vic_);
+#if US_VIC_ROW
+  vic_.attach_mmu(&mmu_);
+#endif
   mmu_.attach_sid(&sid_);
   sid_.attach_pla(&pla_);
   /* FM/OPL addresses are in the second expansion IO page */

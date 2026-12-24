@@ -198,6 +198,7 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     cycle_t real_ticks_ = 0;  /* Ticks walked */
     uint16_t raster_ = 0;
     uint16_t raster_irq_ = 0;  /* 9 bits, $d012 and $d011 bit 7 */
+    bool raster_held_ = false; /* Compare moves along with the counter, no edge */
     uint64_t frames_ = 0;
 
     bool badline_ = false;

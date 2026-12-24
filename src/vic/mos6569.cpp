@@ -123,6 +123,7 @@ void Mos6569::reset(void)
   regs_[kRegControl2] = 0xc8;
   regs_[kRegMemPtr]   = 0x14;
 
+  raster_held_ = false;
   irq_flags_ = 0;
   irq_enable_ = 0;
   lp_high_ = true;
@@ -152,12 +153,24 @@ void Mos6569::raise_irq(data_t source)
   update_irq_line();
 }
 
-/* Compare is edge triggered: a new value matching the current line raises at once */
+/**
+ * @brief Raster compare write
+ *
+ * Compare runs once per cycle after the counter and is edge triggered: a new value matching this
+ * line raises. Written one cycle before a counter step it meets the following line, a match that
+ * goes along with the counter is no edge
+ */
 void Mos6569::set_raster_irq(uint16_t value)
 {
   if (value == raster_irq_) return;
+  const uint16_t line = visible_raster();
+  const bool matched = raster_irq_ == line;
   raster_irq_ = value;
-  if (value == visible_raster()) raise_irq(kIrqRaster);
+  if (cycle_ == ((raster_ != 0) ? 1 : 2)) {
+    raster_held_ = matched && value == raster_;
+  } else if (value == line) {
+    raise_irq(kIrqRaster);
+  }
 }
 
 /* light pen */
@@ -186,7 +199,9 @@ void Mos6569::set_light_pen(bool high)
   if (high == lp_high_) return;
   catch_up_now();
   lp_high_ = high;
-  if (!high) {
+  /* Latch works one cycle after its edge. In cycle 2 of line 0 the retrigger at frame start comes
+   * first, it finds the line low */
+  if (!high && !(raster_ == 0 && cycle_ == 2)) {
     /* cycle_ is one past the cycle of the falling edge, the cycle the latch works in */
     const uint16_t cpl = timing_->cycles_per_line;
     uint16_t x = static_cast<uint16_t>((cycle_ >= 14) ? 4 * (cycle_ - 14)
@@ -481,9 +496,11 @@ void Mos6569::tick(void)
   ++real_ticks_;
   /* Raster interrupt at the start of the line, line 0 one cycle later (counter wraps) */
   if (cycle_ == 1 && raster_ != 0) {
-    if (raster_ == raster_irq_) raise_irq(kIrqRaster);
+    if (raster_ == raster_irq_ && !raster_held_) raise_irq(kIrqRaster);
+    raster_held_ = false;
   } else if (cycle_ == 2 && raster_ == 0) {
-    if (raster_irq_ == 0) raise_irq(kIrqRaster);
+    if (raster_irq_ == 0 && !raster_held_) raise_irq(kIrqRaster);
+    raster_held_ = false;
     /* A light pen line still low latches again at the top of the frame */
     if (!lp_high_) latch_light_pen((timing_->cycles_per_line == 65) ? 0xd5 : 0xd1);
   }

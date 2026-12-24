@@ -335,6 +335,25 @@ int test_light_pen(void)
   US_CHECK_EQ_U(r.read(0x14), 0u, "held low: line 0");
   US_CHECK(r.bus.irq_asserted(), "held low: interrupt");
 
+  /* Falling edge around frame start: a latch in cycle 2 belongs to a line held low */
+  for (const VideoModel model : { VideoModel::Pal6569, VideoModel::Ntsc6567R8 }) {
+    const bool pal = model == VideoModel::Pal6569;
+    VicRig t(model);
+    t.goto_line(100);
+    t.goto_line(0);
+    t.run(1);
+    t.vic.set_light_pen(false);
+    US_CHECK_EQ_U(t.read(0x19) & 0x08, 0u, "edge in cycle 1 of line 0 waits");
+    t.run(1);
+    US_CHECK_EQ_U(t.read(0x13), pal ? 0xd1u : 0xd5u, "and latches as held low");
+    VicRig u(model);
+    u.goto_line(100);
+    u.goto_line(0);
+    u.run(2);
+    u.vic.set_light_pen(false);
+    US_CHECK_EQ_U(u.read(0x13), pal ? 0xd2u : 0xd6u, "edge in cycle 2 latches its own X");
+  }
+
   /* Last line of the frame */
   {
     VicRig l;
@@ -689,6 +708,36 @@ int test_raster_compare_write(void)
     r.write(0x12, 0x00);
     r.run(30);
     US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x00u, "line 0 once only");
+  }
+
+  {
+    /* Compare moved along with the counter in every line: one match without an edge */
+    VicRig r;
+    r.write(0x12, 0x64);
+    r.goto_line(0x65);            /* a write at this point belongs to the last cycle of line $64 */
+    US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x01u, "first line fires");
+    r.write(0x19, 0x01);
+    for (uint16_t line = 0x65; line < 0x70; line++) {
+      r.goto_line(line);
+      r.write(0x12, static_cast<data_t>(line));
+      r.run(20);
+      US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x00u, "held match does not fire");
+    }
+    r.goto_line(0x70);
+    r.run(1);
+    r.write(0x12, 0x70);          /* one cycle late: the match was gone in cycle 1 */
+    US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x01u, "a gap of one cycle fires");
+  }
+
+  {
+    /* Written in the last cycle of its own line, counter is past it at compare time */
+    VicRig r;
+    r.write(0x12, 0x20);
+    r.goto_line(0x65);
+    r.write(0x19, 0x0f);
+    r.write(0x12, 0x64);
+    r.run(20);
+    US_CHECK_EQ_U(r.read(0x19) & 0x01, 0x00u, "too late for its line");
   }
 
   return 0;

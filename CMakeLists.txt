@@ -623,6 +623,49 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
     ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_netdevice.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/host/session_net.cpp)
 
+  ### Sources of every desktop player: board, network and software audio outputs, driver
+  set(US_HOST_SOURCES
+    ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_usbsid.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/host/session_board.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/src/host/session_onboard_usb.cpp
+    ${US_NETDEVICE_SOURCES}
+    ${US_DRIVER_DIR}/USBSID.cpp
+    ${US_DRIVER_DIR}/USBSID_Manager.cpp
+    ${US_SOFTSID_SOURCES}
+  )
+  ### Libraries of every desktop player, RtMidi ones are added to US_LINK_LIBS below
+  set(US_HOST_LINK_LIBS ${US_LINK_LIBS})
+
+  ### Settings shared by the desktop player targets, sources and US_HOST_LINK_LIBS are given by the caller
+  function(us_setup_player_target target)
+    target_include_directories(${target} PRIVATE
+      ${US_DRIVER_DIR}
+      ${CMAKE_CURRENT_LIST_DIR}/lib/miniaudio
+      ${US_RESIDFP_INCLUDE_DIRS}
+      ${US_FM_INCLUDE_DIRS}
+      )
+    target_compile_definitions(${target} PRIVATE
+      US_SOFTSID=${US_HAVE_RESIDFP}
+      US_HAVE_NETDEVICE=${US_HAVE_NETDEVICE}
+      US_PLAYER_VERSION="${US_PLAYER_VERSION}")
+    ### std::thread (sid_netdevice.cpp sender thread) needs this on every platform
+    target_link_libraries(${target} PRIVATE Threads::Threads)
+    if(WIN32)
+      target_link_libraries(${target} PRIVATE ws2_32)
+    endif()
+    ### MSYS2/MinGW: link libstdc++, libgcc, winpthread and libusb (libusb-1.0.a) statically
+    ### Player then starts without the MSYS2 DLLs (a missing DLL exits 0xC0000135 before main)
+    if(MINGW)
+      target_link_options(${target} PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
+    ### miniaudio needs these on Linux and they are harmless elsewhere
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND US_HAVE_RESIDFP)
+      target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS} m)
+    endif()
+    ### the driver is third party and predates these warning settings
+    target_compile_options(${target} PRIVATE -Wall -fno-rtti)
+  endfunction()
+
   ### RtMidi backend per platform (WINDOWS_COMPILE on Windows, UNIX_COMPILE on Linux and macOS, only read by RtMidi.cpp)
   ### Midi ASID backend (--output asid): ALSA on Linux, CoreMIDI on macOS, WinMM on Windows. Set on the target below
   if(US_HAVE_RTMIDI)
@@ -646,27 +689,15 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
     ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/drive/via6522.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_usbsid.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/src/host/session_board.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/src/host/session_onboard_usb.cpp
-    ${US_NETDEVICE_SOURCES}
-    ${US_DRIVER_DIR}/USBSID.cpp
-    ${US_DRIVER_DIR}/USBSID_Manager.cpp
-    ${US_SOFTSID_SOURCES}
+    ${US_HOST_SOURCES}
     ${US_RTMIDI_SOURCES}
   )
   target_link_libraries(${EXECUTABLE} PRIVATE usbsidcore ${US_LINK_LIBS})
   target_include_directories(${EXECUTABLE} PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/src/cart
-    ${US_DRIVER_DIR}
-    ${CMAKE_CURRENT_LIST_DIR}/lib/miniaudio
-    ${US_RESIDFP_INCLUDE_DIRS}
-    ${US_FM_INCLUDE_DIRS}
     ${US_RTMIDI_INCLUDE_DIR}
     )
-  target_compile_definitions(${EXECUTABLE} PRIVATE US_SOFTSID=${US_HAVE_RESIDFP})
   target_compile_definitions(${EXECUTABLE} PRIVATE US_SCOPE=${US_SCOPE})
-  target_compile_definitions(${EXECUTABLE} PRIVATE US_HAVE_NETDEVICE=${US_HAVE_NETDEVICE})
   target_compile_definitions(${EXECUTABLE} PRIVATE US_HAVE_RTMIDI=${US_HAVE_RTMIDI})
   if(RING_OVERRIDE)  # Accepts 1 or ON
     target_compile_definitions(${EXECUTABLE} PRIVATE RING_OVERRIDE=1)
@@ -688,24 +719,7 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
       target_compile_definitions(${EXECUTABLE} PRIVATE __LINUX_ALSA__)
     endif()
   endif()
-  target_compile_definitions(${EXECUTABLE} PRIVATE US_PLAYER_VERSION="${US_PLAYER_VERSION}")
-  ### std::thread (sid_netdevice.cpp sender thread) needs this on every platform
-  find_package(Threads REQUIRED)
-  target_link_libraries(${EXECUTABLE} PRIVATE Threads::Threads)
-  if(WIN32)
-    target_link_libraries(${EXECUTABLE} PRIVATE ws2_32)
-  endif()
-  ### MSYS2/MinGW: link libstdc++, libgcc, winpthread and libusb (libusb-1.0.a) statically
-  ### usplayer.exe then starts without the MSYS2 DLLs (a missing DLL exits 0xC0000135 before main)
-  if(MINGW)
-    target_link_options(${EXECUTABLE} PRIVATE -static -static-libgcc -static-libstdc++)
-  endif()
-  ### miniaudio needs these on Linux and they are harmless elsewhere
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND US_HAVE_RESIDFP)
-    target_link_libraries(${EXECUTABLE} PRIVATE ${CMAKE_DL_LIBS} m)
-  endif()
-  ### the driver is third party and predates these warning settings
-  target_compile_options(${EXECUTABLE} PRIVATE -Wall -fno-rtti)
+  us_setup_player_target(${EXECUTABLE})
   ### Only the file name is usplayer (usplayer.exe), the target stays ${EXECUTABLE}
   ### A custom -DEXECUTABLE (ymfm build) keeps its name
   if(EXECUTABLE STREQUAL PROJECT_NAME)

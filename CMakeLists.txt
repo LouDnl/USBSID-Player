@@ -519,7 +519,8 @@ target_compile_definitions(usbsidcore PUBLIC US_FM_YMFM=${FM_YMFM})
 ### lib/driver by default and always in CI, a local working copy with US_DRIVER_SIBLING
 if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   find_package(PkgConfig REQUIRED)
-  pkg_check_modules(libusb REQUIRED IMPORTED_TARGET libusb-1.0)
+  ### GLOBAL: usplayerhost below is linked from other projects too
+  pkg_check_modules(libusb REQUIRED IMPORTED_TARGET GLOBAL libusb-1.0)
   set(US_LINK_LIBS PkgConfig::libusb)
   ### MSYS2/MinGW: pkg-config gives libusb-1.0.dll.a (DLL import library), name the static archive
   if(MINGW)
@@ -530,7 +531,7 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
     endif()
   endif()
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    pkg_check_modules(udev REQUIRED IMPORTED_TARGET libudev)
+    pkg_check_modules(udev REQUIRED IMPORTED_TARGET GLOBAL libudev)
     list(APPEND US_LINK_LIBS PkgConfig::udev)
   endif()
 
@@ -646,33 +647,34 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   set(US_HOST_LINK_LIBS ${US_LINK_LIBS})
 
   ### Settings shared by the desktop player targets, sources and US_HOST_LINK_LIBS are given by the caller
-  function(us_setup_player_target target)
-    target_include_directories(${target} PRIVATE
+  ### scope is PRIVATE for a program, PUBLIC for a library
+  function(us_setup_player_target target scope)
+    target_include_directories(${target} ${scope}
       ${US_DRIVER_DIR}
       ${CMAKE_CURRENT_LIST_DIR}/lib/miniaudio
       ${US_RESIDFP_INCLUDE_DIRS}
       ${US_FM_INCLUDE_DIRS}
       )
-    target_compile_definitions(${target} PRIVATE
+    target_compile_definitions(${target} ${scope}
       US_SOFTSID=${US_HAVE_RESIDFP}
       US_HAVE_NETDEVICE=${US_HAVE_NETDEVICE}
       US_PLAYER_VERSION="${US_PLAYER_VERSION}")
     ### std::thread (sid_netdevice.cpp sender thread) needs this on every platform
-    target_link_libraries(${target} PRIVATE Threads::Threads)
+    target_link_libraries(${target} ${scope} Threads::Threads)
     if(WIN32)
-      target_link_libraries(${target} PRIVATE ws2_32)
+      target_link_libraries(${target} ${scope} ws2_32)
     endif()
     ### MSYS2/MinGW: link libstdc++, libgcc, winpthread and libusb (libusb-1.0.a) statically
     ### Player then starts without the MSYS2 DLLs (a missing DLL exits 0xC0000135 before main)
     if(MINGW)
-      target_link_options(${target} PRIVATE -static -static-libgcc -static-libstdc++)
+      target_link_options(${target} ${scope} -static -static-libgcc -static-libstdc++)
     endif()
     ### miniaudio needs these on Linux and they are harmless elsewhere
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND US_HAVE_RESIDFP)
-      target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS} m)
+      target_link_libraries(${target} ${scope} ${CMAKE_DL_LIBS} m)
     endif()
     ### the driver is third party and predates these warning settings
-    target_compile_options(${target} PRIVATE -Wall -fno-rtti)
+    target_compile_options(${target} ${scope} -Wall -fno-rtti)
   endfunction()
 
   ### Platform definitions and libraries RtMidi needs, for a target that compiles RtMidi.cpp
@@ -705,7 +707,7 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
       list(APPEND US_RTMIDI_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/midi_in.cpp)
     endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-      pkg_check_modules(alsa REQUIRED IMPORTED_TARGET alsa)
+      pkg_check_modules(alsa REQUIRED IMPORTED_TARGET GLOBAL alsa)
       list(APPEND US_LINK_LIBS PkgConfig::alsa)
     endif()
   endif()
@@ -738,11 +740,27 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   if(US_HAVE_RTMIDI)
     us_setup_rtmidi(${EXECUTABLE})
   endif()
-  us_setup_player_target(${EXECUTABLE})
+  us_setup_player_target(${EXECUTABLE} PRIVATE)
   ### Only the file name is usplayer (usplayer.exe), the target stays ${EXECUTABLE}
   ### A custom -DEXECUTABLE (ymfm build) keeps its name
   if(EXECUTABLE STREQUAL PROJECT_NAME)
     set_target_properties(${EXECUTABLE} PROPERTIES OUTPUT_NAME usplayer)
+  endif()
+
+  ### Session with every desktop output (board, network, software audio, ASID) for a player in another project:
+  ###   add_subdirectory(<this repository> <build dir> EXCLUDE_FROM_ALL)
+  ###   target_link_libraries(<player> PRIVATE usplayerhost)
+  ### Not part of a normal build
+  add_library(usplayerhost STATIC EXCLUDE_FROM_ALL ${US_HOST_SOURCES})
+  target_link_libraries(usplayerhost PUBLIC usbsidcore ${US_HOST_LINK_LIBS})
+  us_setup_player_target(usplayerhost PUBLIC)
+  target_compile_definitions(usplayerhost PUBLIC US_HAVE_RTMIDI=${US_HAVE_RTMIDI})
+  if(US_HAVE_RTMIDI)
+    target_sources(usplayerhost PRIVATE
+      ${US_RTMIDI_DIR}/RtMidi.cpp
+      ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_asid.cpp
+      ${CMAKE_CURRENT_LIST_DIR}/src/host/session_asid.cpp)
+    us_setup_rtmidi(usplayerhost)
   endif()
 endif()
 

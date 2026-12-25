@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Add CMake library `usplayerhost` (Session with every desktop output) for a player in another project
 * Add a tap to Session for every emulated frame and software audio sample, for a recorder
 * Fix sound of the scope copy beside board and network output running idle time twice
 * Add missing license texts to release downloads: Nuked OPL3, USB driver, on Windows libusb and winpthread

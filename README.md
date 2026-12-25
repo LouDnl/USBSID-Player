@@ -268,6 +268,13 @@ Needs `libusb-1.0` + `libusb-1.0-0-dev` and on Linux `libudev` + `libudev-dev` f
 
 Output `asid` uses [RtMidi](https://github.com/thestk/rtmidi), vendored in `lib/rtmidi`. Linux desktop builds need ALSA development files (`libasound2-dev`, found via `pkg-config`), configure fails without them. Running such build needs `libasound2`.
 
+## Use as a library
+A desktop player in another CMake project links `usplayerhost`: emulation, Session and all desktop outputs (board, network, software audio, ASID). Set `C64_DISPLAY=1` for the C64 picture and `BUILD_TESTS=0`.
+```cmake
+add_subdirectory(lib/player ${CMAKE_BINARY_DIR}/player EXCLUDE_FROM_ALL)
+target_link_libraries(myplayer PRIVATE usplayerhost)
+```
+
 ## Build the WebAssembly player
 Linux example.  
 Needs the Emscripten SDK (built and tested with emcc 4.0.12):

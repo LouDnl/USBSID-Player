@@ -529,6 +529,66 @@ int test_vic_chip_choice(void)
   return 0;
 }
 
+/* ---- a program after a tune ---------------------------------------------- */
+
+/** @brief Version 4 header of a two song tune with name, author and release filled in */
+std::vector<data_t> named_header(const char * magic)
+{
+  std::vector<data_t> file(0x7c, 0);
+  memcpy(file.data(), magic, 4);
+  file[0x05] = 0x04;
+  file[0x07] = 0x7c;
+  file[0x0f] = 0x02; file[0x11] = 0x01;
+  memcpy(&file[0x16], "Title", 5);
+  memcpy(&file[0x36], "Author", 6);
+  memcpy(&file[0x56], "Released", 8);
+  return file;
+}
+
+int test_program_after_tune(void)
+{
+  /* Three SID PSID, init and play are one RTS at $1000 */
+  std::vector<data_t> tune = named_header("PSID");
+  tune[0x08] = 0x10; tune[0x0a] = 0x10; tune[0x0c] = 0x10;
+  tune[0x77] = kNtscTune;
+  tune[0x7a] = 0x42; tune[0x7b] = 0x44;
+  tune.push_back(0x60);
+
+  usplayer_upload_start();
+  usplayer_upload_feed(tune.data(), tune.size());
+  usplayer_upload_finish_song(2);
+  init_sidplayer();
+  US_CHECK_EQ_STR(usplayer_tune_name(), "Title", "the tune has a name");
+  US_CHECK_EQ_U(usplayer_sid_count(), 3u, "the tune asks for three chips");
+  US_CHECK_EQ_U(usplayer_song(), 2u, "second song");
+
+  load_rts_program();
+  US_CHECK_EQ_STR(usplayer_tune_name(), "", "a program has no name");
+  US_CHECK_EQ_STR(usplayer_tune_author(), "", "a program has no author");
+  US_CHECK_EQ_STR(usplayer_tune_released(), "", "a program has no release");
+  US_CHECK_EQ_U(usplayer_song(), 1u, "a program is on song one");
+  US_CHECK_EQ_U(usplayer_songs(), 1u, "a program has one song");
+  US_CHECK_EQ_U(usplayer_sid_count(), 1u, "a program lists one chip");
+  US_CHECK_EQ_U(usplayer_sid_addr(0), 0xd400u, "at $d400");
+  US_CHECK_EQ_U(usplayer_sid_addr(1), 0u, "no second chip");
+  US_CHECK_EQ_U(usplayer_video_known(), 0, "a program states no video standard");
+  US_CHECK_EQ_U(usplayer_start_mode(), USP_START_PRG, "started as a program");
+
+  /* An RSID holding a BASIC program is a program with a header */
+  std::vector<data_t> basic = named_header("RSID");
+  basic[0x77] = 0x02;
+  const data_t program[] = { 0x01, 0x08, 0x0b, 0x08, 0x0a, 0x00, 0x80, 0x00, 0x00, 0x00 };
+  basic.insert(basic.end(), program, program + sizeof(program));
+  load_sidtune(basic.data(), static_cast<int>(basic.size()), 0);
+  init_sidplayer();
+  US_CHECK_EQ_STR(usplayer_tune_name(), "Title", "a BASIC tune keeps its name");
+  US_CHECK_EQ_STR(usplayer_tune_author(), "Author", "and its author");
+  US_CHECK_EQ_U(usplayer_songs(), 2u, "and its songs");
+
+  stop_sidplayer();
+  return 0;
+}
+
 } /* namespace */
 
 int us_test_web(void)
@@ -544,6 +604,7 @@ int us_test_web(void)
   test_tune_through_the_ring();
   test_api_queries();
   test_vic_chip_choice();
+  test_program_after_tune();
 
   US_TEST_END("web backend");
 }

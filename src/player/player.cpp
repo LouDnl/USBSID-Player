@@ -162,6 +162,10 @@ bool Player::load_prg(const data_t * bytes, size_t len)
   reloc_addr_ = 0; /* no driver until init_tune() installs one */
   frames_ = 0;
 
+  /* A program has no SID header, nothing of an earlier tune stays */
+  tune_ = SidFile{};
+  song_ = 1;
+
   if (!prgfile_parse(bytes, len, prg_)) return false;
 
   is_prg_ = true;

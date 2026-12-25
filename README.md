@@ -21,6 +21,16 @@ USBSID-Player is a Cycle Exact Commodore64 emulating PSID/RSID & PRG tune player
 The latest release version and development snapshots are available on the [Releases](https://github.com/LouDnl/USBSID-Player/releases) page.  
 You can also find the latest release version from my [CSDB](https://csdb.dk/scener/?id=41623) scener profile.
 
+| Download | Platforms | Holds |
+|---|---|---|
+| `usbsid-<platform>` | `linux-x86_64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64` | command line player `usplayer`, with `--scope` |
+| `usbsid-linux-x86_64-display` | Linux x86_64 | command line player with C64 screen view (`--display`, kitty graphics) and `--scope` |
+| `usbsid-web` | browser | WebAssembly player and its JavaScript |
+
+- **Linux**: built on Ubuntu 24.04, needs glibc 2.38 or newer, `libusb-1.0` and `libasound2`.
+- **macOS**: needs libusb, `brew install libusb`
+- **Windows**: unzip and run, keep any DLL beside the program
+
 Full manual: [USBSID-Player manual](https://github.com/LouDnl/USBSID-Pico/blob/master/doc/USBSID-Player-manual.adoc) ([PDF](https://github.com/LouDnl/USBSID-Pico/blob/master/doc/USBSID-Player-manual.pdf)).
 
 # Usage

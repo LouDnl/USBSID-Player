@@ -2,6 +2,8 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Fix a possible crash with software audio when song or output changes: the closing device could read freed memory
+* Render reSIDfp on several processor cores for tunes with 3 or more SIDs in desktop builds, same output (`US_SOFTSID_THREADS`)
 * Add a switch to the scope tee that keeps a tap from starting its synthesis, for a program that shows a scope and records other sound
 * Add CMake library `usplayerhost` (Session with every desktop output) for a player in another project
 * Add a tap to Session for every emulated frame and software audio sample, for a recorder

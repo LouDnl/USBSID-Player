@@ -37,6 +37,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 namespace usbsid {
@@ -83,6 +84,7 @@ class AudioOut
      * @brief Stop and close, safe to call twice
      *
      * Teardown runs on a detached thread, ma_device_uninit() can block forever (see source file)
+     * The device may call back until that is done: it holds the stream, not this object
      */
     void close(void);
 
@@ -110,7 +112,7 @@ class AudioOut
     size_t queued(void) const;
 
     /** @brief Samples of silence the device had to insert */
-    uint64_t underruns(void) const { return underruns_.load(std::memory_order_relaxed); }
+    uint64_t underruns(void) const;
 
     /** @brief Wait until the queue has drained */
     void drain(void);
@@ -125,33 +127,43 @@ class AudioOut
     /** @brief Callback silence after which the device is stalled */
     static constexpr int64_t kStallMs = 500;
 
-    /**
-     * @brief Fill a device buffer, audio thread only
-     *
-     * Public for the free function callback in the .cpp (miniaudio signature).
-     * A shortage is filled with silence and counted as underrun
-     */
-    void fill(int16_t * out, size_t frames);
+    /** @brief What device callback and engine share, outlives close() until the device is gone */
+    struct Stream {
+      /**
+       * @brief Fill a device buffer, audio thread only
+       *
+       * A shortage is filled with silence and counted as underrun, all silence after close()
+       */
+      void fill(int16_t * out, size_t samples);
+      size_t pop(int16_t * out, size_t n);
+
+      unsigned channels = 1;
+      std::vector<int16_t> ring;
+      /* Single producer, single consumer. head is written by the main thread,
+       * tail by the audio thread, release/acquire publishes the samples */
+      std::atomic<size_t> head{ 0 };
+      std::atomic<size_t> tail{ 0 };
+      std::atomic<uint64_t> underruns{ 0 };
+      /* Steady clock in microseconds at the last callback or open() */
+      std::atomic<int64_t> last_fill_us{ 0 };
+      std::atomic<bool> closed{ false };
+    };
 
   private:
-    size_t pop(int16_t * out, size_t n);
+    /** @brief Current stream, any thread */
+    std::shared_ptr<Stream> stream(void) const { return std::atomic_load(&stream_); }
 
     /* Opaque, miniaudio.h (4MB) is included in one translation unit only */
     void * device_ = nullptr;
-    bool open_ = false;
-    bool null_ = false;
+    std::atomic<bool> open_{ false };
+    std::atomic<bool> null_{ false };
     unsigned rate_ = 0;
     unsigned channels_ = 1;
     const char * error_ = "";
 
-    std::vector<int16_t> ring_;
-    /* Single producer, single consumer. head is written by the main thread,
-     * tail by the audio thread, release/acquire publishes the samples */
-    std::atomic<size_t> head_{ 0 };
-    std::atomic<size_t> tail_{ 0 };
-    std::atomic<uint64_t> underruns_{ 0 };
-    /* Steady clock in microseconds at the last callback or open() */
-    std::atomic<int64_t> last_fill_us_{ 0 };
+    /* Replaced by open() while other threads may read counters: atomic_load/atomic_store only.
+     * Kept after close() for its counters */
+    std::shared_ptr<Stream> stream_ = std::make_shared<Stream>();
 };
 
 } /* namespace usbsid */

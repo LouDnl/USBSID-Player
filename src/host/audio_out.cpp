@@ -52,10 +52,10 @@ void us_audio_callback(ma_device * dev, void * output, const void * input,
 {
   (void)input;
   if (dev == nullptr || output == nullptr) return;
-  AudioOut * self = static_cast<AudioOut *>(dev->pUserData);
+  AudioOut::Stream * self = static_cast<AudioOut::Stream *>(dev->pUserData);
   if (self == nullptr) return;
   /* miniaudio frames are audio frames, fill() wants raw interleaved samples */
-  self->fill(static_cast<int16_t *>(output), frames * self->channels());
+  self->fill(static_cast<int16_t *>(output), frames * self->channels);
 }
 
 /** @brief Steady clock in microseconds, lock free */
@@ -72,16 +72,25 @@ AudioOut::~AudioOut(void)
   close();
 }
 
-void AudioOut::fill(int16_t * out, size_t frames)
+void AudioOut::Stream::fill(int16_t * out, size_t samples)
 {
   if (out == nullptr) return;
-  last_fill_us_.store(steady_us(), std::memory_order_relaxed);
-  const size_t got = pop(out, frames);
-  if (got < frames) {
-    /* Silence for the rest, counted as underrun */
-    std::memset(out + got, 0, (frames - got) * sizeof(int16_t));
-    underruns_.fetch_add(frames - got, std::memory_order_relaxed);
+  if (closed.load(std::memory_order_acquire)) {
+    std::memset(out, 0, samples * sizeof(int16_t));
+    return;
   }
+  last_fill_us.store(steady_us(), std::memory_order_relaxed);
+  const size_t got = pop(out, samples);
+  if (got < samples) {
+    /* Silence for the rest, counted as underrun */
+    std::memset(out + got, 0, (samples - got) * sizeof(int16_t));
+    underruns.fetch_add(samples - got, std::memory_order_relaxed);
+  }
+}
+
+uint64_t AudioOut::underruns(void) const
+{
+  return stream()->underruns.load(std::memory_order_relaxed);
 }
 
 bool AudioOut::open(unsigned rate, unsigned channels, unsigned buffer_ms)
@@ -95,7 +104,9 @@ bool AudioOut::open(unsigned rate, unsigned channels, unsigned buffer_ms)
   cfg.playback.channels = channels;
   cfg.sampleRate = rate;
   cfg.dataCallback = &us_audio_callback;
-  cfg.pUserData = this;
+  const std::shared_ptr<Stream> next = std::make_shared<Stream>();
+  next->channels = channels;
+  cfg.pUserData = next.get();
 
   ma_device * dev = new ma_device();
   if (ma_device_init(nullptr, &cfg, dev) != MA_SUCCESS) {
@@ -113,12 +124,10 @@ bool AudioOut::open(unsigned rate, unsigned channels, unsigned buffer_ms)
   /* Ring holds raw interleaved samples, frames * channels_ */
   size_t frames = (static_cast<size_t>(rate_) * ms) / 1000u;
   if (frames < 1024) frames = 1024;
-  ring_.assign(frames * channels_ + 1, 0);   /* One spare, full differs from empty */
-  head_.store(0, std::memory_order_relaxed);
-  tail_.store(0, std::memory_order_relaxed);
-  underruns_.store(0, std::memory_order_relaxed);
+  next->ring.assign(frames * channels_ + 1, 0);   /* One spare, full differs from empty */
   /* Stall time counts from the start */
-  last_fill_us_.store(steady_us(), std::memory_order_relaxed);
+  next->last_fill_us.store(steady_us(), std::memory_order_relaxed);
+  std::atomic_store(&stream_, next);
 
   if (ma_device_start(dev) != MA_SUCCESS) {
     ma_device_uninit(dev);
@@ -140,8 +149,9 @@ bool AudioOut::open_null(unsigned rate, unsigned channels)
   if (channels < 1 || channels > 2) { error_ = "channels must be 1 or 2"; return false; }
   rate_ = rate;
   channels_ = channels;
-  underruns_.store(0, std::memory_order_relaxed);
-  last_fill_us_.store(steady_us(), std::memory_order_relaxed);
+  const std::shared_ptr<Stream> next = std::make_shared<Stream>();
+  next->last_fill_us.store(steady_us(), std::memory_order_relaxed);
+  std::atomic_store(&stream_, next);
   null_ = true;
   open_ = true;
   error_ = "";
@@ -153,73 +163,76 @@ void AudioOut::close(void)
   if (device_ != nullptr) {
     ma_device * dev = static_cast<ma_device *>(device_);
     device_ = nullptr;
+    const std::shared_ptr<Stream> held = stream();
+    held->closed.store(true, std::memory_order_release);
     /* ma_device_uninit() can block forever on PipeWire/PulseAudio (corked stream
-     * on a suspended sink), detached thread, leaked if it never finishes */
-    std::thread([dev] {
+     * on a suspended sink), detached thread, leaked if it never finishes
+     * Its callback runs until then, so the thread keeps the stream alive */
+    std::thread([dev, held] {
       ma_device_uninit(dev);
       delete dev;
     }).detach();
   }
   open_ = false;
   null_ = false;
-  ring_.clear();
-  head_.store(0, std::memory_order_relaxed);
-  tail_.store(0, std::memory_order_relaxed);
 }
 
 size_t AudioOut::space(void) const
 {
   /* A null device never fills */
   if (null_) return static_cast<size_t>(-1);
-  if (ring_.empty()) return 0;
-  const size_t cap = ring_.size();
-  const size_t h = head_.load(std::memory_order_relaxed);
-  const size_t t = tail_.load(std::memory_order_acquire);
+  const std::shared_ptr<Stream> s = stream();
+  if (!open_ || s->ring.empty()) return 0;
+  const size_t cap = s->ring.size();
+  const size_t h = s->head.load(std::memory_order_relaxed);
+  const size_t t = s->tail.load(std::memory_order_acquire);
   return (t + cap - h - 1) % cap;
 }
 
 size_t AudioOut::queued(void) const
 {
-  if (ring_.empty()) return 0;
-  const size_t cap = ring_.size();
-  const size_t h = head_.load(std::memory_order_acquire);
-  const size_t t = tail_.load(std::memory_order_relaxed);
+  const std::shared_ptr<Stream> s = stream();
+  if (!open_ || s->ring.empty()) return 0;
+  const size_t cap = s->ring.size();
+  const size_t h = s->head.load(std::memory_order_acquire);
+  const size_t t = s->tail.load(std::memory_order_relaxed);
   return (h + cap - t) % cap;
 }
 
 size_t AudioOut::push(const int16_t * samples, size_t n)
 {
   if (null_) return n;
-  if (samples == nullptr || ring_.empty()) return 0;
-  const size_t cap = ring_.size();
-  size_t h = head_.load(std::memory_order_relaxed);
-  const size_t t = tail_.load(std::memory_order_acquire);
+  const std::shared_ptr<Stream> s = stream();
+  if (samples == nullptr || !open_ || s->ring.empty()) return 0;
+  const size_t cap = s->ring.size();
+  size_t h = s->head.load(std::memory_order_relaxed);
+  const size_t t = s->tail.load(std::memory_order_acquire);
   const size_t room = (t + cap - h - 1) % cap;
   const size_t take = (n < room) ? n : room;
 
   for (size_t i = 0; i < take; i++) {
-    ring_[h] = samples[i];
+    s->ring[h] = samples[i];
     h = (h + 1) % cap;
   }
   /* Release, samples must be visible before the index */
-  head_.store(h, std::memory_order_release);
+  s->head.store(h, std::memory_order_release);
   return take;
 }
 
-size_t AudioOut::pop(int16_t * out, size_t n)
+size_t AudioOut::Stream::pop(int16_t * out, size_t n)
 {
-  if (out == nullptr || ring_.empty()) return 0;
-  const size_t cap = ring_.size();
-  const size_t h = head_.load(std::memory_order_acquire);
-  size_t t = tail_.load(std::memory_order_relaxed);
+  if (out == nullptr || ring.empty()) return 0;
+  const size_t cap = ring.size();
+  const size_t h = head.load(std::memory_order_acquire);
+  size_t t = tail.load(std::memory_order_relaxed);
   const size_t have = (h + cap - t) % cap;
   const size_t give = (n < have) ? n : have;
 
   for (size_t i = 0; i < give; i++) {
-    out[i] = ring_[t];
+    out[i] = ring[t];
     t = (t + 1) % cap;
   }
-  tail_.store(t, std::memory_order_release);
+  tail.store(t, std::memory_order_release);
   return give;
 }
 
@@ -228,7 +241,7 @@ bool AudioOut::stalled(void) const
   if (!open_) return true;
   /* Nothing calls back on a null device, it is never late */
   if (null_) return false;
-  const int64_t last = last_fill_us_.load(std::memory_order_relaxed);
+  const int64_t last = stream()->last_fill_us.load(std::memory_order_relaxed);
   return steady_us() - last >= kStallMs * 1000;
 }
 

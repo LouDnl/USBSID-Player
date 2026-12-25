@@ -104,7 +104,7 @@ void BoardSessionSink::restore(Machine & machine)
     for (data_t r = 0; r <= 0x18; r++) {
       const addr_t logical = static_cast<addr_t>(c * 0x20 + r);
       const addr_t reg = sid.physical_reg(logical);
-      if (reg != kSidNotMapped) usb_.write(reg, sid.peek(logical), 4);
+      if (reg != kSidNotMapped) usb_.write(reg, sid.output_value(logical), 4);
     }
   }
   usb_.flush();

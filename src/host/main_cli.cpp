@@ -2301,7 +2301,7 @@ int main(int argc, char ** argv)
     if (output == OutputMode::NetDevice) {
       for (uint8_t c = 0; c < net.sid_count(); c++)
         net.write(static_cast<addr_t>(c * 0x20 + 0x18),
-                  machine.sid().peek(static_cast<addr_t>(c * 0x20 + 0x18)), 4);
+                  machine.sid().output_value(static_cast<addr_t>(c * 0x20 + 0x18)), 4);
       net.send_pending();
       return;
     }
@@ -2310,7 +2310,7 @@ int main(int argc, char ** argv)
     /* Unmute first, then restore the registers */
     usb.mute(false);
     for (data_t r = 0; r <= 0x18; r++)
-      usb.write(machine.sid().physical_reg(r), machine.sid().peek(r), 4);
+      usb.write(machine.sid().physical_reg(r), machine.sid().output_value(r), 4);
     usb.flush();
   };
 
@@ -2324,7 +2324,7 @@ int main(int argc, char ** argv)
       for (data_t r = 0; r <= 0x18; r++) {
         const addr_t phys = machine.sid().physical_reg(static_cast<addr_t>(base + r));
         if (phys == kSidNotMapped) continue;
-        usb.write(phys, machine.sid().peek(static_cast<addr_t>(base + r)), 4);
+        usb.write(phys, machine.sid().output_value(static_cast<addr_t>(base + r)), 4);
       }
     }
     usb.flush();

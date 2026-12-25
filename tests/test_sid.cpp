@@ -349,6 +349,32 @@ int test_wait_and_flush(void)
 
 /* ---- holding one voice silent -------------------------------------------- */
 
+/** @brief Values that restore a chip after a pause keep voice and chip mutes */
+int test_output_value(void)
+{
+  Bus bus;
+  std::vector<TraceSidBackend::Event> buffer(64);
+  TraceSidBackend trace(buffer.data(), buffer.size());
+  Mos6581_8580 sid(bus, trace);
+  sid.config().count = 2;
+  sid.config().base[0] = 0xd400;
+  sid.config().base[1] = 0xd420;
+  sid.io_write(0xd40b, 0x41);
+  sid.io_write(0xd40d, 0xc7);
+  sid.io_write(0xd418, 0x1f);
+  sid.io_write(0xd438, 0x2f);
+  US_CHECK_EQ_U(sid.output_value(0x0b), 0x41u, "without a mute the value of the tune");
+  US_CHECK_EQ_U(sid.output_value(0x18), 0x1fu, "volume too");
+
+  sid.set_voice_mute(1, 2, true);
+  sid.set_chip_mute(2, true);
+  US_CHECK_EQ_U(sid.output_value(0x0b), 0x40u, "muted voice has no gate");
+  US_CHECK_EQ_U(sid.output_value(0x0d), 0x07u, "and no sustain");
+  US_CHECK_EQ_U(sid.output_value(0x18), 0x1fu, "volume of the other chip stays");
+  US_CHECK_EQ_U(sid.output_value(0x38), 0x20u, "muted chip has volume zero, filter mode stays");
+  return 0;
+}
+
 /*
  * A mute changes two registers on its way to the hardware: the gate bit of the control
  * register and the sustain nibble of the sustain/release register.
@@ -1121,6 +1147,7 @@ int us_test_sid(void)
   test_cycle_deltas();
   test_wait_and_flush();
   test_voice_mute();
+  test_output_value();
   test_machine_integration();
   test_trace_dump();
   test_trace_labels();

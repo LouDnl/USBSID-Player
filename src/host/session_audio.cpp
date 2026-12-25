@@ -65,7 +65,7 @@ void replay_registers(Machine & machine, SidBackend & out)
       const addr_t logical = static_cast<addr_t>(c * 0x20 + r);
       const addr_t reg = sid.physical_reg(logical);
       if (reg == kSidNotMapped) continue;
-      out.write(reg, sid.peek(logical), 4);
+      out.write(reg, sid.output_value(logical), 4);
     }
   }
   out.flush();

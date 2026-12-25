@@ -277,6 +277,14 @@ class Mos6581_8580 final : public IoDevice, public VicFrameObserver
     /** @brief The muted chips, bit 0 for chip one */
     uint16_t chip_mute(void) const { return config_.chip_mute; }
 
+    /** @brief Register as the output holds it: last value written with voice and chip mutes applied, to restore a chip */
+    data_t output_value(addr_t reg) const
+    {
+      const data_t value = mask_for_output(reg, peek(reg));
+      const bool muted = (reg & 0x1f) == 0x18 && (config_.chip_mute & (1u << (reg >> 5))) != 0;
+      return muted ? static_cast<data_t>(value & 0xf0) : value;
+    }
+
     /** @brief The mute bits for one chip, bits 0 to 2, chip counts from 1 */
     uint8_t voice_mute(uint8_t chip) const
     {

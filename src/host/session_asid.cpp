@@ -279,9 +279,7 @@ void AsidSessionSink::restore(Machine & machine)
   for (uint8_t c = 0; c < chips; c++) {
     for (data_t r = 0; r <= 0x18; r++) {
       const addr_t reg = static_cast<addr_t>(c * 0x20 + r);
-      data_t value = sid.mask_for_output(reg, sid.peek(reg));
-      if (r == 0x18 && (sid.chip_mute() & (1u << c))) value &= 0xf0;
-      asid_.write(reg, value, 0);
+      asid_.write(reg, sid.output_value(reg), 0);
     }
     sent_chips_ = static_cast<uint8_t>(sent_chips_ | (1u << c));
   }

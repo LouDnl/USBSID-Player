@@ -118,6 +118,9 @@ class SessionSink
     /** @brief Silence the output for a pause or seek */
     virtual void silence(Machine & machine) { (void)machine; }
 
+    /** @brief Backend that takes the writes of a seek, nullptr to drop them */
+    virtual SidBackend * seek_backend(void) { return nullptr; }
+
     /** @brief Restore the sound after silence() from the register file */
     virtual void restore(Machine & machine) { (void)machine; }
 

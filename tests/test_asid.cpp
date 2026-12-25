@@ -43,6 +43,8 @@
 #define private public
 #include "sid_asid.h"
 #undef private
+#include "session_asid.h"
+#include "machine.h"
 
 using namespace usbsid;
 
@@ -58,6 +60,8 @@ int g_opened = -1;
 /* RtMidiOut constructions and destructions, leak check */
 int g_midi_new = 0;
 int g_midi_del = 0;
+/* Port names, empty for capture0 and up */
+std::vector<std::string> g_names;
 
 } /* namespace */
 
@@ -76,8 +80,11 @@ class CaptureApi : public MidiOutApi
   void closePort(void) { connected_ = false; }
   void setClientName(const std::string &) {}
   void setPortName(const std::string &) {}
-  unsigned int getPortCount(void) { return g_ports; }
-  std::string getPortName(unsigned int port) { return "capture" + std::to_string(port); }
+  unsigned int getPortCount(void) { return g_names.empty() ? g_ports : (unsigned)g_names.size(); }
+  std::string getPortName(unsigned int port)
+  {
+    return g_names.empty() ? "capture" + std::to_string(port) : g_names.at(port);
+  }
   void sendMessage(const unsigned char * message, size_t size)
   {
     g_sent.push_back(Bytes(message, message + size));
@@ -783,6 +790,156 @@ int test_fm_port_decode(void)
   return 0;
 }
 
+/* A port name as RtMidi of this platform gives it */
+std::string rt_name(const std::string & name, int number)
+{
+#if defined(_WIN32)
+  return name + " " + std::to_string(number);
+#elif defined(__APPLE__)
+  (void)number;
+  return name;
+#else
+  return name + " " + std::to_string(number) + ":0";
+#endif
+}
+
+size_t count_type(unsigned char type)
+{
+  size_t n = 0;
+  for (const Bytes & m : g_sent) n += (m.size() > 2 && m[2] == type) ? 1 : 0;
+  return n;
+}
+
+int test_sink_ports(void)
+{
+  US_CHECK(asid_port_name(rt_name("Synth:Synth MIDI 1", 20)) == "Synth:Synth MIDI 1",
+           "numbers leave the name");
+  US_CHECK(asid_port_name("Synth") == "Synth" && asid_port_name("Synth:in") == "Synth:in",
+           "a plain name stays");
+
+  Machine machine;
+  g_sent.clear();
+  g_ports = 0;
+  g_names.clear();
+  {
+    AsidSessionSink sink("", 0);
+    US_CHECK(!sink.attach(machine) && !sink.error().empty(), "no port chosen");
+  }
+  {
+    AsidSessionSink sink("a:a", 0);
+    US_CHECK(!sink.attach(machine) && sink.error() == "no MIDI output ports", "no ports");
+  }
+  g_names = { rt_name("a:a", 20), rt_name("b:b", 24), rt_name("b:b", 28) };
+  {
+    AsidSessionSink sink("c:c", 0);
+    US_CHECK(!sink.attach(machine) && sink.error() == "MIDI port not found: c:c", "missing port");
+  }
+#if !defined(__APPLE__)
+  {
+    AsidSessionSink sink("b:b", 2);
+    US_CHECK(!sink.attach(machine), "no third port of that name");
+  }
+  US_CHECK(g_sent.empty(), "a refused port gets nothing");
+  std::vector<AsidPort> ports;
+  US_CHECK(asid_list_ports(ports) && ports.size() == 3 && ports[2].name == "b:b" &&
+           ports[2].nth == 1, "two ports of one name stay apart");
+  {
+    AsidSessionSink sink("b:b", 1);
+    US_CHECK(sink.attach(machine) && g_opened == 2, "second of two");
+  }
+  {
+    AsidSessionSink sink("b:b", 0);
+    US_CHECK(sink.attach(machine) && g_opened == 1, "first match");
+  }
+#endif
+  g_names.clear();
+  return 0;
+}
+
+int test_sink_playback(void)
+{
+  Machine machine;
+  g_names = { rt_name("a:a", 20) };
+  g_sent.clear();
+  const std::atomic<bool> stopping{ false };
+  AsidSessionSink sink("a:a");
+  US_CHECK(sink.attach(machine), "attach");
+  US_CHECK(g_sent.size() == 1 && g_sent[0] == (Bytes{ 0xf0, 0x2d, 0x4c, 0xf7 }), "play start");
+  US_CHECK(sink.prepare(machine, nullptr), "prepare a program");
+  US_CHECK(machine.sid().config().count == 1 && g_sent.size() == 1, "one SID, no environment");
+
+  Mos6581_8580 & sid = machine.sid();
+  sid.io_write(0xd404, 0x41);
+  sid.io_write(0xd418, 0x8f);
+  sid.io_write(0xdf40, 0xb0);
+  sid.io_write(0xdf50, 0x31);
+  g_sent.clear();
+  sid.vic_frame_ended();
+  US_CHECK(count_type(0x60) == 1 && count_type(0x4e) == 1 && g_sent.size() == 2, "one flush a frame");
+
+  g_sent.clear();
+  sink.silence(machine);
+  Bytes zeros;
+  for (const Bytes & m : g_sent) if (m[2] == 0x4e) zeros = m;
+  const std::vector<std::pair<int, int> > quiet = fw_decode_sid(zeros);
+  bool all_zero = quiet.size() == 25;
+  for (const std::pair<int, int> & w : quiet) all_zero = all_zero && w.second == 0;
+  US_CHECK(all_zero, "silence zeroes every register");
+  US_CHECK(count_type(0x60) == 2, "silence takes FM/OPL voices down");
+
+  g_sent.clear();
+  sid.set_voice_mute(1, 1, true);
+  sid.io_write(0xd418, 0x0c);
+  sid.vic_frame_ended();
+  US_CHECK(g_sent.empty(), "nothing is sent while held");
+
+  sink.restore(machine);
+  int control = -1, volume = -1;
+  for (const Bytes & m : g_sent) {
+    if (m[2] != 0x4e) continue;
+    for (const std::pair<int, int> & w : fw_decode_sid(m)) {
+      if (w.first == 0x04) control = w.second;
+      if (w.first == 0x18) volume = w.second;
+    }
+  }
+  US_CHECK(control == 0x40 && volume == 0x0c, "restore sends registers, muted voice without gate");
+  US_CHECK(count_type(0x60) >= 1, "restore sends FM/OPL registers");
+
+  /* Seek: writes go to the other backend */
+  sink.silence(machine);
+  machine.set_sid_backend(*sink.seek_backend());
+  g_sent.clear();
+  sid.io_write(0xdf40, 0x20);
+  sid.io_write(0xdf50, 0x55);
+  sid.vic_frame_ended();
+  US_CHECK(g_sent.empty(), "a seek sends nothing");
+  machine.set_sid_backend(sink.backend());
+  sink.restore(machine);
+  bool seen = false;
+  for (const Bytes & m : g_sent) {
+    if (m[2] != 0x60) continue;
+    for (size_t i = 0; i < m.size(); i++) seen = seen || m[i] == 0x55;
+  }
+  US_CHECK(seen, "FM/OPL registers written during a seek are sent");
+
+  g_sent.clear();
+  sid.reset();
+  US_CHECK(count_type(0x4e) == 1, "a new song starts from silence");
+
+  /* Port vanishes: noticed within a second of frames */
+  g_names = { rt_name("other:other", 24) };
+  bool alive = true;
+  for (int f = 0; f < 60 && alive; f++) alive = sink.frame_done(stopping);
+  US_CHECK(!alive && sink.error() == "MIDI port is gone: a:a", "gone port ends playback");
+
+  sid.io_write(0xd418, 0x0f);
+  g_sent.clear();
+  sink.detach(machine);
+  US_CHECK(!g_sent.empty() && g_sent.back() == (Bytes{ 0xf0, 0x2d, 0x4d, 0xf7 }), "play stop last");
+  g_names.clear();
+  return 0;
+}
+
 } /* namespace */
 
 int us_test_asid(void)
@@ -813,6 +970,8 @@ int us_test_asid(void)
   test_fm_before_sid_in_flush();
   test_fm_port_decode();
 
+  test_sink_ports();
+  test_sink_playback();
   US_TEST_END("asid");
 }
 

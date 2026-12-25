@@ -1161,6 +1161,56 @@ int test_stop_keeps_settings(void)
   return 0;
 }
 
+/** @brief Counts restores and takes the writes of a seek */
+class SeekSink final : public SessionSink
+{
+  public:
+    const char * name(void) const override { return "seek"; }
+    SidBackend & backend(void) override { return null_.backend(); }
+    SidBackend * seek_backend(void) override { return &quiet_; }
+    bool attach(Machine & machine) override { return null_.attach(machine); }
+    bool prepare(Machine & machine, const SidFile * tune) override { return null_.prepare(machine, tune); }
+    bool frame_done(const std::atomic<bool> & stopping) override
+    {
+      (void)stopping;
+      sleep_ms(2);
+      return true;
+    }
+    bool wall_clock(void) const override { return false; }
+    void restore(Machine & machine) override { (void)machine; restores.fetch_add(1); }
+
+    std::atomic<int> restores{ 0 };
+    /** @brief Writes of a seek, read after stop() */
+    uint32_t seek_writes(void) const { return quiet_.writes; }
+
+  private:
+    NullSessionSink null_{ false };
+    NullSidBackend quiet_;
+};
+
+int test_pause_during_seek(void)
+{
+  const std::vector<data_t> tune = three_song_tune();
+  Session s;
+  SeekSink * sink = new SeekSink();
+  s.set_sink(std::unique_ptr<SessionSink>(sink));
+  SessionOptions o;
+  o.default_song_ms = 0;
+  s.set_options(o);
+  US_CHECK(s.load(tune.data(), tune.size()) && s.play(), "plays");
+
+  s.seek(3600000);
+  US_CHECK(wait_for(s, [](const SessionStatus & x) { return x.seeking; }), "seeks");
+  s.pause(true);
+  US_CHECK(wait_for(s, [](const SessionStatus & x) { return x.paused; }), "paused in a seek");
+  s.pause(false);
+  US_CHECK(wait_for(s, [](const SessionStatus & x) { return !x.paused; }), "resumed in a seek");
+  US_CHECK(s.status().seeking && sink->restores.load() == 0, "a seek restores at its end only");
+  s.stop();
+  US_CHECK(sink->seek_writes() > 0, "seek writes go to backend of sink");
+  return 0;
+}
+
 int us_test_session(void)
 {
   US_TEST_BEGIN("session");
@@ -1180,6 +1230,7 @@ int us_test_session(void)
   test_basic_keys();
   test_program_pause();
   test_stop_keeps_settings();
+  test_pause_during_seek();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   test_picture();
   test_picture_off();

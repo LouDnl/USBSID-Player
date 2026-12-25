@@ -100,8 +100,25 @@ class ASIDBackend final : public SidBackend
     ~ASIDBackend(void) override;
 
     void list_ports(void);
-    bool asid_init(int port, int no_sids);
+
+    /**
+     * @brief Open an output port and start play mode, false when it is not opened
+     *
+     * @param port     port number
+     * @param no_sids  SIDs of the tune
+     * @param expect   name the port must still have, nullptr for any
+     */
+    bool asid_init(int port, int no_sids, const std::string * expect = nullptr);
     void asid_close(void);
+
+    /** @brief Names of all output ports, in port number order, needs a working MIDI system */
+    static std::vector<std::string> port_names(void);
+
+    /** @brief Same list through the open handle, empty without one */
+    std::vector<std::string> open_port_names(void);
+
+    /** @brief True while asid_init() holds a connection, stays true when the port vanishes */
+    bool is_connected(void) const { return port_is_open && midiout && midiout->isPortOpen(); }
 
     int curr_port(void) { return asidport; };
     std::string curr_device(void) { return midiout->getPortName(asidport); }; /* Use .c_str() for logging */

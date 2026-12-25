@@ -205,7 +205,8 @@ void Session::pause(bool paused)
     if (paused) {
       sink_->silence(*machine_);
     } else {
-      sink_->restore(*machine_);
+      /* A seek in progress restores at its end */
+      if (seek_to_ == 0) sink_->restore(*machine_);
       input_.drop_taps(); /* Short presses of the pause */
       pacer_.rebase(frame_);
       anchor_shown(shown_last_);
@@ -249,7 +250,8 @@ void Session::seek(uint32_t ms)
     if (target <= frame_) return;
     if (seek_to_ == 0) {
       sink_->silence(*machine_);
-      machine_->set_sid_backend(seek_backend());
+      SidBackend * quiet = sink_->seek_backend();
+      machine_->set_sid_backend(quiet != nullptr ? *quiet : seek_backend());
     }
     seek_to_ = target;
   });

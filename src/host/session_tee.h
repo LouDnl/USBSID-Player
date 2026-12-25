@@ -166,6 +166,7 @@ class ScopeTeeSink final : public SessionSink
       real_->mute(chip, voice, muted);
     }
     bool can_seek(void) const override { return real_->can_seek(); }
+    SidBackend * seek_backend(void) override { return real_->seek_backend(); }
 
     /** @brief Record voice, FM and mix output for read_scope(), or stop, any thread */
     void set_scope(bool on) { want_.store(on); }

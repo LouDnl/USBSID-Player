@@ -53,7 +53,27 @@ void ASIDBackend::list_ports(void)
   delete l_midiout;
 }
 
-bool ASIDBackend::asid_init(int midi_port, int no_sids)
+static std::vector<std::string> names_of(RtMidiOut & out)
+{
+  std::vector<std::string> names;
+  const unsigned int n = out.getPortCount();
+  for (unsigned int i = 0; i < n; i++) names.push_back(out.getPortName(i));
+  return names;
+}
+
+std::vector<std::string> ASIDBackend::port_names(void)
+{
+  RtMidiOut probe;
+  return names_of(probe);
+}
+
+std::vector<std::string> ASIDBackend::open_port_names(void)
+{
+  if (!midiout) return {};
+  return names_of(*midiout);
+}
+
+bool ASIDBackend::asid_init(int midi_port, int no_sids, const std::string * expect)
 {
   nosids = no_sids;
   // Uncomment for debug prints
@@ -69,7 +89,8 @@ bool ASIDBackend::asid_init(int midi_port, int no_sids)
   // for(uint i = 0; i < nports; i++) {
   //   std::fprintf(stdout, "  Port %d : %s\n", i, midiout->getPortName(i).c_str());
   // }
-  if (asidport >= nports) {
+  if (asidport >= nports ||
+      (expect != nullptr && midiout->getPortName(asidport) != *expect)) {
     printf("Requested Midi port %d is not available\n", asidport);
     delete midiout;
     midiout = nullptr;

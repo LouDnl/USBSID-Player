@@ -86,6 +86,7 @@ bool g_prepared = false;      /* init_sidplayer() succeeded */
 bool g_is_prg = false;
 bool g_clock_follows_tune = true;
 uint16_t g_song = 0;          /* 1 based, 0 is the file default */
+uint8_t g_prg_sids = 1;       /* Chips of a program, a tune brings its own layout */
 
 /* Fast forward wanted, set by emu_ffwd() from the config handler on core 0
  * loop_sidplayer() on core 1 applies it to the backend at a frame boundary
@@ -311,6 +312,7 @@ bool usplayer_upload_finish_prg(bool loop)
 
   if (g_tune_size < 3) return false;
 
+  usplayer_set_prg_sids(g_prg_sids); /* Layout of an earlier tune goes */
   apply_vic_choice();
   if (!g_player.load_prg(g_tune_bytes, g_tune_size)) {
     g_tune_size = 0;
@@ -533,6 +535,7 @@ void usplayer_set_prg_sids(uint8_t numsids)
   SidConfig & cfg = g_machine.sid().config();
   const uint8_t count = (numsids < 1) ? 1 : (numsids > kBoardSids) ? kBoardSids : numsids;
 
+  g_prg_sids = count;
   cfg.count = count;
   for (uint8_t i = 0; i < kMaxSids; i++) {
     cfg.base[i] = (i < count) ? static_cast<addr_t>(kFirstSid + i * 0x20) : 0;
@@ -572,9 +575,9 @@ uint16_t usplayer_cia_latch(uint8_t cia, uint8_t timer)
 
 int usplayer_start_mode(void)
 {
-  if (!g_is_prg) return USP_START_DRIVER;
-  /* A BASIC RSID is loaded as a program, told apart by a parsed tune */
-  return g_player.tune().valid ? USP_START_BASIC : USP_START_PRG;
+  if (g_is_prg) return USP_START_PRG;
+  /* A BASIC RSID is loaded as a tune and becomes a program in the player */
+  return g_player.is_prg() ? USP_START_BASIC : USP_START_DRIVER;
 }
 
 uint32_t usplayer_clock_hz(void)

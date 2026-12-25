@@ -2,6 +2,8 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Fix a program playing on the SID layout of the tune before it in web and embedded player
+* Fix start mode of an RSID holding a BASIC program, reported as started by the driver
 * Add D64 disks to Session: named or first program, KERNAL level or emulated 1541 drive, insert while playing, for a player with a window
 * Fix `usplayer` crash of `-lm`, `--midi-in` and `--output asid` on Linux without a MIDI system
 * Add ASID output to Session: MIDI port chosen by name, silent on pause, stop, seek and song end, playback ends when the port vanishes

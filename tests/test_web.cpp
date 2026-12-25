@@ -561,8 +561,14 @@ int test_program_after_tune(void)
   US_CHECK_EQ_STR(usplayer_tune_name(), "Title", "the tune has a name");
   US_CHECK_EQ_U(usplayer_sid_count(), 3u, "the tune asks for three chips");
   US_CHECK_EQ_U(usplayer_song(), 2u, "second song");
+  US_CHECK_EQ_U(usplayer_start_mode(), USP_START_DRIVER, "started by the driver");
+  const usbsid::SidConfig & layout = usbsid::usplayer_machine().sid().config();
+  US_CHECK_EQ_U(layout.count, 3u, "three chips wired up");
 
   load_rts_program();
+  US_CHECK_EQ_U(layout.count, 1u, "a program gets one chip, not those of the tune");
+  US_CHECK_EQ_U(layout.base[1], 0u, "nothing at $d420");
+  US_CHECK_EQ_U(layout.base[2], 0u, "nor at $d440");
   US_CHECK_EQ_STR(usplayer_tune_name(), "", "a program has no name");
   US_CHECK_EQ_STR(usplayer_tune_author(), "", "a program has no author");
   US_CHECK_EQ_STR(usplayer_tune_released(), "", "a program has no release");
@@ -584,6 +590,17 @@ int test_program_after_tune(void)
   US_CHECK_EQ_STR(usplayer_tune_name(), "Title", "a BASIC tune keeps its name");
   US_CHECK_EQ_STR(usplayer_tune_author(), "Author", "and its author");
   US_CHECK_EQ_U(usplayer_songs(), 2u, "and its songs");
+  US_CHECK_EQ_U(usplayer_start_mode(), USP_START_BASIC, "started by RUN");
+
+  /* A chosen number of chips survives a tune */
+  usplayer_set_prg_sids(2);
+  load_sidtune(tune.data(), static_cast<int>(tune.size()), 0);
+  init_sidplayer();
+  US_CHECK_EQ_U(layout.count, 3u, "tune layout");
+  load_rts_program();
+  US_CHECK_EQ_U(layout.count, 2u, "chosen program layout");
+  US_CHECK_EQ_U(layout.base[1], 0xd420u, "second chip at $d420");
+  usplayer_set_prg_sids(1);
 
   stop_sidplayer();
   return 0;

@@ -194,7 +194,8 @@ void Session::pause(bool paused)
     if (!player_.playing() || paused == paused_ || ended_ || failed_) return;
     shown_frames(); /* Freeze the shown time */
     paused_ = paused;
-    player_.pause(paused);
+    /* Held engine pauses a program, Player::pause() types RUN/STOP and breaks it */
+    if (!player_.is_prg()) player_.pause(paused);
     sink_->paused(paused);
     if (paused) {
       sink_->silence(*machine_);

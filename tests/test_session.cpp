@@ -521,6 +521,14 @@ class GateSink final : public SessionSink
       return wake_.wait_for(lk, std::chrono::seconds(10), [this] { return frames_ > allowed_; });
     }
 
+    /** @brief Let n frames run without waiting, for a command that holds the engine */
+    void release(uint64_t n)
+    {
+      const std::lock_guard<std::mutex> lk(lock_);
+      allowed_ += n;
+      wake_.notify_all();
+    }
+
     data_t mem(int i)
     {
       const std::lock_guard<std::mutex> lk(lock_);
@@ -872,6 +880,33 @@ int test_basic_keys(void)
   return 0;
 }
 
+/** @brief A paused BASIC program keeps running after resume, RUN/STOP is not typed */
+int test_program_pause(void)
+{
+  US_NEEDS_STOCK_ROMS("session program pause");
+  /* 10 POKE49152,(PEEK(49152)+1)AND255:GOTO10 */
+  const data_t prg[] = {
+    0x01, 0x08, 0x21, 0x08, 0x0a, 0x00, 0x97, 0x34, 0x39, 0x31, 0x35, 0x32,
+    0x2c, 0x28, 0xc2, 0x28, 0x34, 0x39, 0x31, 0x35, 0x32, 0x29, 0xaa, 0x31,
+    0x29, 0xaf, 0x32, 0x35, 0x35, 0x3a, 0x89, 0x31, 0x30, 0x00, 0x00, 0x00,
+  };
+  Session s;
+  GateSink * g = gate(s);
+  US_CHECK(s.load(prg, sizeof(prg)) && s.play() && g->step(20), "BASIC loop runs");
+
+  s.pause(true);
+  g->release(1);
+  US_CHECK(wait_for(s, [](const SessionStatus & x) { return x.paused; }, 1000), "pauses");
+  s.pause(false);
+  US_CHECK(wait_for(s, [](const SessionStatus & x) { return !x.paused; }, 1000), "resumes");
+  g->step(10);
+  const data_t before = g->mem(0);
+  g->step(3);
+  US_CHECK(g->mem(0) != before, "loop still counts: %02x", before);
+  s.stop();
+  return 0;
+}
+
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
 /* 10 SYS2061, INC $D020 without end: each frame looks different */
 const data_t kBarsPrg[] = {
@@ -1109,6 +1144,7 @@ int us_test_session(void)
   test_joystick_and_restore();
   test_vic_chip();
   test_basic_keys();
+  test_program_pause();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   test_picture();
   test_picture_off();

@@ -29,6 +29,7 @@
 
 #include "RtMidi.h"
 #include "midi_in.h"
+#include "midi_system.h"
 
 namespace usbsid {
 
@@ -53,6 +54,7 @@ MidiIn::~MidiIn(void)
 std::vector<std::string> MidiIn::port_names(void)
 {
   std::vector<std::string> names;
+  if (!midi_system()) return names;
   RtMidiIn probe;
   const unsigned int n = probe.getPortCount();
   for (unsigned int i = 0; i < n; i++) names.push_back(probe.getPortName(i));
@@ -70,7 +72,7 @@ void MidiIn::list_ports(void)
 bool MidiIn::open(int port, MidiRxQueue & queue)
 {
   close();
-  if (port < 0) return false;
+  if (port < 0 || !midi_system()) return false;
   in_ = new RtMidiIn(RtMidi::UNSPECIFIED, "USBSID-Player", 1024);
   if (static_cast<unsigned int>(port) >= in_->getPortCount()) { close(); return false; }
   name_ = in_->getPortName(static_cast<unsigned int>(port));

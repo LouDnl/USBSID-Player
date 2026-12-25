@@ -29,12 +29,9 @@
 
 #include <algorithm>
 
+#include "midi_system.h"
 #include "mos6581_8580.h"
 #include "vic_timing.h"
-
-#if defined(__LINUX_ALSA__)
-#include <alsa/asoundlib.h>
-#endif
 
 namespace usbsid {
 
@@ -47,17 +44,6 @@ constexpr unsigned kAliveFrames = 50;
 /* FM/OPL writes arrive past the last SID: index at +$00, data at +$10 */
 constexpr addr_t kFmIndex = kMaxSids * 0x20;
 constexpr addr_t kFmData = kFmIndex + 0x10;
-
-/** @brief False when RtMidi cannot be used: it crashes without an ALSA sequencer */
-bool midi_system(void)
-{
-#if defined(__LINUX_ALSA__)
-  snd_seq_t * seq = nullptr;
-  if (snd_seq_open(&seq, "default", SND_SEQ_OPEN_OUTPUT, SND_SEQ_NONBLOCK) < 0) return false;
-  snd_seq_close(seq);
-#endif
-  return true;
-}
 
 /** @brief Name that tells one opened port apart */
 std::string watched_name(const std::string & full)

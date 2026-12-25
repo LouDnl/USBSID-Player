@@ -111,7 +111,7 @@ class ASIDBackend final : public SidBackend
     bool asid_init(int port, int no_sids, const std::string * expect = nullptr);
     void asid_close(void);
 
-    /** @brief Names of all output ports, in port number order, needs a working MIDI system */
+    /** @brief Names of all output ports, in port number order, none without a MIDI system */
     static std::vector<std::string> port_names(void);
 
     /** @brief Same list through the open handle, empty without one */

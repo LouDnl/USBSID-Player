@@ -25,6 +25,7 @@
  */
 
 #include "sid_asid.h"
+#include "midi_system.h"
 #include "util/logging.h"
 
 
@@ -42,6 +43,10 @@ ASIDBackend::~ASIDBackend(void)
 
 void ASIDBackend::list_ports(void)
 {
+  if (!midi_system()) {
+    std::fprintf(stdout, "No MIDI system on this computer\n");
+    return;
+  }
   RtMidiOut *l_midiout = new RtMidiOut();
   unsigned int nports = l_midiout->getPortCount();
   std::fprintf(stdout, "Available Midi ports: %u\n", nports);
@@ -63,6 +68,7 @@ static std::vector<std::string> names_of(RtMidiOut & out)
 
 std::vector<std::string> ASIDBackend::port_names(void)
 {
+  if (!midi_system()) return {};
   RtMidiOut probe;
   return names_of(probe);
 }
@@ -82,6 +88,10 @@ bool ASIDBackend::asid_init(int midi_port, int no_sids, const std::string * expe
   asidport = midi_port;
   if (midiout) { delete midiout; midiout = nullptr; }
   port_is_open = false;
+  if (!midi_system()) {
+    printf("No MIDI system on this computer\n");
+    return false;
+  }
   midiout = new RtMidiOut();
   nports = midiout->getPortCount();
   // Uncomment for debug prints

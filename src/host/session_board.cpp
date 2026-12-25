@@ -70,7 +70,8 @@ bool BoardSessionSink::prepare(Machine & machine, const SidFile * tune)
 bool BoardSessionSink::frame_done(const std::atomic<bool> & stopping)
 {
   (void)stopping;
-  return usb_.is_open();
+  /* An unplugged board takes no more writes, end playback */
+  return usb_.is_open() && !usb_.manager().AnyBoardLost();
 }
 
 void BoardSessionSink::silence(Machine & machine)

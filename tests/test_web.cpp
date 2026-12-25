@@ -408,6 +408,127 @@ int test_api_queries(void)
   return 0;
 }
 
+/* ---- the VIC chip choice ------------------------------------------------- */
+
+/* PSID header flags, bits 2 and 3 */
+constexpr data_t kAnyStandard = 0x00;
+constexpr data_t kPalTune = 0x04;
+constexpr data_t kNtscTune = 0x08;
+
+/* Board clock index of the last request, -1 for none */
+int g_asked_clock = -1;
+void note_clock(int index, bool) { g_asked_clock = index; }
+
+/** @brief Load a one song PSID with given video flags through the C API, init and play it */
+void load_flagged(data_t video_flags)
+{
+  std::vector<data_t> file(0x7c + 4, 0);
+  memcpy(file.data(), "PSID", 4);
+  file[0x05] = 0x02;
+  file[0x07] = 0x7c;
+  file[0x08] = 0x10; file[0x0a] = 0x10; file[0x0c] = 0x10; file[0x0d] = 0x03;
+  file[0x0f] = 0x01; file[0x11] = 0x01;
+  file[0x77] = video_flags;
+  file[0x78] = 0x04; file[0x79] = 0x02;
+  file[0x7c] = 0x60;
+  load_sidtune(file.data(), static_cast<int>(file.size()), 0);
+  init_sidplayer();
+  start_sidplayer(false);
+}
+
+/** @brief Load a program of one RTS at $c000 through the C API */
+void load_rts_program(void)
+{
+  data_t prg[] = { 0x00, 0xc0, 0x60 };
+  load_prg(prg, sizeof(prg), false);
+}
+
+int test_vic_chip_choice(void)
+{
+  struct Chip { const char * name; uint32_t clock_hz; uint32_t cycles; int board_clock; };
+  const Chip chips[] = {
+    { "6569",      985248, 63 * 312, 1 },
+    { "6569r1",    985248, 63 * 312, 1 },
+    { "6569r5",    985248, 63 * 312, 1 },
+    { "8565",      985248, 63 * 312, 1 },
+    { "6572",     1023440, 65 * 312, 3 },
+    { "6567",     1022727, 65 * 263, 2 },
+    { "6567r56a", 1022727, 64 * 262, 2 },
+    { "8562",     1022727, 65 * 263, 2 },
+  };
+  void (* const before)(int, bool) = us_apply_clockrate;
+  us_apply_clockrate = &note_clock;
+
+  /* Without a choice each tune picks its chip */
+  usplayer_upload_start();
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "", "no chip without a loaded file");
+  load_flagged(kPalTune);
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6569", "a PAL tune");
+  load_flagged(kNtscTune);
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6567", "an NTSC tune");
+  load_rts_program();
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6567", "a program keeps chip of last tune");
+  load_flagged(kAnyStandard);
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6569", "a tune without a standard is PAL");
+
+  /* Each chip: name, clock, frame rate, board clock and the frames that run */
+  for (const Chip & c : chips) {
+    US_CHECK(usplayer_set_vic_chip(c.name), "%s is a chip", c.name);
+    g_asked_clock = -1;
+    load_flagged(kAnyStandard);
+    US_CHECK_EQ_STR(usplayer_vic_chip(), c.name, "a tune plays on the chosen chip");
+    US_CHECK_EQ_U(usplayer_clock_hz(), c.clock_hz, c.name);
+    US_CHECK_EQ_U(static_cast<uint32_t>(usplayer_refresh_hz() * 1000.0),
+                  static_cast<uint32_t>(c.clock_hz * 1000.0 / c.cycles), c.name);
+    US_CHECK_EQ_U(g_asked_clock, c.board_clock, c.name);
+    for (int i = 0; i < 10; i++) loop_sidplayer();
+    US_CHECK_EQ_U(usplayer_frames(), 10u, c.name);
+    load_rts_program();
+    US_CHECK_EQ_STR(usplayer_vic_chip(), c.name, "a program plays on the chosen chip");
+  }
+
+  /* A tune that asks for the other standard plays on its default chip */
+  US_CHECK(usplayer_set_vic_chip("6567R56A"), "upper case is read too");
+  load_flagged(kPalTune);
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6569", "a PAL tune refuses an NTSC chip");
+  load_flagged(kAnyStandard);
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6567r56a", "choice is kept for following tune");
+  load_flagged(kPalTune);
+  load_rts_program();
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6567r56a", "a program after it takes the choice");
+  US_CHECK(usplayer_set_vic_chip("8565"), "8565 is a chip");
+  load_flagged(kNtscTune);
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6567", "an NTSC tune refuses a PAL chip");
+  load_flagged(kPalTune);
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "8565", "a PAL tune takes it");
+
+  /* A choice waits for the following load, an unknown name changes nothing */
+  US_CHECK(usplayer_set_vic_chip("6572"), "6572 is a chip");
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "8565", "the loaded tune keeps its chip");
+  US_CHECK(usplayer_set_vic_chip("6581") == false, "6581 is no VIC chip");
+  load_flagged(kAnyStandard);
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6572", "an unknown name keeps the choice");
+
+  /* Back to automatic, nothing of a chosen chip stays */
+  US_CHECK(usplayer_set_vic_chip(""), "empty is automatic");
+  load_rts_program();
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6569", "a program drops the chosen chip");
+  load_flagged(kNtscTune);
+  US_CHECK(usplayer_set_vic_chip("8562"), "8562 is a chip");
+  load_flagged(kAnyStandard);
+  US_CHECK(usplayer_set_vic_chip(nullptr), "null is automatic");
+  load_rts_program();
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6569", "default chip of the last tune, not 8562");
+  load_flagged(kNtscTune);
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6567", "an NTSC tune, automatic");
+  load_flagged(kAnyStandard);
+  US_CHECK_EQ_STR(usplayer_vic_chip(), "6569", "a tune without a standard, automatic");
+
+  stop_sidplayer();
+  us_apply_clockrate = before;
+  return 0;
+}
+
 } /* namespace */
 
 int us_test_web(void)
@@ -422,6 +543,7 @@ int us_test_web(void)
   test_fmopl_park();
   test_tune_through_the_ring();
   test_api_queries();
+  test_vic_chip_choice();
 
   US_TEST_END("web backend");
 }

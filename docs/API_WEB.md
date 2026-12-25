@@ -77,6 +77,15 @@ Exported by `usplayer-web.js` beside the classes, to decide what to do with a fi
 
 Without a socket/FM-OPL configuration the `$df40`/`$df50` writes have nowhere to go and are dropped. An FM/OPL tune then plays only its SID voices.
 
+#### VIC chip
+
+| Method | What it does |
+|---|---|
+| `setVicChip(name)` | Choose a VIC-II chip from the following load on: `6569`, `6569r1`, `6569r5`, `8565`, `6572`, `6567`, `6567r56a`, `8562` or `''` for automatic (default). A SID file that asks for the other video standard plays on its default chip. Returns `false` for an unknown name or a wasm that cannot choose |
+| `vicChip()` | Chip the loaded file plays on, `''` without one or with an older wasm |
+
+A chip changes speed, timing, light pen and bus bytes, there is no picture. The wasm module holds the choice. The worker variant and `usplayer-adapter.js` have both methods, `demo.html` has a select. The C functions of the wasm are `usp_set_vic_chip()` and `usp_vic_chip()`.
+
 #### Inspection and diagnostics
 
 | Method | Returns | What it is |

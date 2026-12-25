@@ -192,6 +192,11 @@ export class USBSIDPlayerWeb {
     this._forceSocketTwo = M.cwrap('usp_force_socket_two', null, []);
     this._setSidConfig   = M.cwrap('usp_set_sid_config', null,
                                    ['number', 'number', 'number', 'number']);
+    /* Older wasm may lack both, see setVicChip() and vicChip() */
+    this._setVicChip = (typeof M._usp_set_vic_chip === 'function')
+                     ? M.cwrap('usp_set_vic_chip', 'number', ['string']) : null;
+    this._vicChip    = (typeof M._usp_vic_chip === 'function')
+                     ? M.cwrap('usp_vic_chip', 'string', []) : null;
     /* state */
     this._isPlaying   = M.cwrap('usp_is_playing', 'number', []);
     this._isPrg       = M.cwrap('usp_is_prg', 'number', []);
@@ -200,6 +205,8 @@ export class USBSIDPlayerWeb {
     /* Older wasm may lack it, the ASID environment message is then skipped */
     this._clockHz     = (typeof M._usp_clock_hz === 'function')
                       ? M.cwrap('usp_clock_hz', 'number', []) : null;
+    this._isPal       = (typeof M._usp_is_pal === 'function')
+                      ? M.cwrap('usp_is_pal', 'number', []) : null;
     this._song        = M.cwrap('usp_song', 'number', []);
     this._songs       = M.cwrap('usp_songs', 'number', []);
     this._frames      = M.cwrap('usp_frames', 'number', []);
@@ -498,14 +505,16 @@ export class USBSIDPlayerWeb {
   /**
    * ASID environment (0x31) and SID type (0x32) of the loaded tune, after the play start
    *
-   * Same order and bytes as main_cli.cpp: PAL is a SID clock under 1 MHz, speed 1x.
+   * Same order and bytes as main_cli.cpp, speed 1x. PAL from the video standard,
+   * a 6572 (PAL-N) runs its SID above 1 MHz.
    * Only a SID tune, only a transport with the methods (ASID) and a wasm with the clock.
    */
   _sendAsidTune() {
     const t = this.transport;
     if (!this._asidTune || !this._clockHz) return;
     if (typeof t.sendEnvironment !== 'function' || typeof t.sendSidType !== 'function') return;
-    t.sendEnvironment(this._clockHz() < 1000000, 1);
+    const pal = this._isPal ? !!this._isPal() : this._clockHz() < 1000000;
+    t.sendEnvironment(pal, 1);
     t.sendSidType(this._asidTune.is6581);
   }
 
@@ -638,6 +647,26 @@ export class USBSIDPlayerWeb {
 
   /** The last configuration applied, for a page that wants to show it */
   boardConfig() { return this._boardConfig || null; }
+  /**
+   * Choose VIC chip from following load on, kept until changed
+   *
+   * Sets speed, cycle counts, light pen and bus bytes, there is no picture.
+   * A tune that asks for the other video standard plays on its default chip,
+   * vicChip() tells which one is in use. Wasm module holds the choice.
+   *
+   * @param {string} name '' for automatic, 6569, 6569r1, 6569r5, 8565, 6572,
+   *                      6567, 6567r56a or 8562
+   * @return {boolean} false for an unknown name or a wasm that cannot choose
+   */
+  setVicChip(name) {
+    const chip = name || '';
+    if (!this._setVicChip) return chip === '';
+    return !!this._setVicChip(chip);
+  }
+
+  /** Chip the loaded file plays on, '' without one or with an older wasm */
+  vicChip() { return this._vicChip ? this._vicChip() : ''; }
+
   nextSubtune() { this._nextSubtune(); }
   prevSubtune() { this._prevSubtune(); }
   /** RUN/STOP on the keyboard matrix, how a program is interrupted */

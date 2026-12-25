@@ -81,6 +81,22 @@
   </label>
   <span class="muted">(WebUSB only)</span>
 </div>
+<div class="row">
+  <label>VIC chip
+    <select id="vic">
+      <option value="">automatic (match the tune)</option>
+      <option value="6569">6569 (PAL)</option>
+      <option value="6569r1">6569R1 (PAL)</option>
+      <option value="6569r5">6569R5 (PAL)</option>
+      <option value="8565">8565 (PAL)</option>
+      <option value="6572">6572 (PAL-N)</option>
+      <option value="6567">6567R8 (NTSC)</option>
+      <option value="6567r56a">6567R56A (NTSC)</option>
+      <option value="8562">8562 (NTSC)</option>
+    </select>
+  </label>
+  <span class="muted">(takes effect at Play, after Stop)</span>
+</div>
 <div id="status">idle</div>
 
 <!-- The Emscripten factory, which defines the global USBSIDPlayer(). -->
@@ -106,6 +122,7 @@ const log = (m) => { $('status').textContent = m; };
 let M, player, transport = null, fileBytes = null, fileName = '';
 let paused = false, ffwd = false, statusTimer = 0;
 let connected = false, inWorker = false;
+let askedVic = '';   /* VIC chip of the running load, '' is automatic */
 
 (async () => {
   // eslint-disable-next-line no-undef
@@ -255,15 +272,24 @@ function showStatus(prefix) {
             `starved ${s.starvedMs} ms` +
             (s.clipped >= 0 ? `, clipped ${s.clipped}` : '');
   }
+  /* Empty with a wasm that cannot tell */
+  const chip = player.vicChip();
+  let vic = chip ? `\nVIC ${chip}` : '';
+  if (askedVic && chip !== askedVic) {
+    vic += chip ? ` (${askedVic} not used, tune asks for the other video standard)`
+                : `\nVIC ${askedVic} not used, this wasm cannot choose a chip`;
+  }
   log(`${prefix}\n${who}\n` +
       `song ${i.song}/${i.songs}, ${player.refreshHz().toFixed(3)} frames/s, ` +
       `${player.frames()} frames, ${player.sidWrites()} writes, ` +
-      `${player.droppedWrites()} dropped` + audio);
+      `${player.droppedWrites()} dropped` + vic + audio);
 }
 
 $('play').onclick = async () => {
   const isPrg = fileName.endsWith('.prg') || fileName.endsWith('.p00');
   let ok;
+  askedVic = $('vic').value;
+  await player.setVicChip(askedVic);
   if (isPrg) {
     log('booting a C64 and typing RUN, this takes a moment...');
     ok = await player.loadPRG(fileBytes);

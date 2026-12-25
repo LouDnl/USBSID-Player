@@ -33,6 +33,9 @@
 #include "machine.h"
 #include "player.h"
 #include "types.h"
+#if !defined(EMBEDDED) || !EMBEDDED
+#include "../host/vic_option.h"
+#endif
 
 /* Backend the writes go to differs per target, firmware or browser tab */
 #if defined(WEB) && WEB
@@ -89,6 +92,13 @@ uint16_t g_song = 0;          /* 1 based, 0 is the file default */
  * A level and not an edge, a change between read and apply is never lost */
 volatile bool g_ffwd_want = false;
 
+#if !defined(EMBEDDED) || !EMBEDDED
+/* Chip of usplayer_set_vic_chip(), Count: default chip of each tune */
+VideoModel g_vic_choice = VideoModel::Count;
+/* Chip the machine holds without a choice, a program takes it over */
+VideoModel g_vic_auto = VideoModel::Pal6569;
+#endif
+
 void attach_once(void)
 {
   if (g_initialised) return;
@@ -115,6 +125,26 @@ void apply_tune_clock(void)
     if (kRates[i] == want) { us_apply_clockrate(i, true); return; }
   }
 }
+
+#if !defined(EMBEDDED) || !EMBEDDED
+/** @brief Put chosen chip on the machine, call before a load */
+void apply_vic_choice(void)
+{
+  g_player.keep_video_model(g_vic_choice != VideoModel::Count);
+  const VideoModel model = (g_vic_choice != VideoModel::Count) ? g_vic_choice : g_vic_auto;
+  if (g_machine.video_model() != model) g_machine.set_video_model(model);
+}
+
+/** @brief Remember default chip of the loaded tune, same rule as Player::load_sid() */
+void note_tune_chip(void)
+{
+  const SidFile & t = g_player.tune();
+  g_vic_auto = t.video_known ? t.video_model : VideoModel::Pal6569;
+}
+#else
+inline void apply_vic_choice(void) {}
+inline void note_tune_chip(void) {}
+#endif
 
 /**
  * @brief End fast forward, the request and the backend
@@ -235,10 +265,12 @@ void usplayer_upload_finish_tune(char subt)
   const int sub = static_cast<int>(static_cast<unsigned char>(subt));
   g_song = (sub == 0) ? 0 : static_cast<uint16_t>(sub + 1);
 
+  apply_vic_choice();
   if (!g_player.load_sid(g_tune_bytes, g_tune_size, g_song)) {
     g_tune_size = 0;
     return;
   }
+  note_tune_chip();
 
   apply_tune_clock();
 }
@@ -255,10 +287,12 @@ void usplayer_upload_finish_song(int song)
 
   g_song = (song < 0) ? 0 : static_cast<uint16_t>(song);
 
+  apply_vic_choice();
   if (!g_player.load_sid(g_tune_bytes, g_tune_size, g_song)) {
     g_tune_size = 0;
     return;
   }
+  note_tune_chip();
 
   apply_tune_clock();
 }
@@ -277,6 +311,7 @@ bool usplayer_upload_finish_prg(bool loop)
 
   if (g_tune_size < 3) return false;
 
+  apply_vic_choice();
   if (!g_player.load_prg(g_tune_bytes, g_tune_size)) {
     g_tune_size = 0;
     return false;
@@ -683,6 +718,24 @@ void usplayer_set_roms(const uint8_t * basic, const uint8_t * kernal,
 {
   g_rom_store.set(basic, kernal, chargen);
   g_machine.mmu().roms = g_rom_store.roms();
+}
+
+bool usplayer_set_vic_chip(const char * name)
+{
+  if (name == nullptr || *name == '\0') {
+    g_vic_choice = VideoModel::Count;
+    return true;
+  }
+  return vic_chip_parse(name, g_vic_choice);
+}
+
+const char * usplayer_vic_chip(void)
+{
+  if (g_tune_size == 0) return "";
+  for (const VicChipName & chip : kVicChipNames) {
+    if (chip.model == g_machine.video_model()) return chip.name;
+  }
+  return "";
 }
 
 void usplayer_default_roms(void)

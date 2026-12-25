@@ -395,6 +395,20 @@ extern bool usplayer_stuck_without_roms(void);
 
 #if !defined(EMBEDDED) || !EMBEDDED
 /**
+ * @brief Choose VIC chip for following loads, kept until changed
+ *
+ * A tune that asks for the other video standard plays on its default chip
+ *
+ * @param name  6569, 6569r1, 6569r5, 8565, 6572, 6567, 6567r56a or 8562,
+ *              either case, NULL or empty for automatic
+ * @return false for an unknown name, choice stays
+ */
+extern bool usplayer_set_vic_chip(const char * name);
+
+/** @brief Name of chip the loaded tune or program plays on, empty without one */
+extern const char * usplayer_vic_chip(void);
+
+/**
  * @brief Replace the ROM images, active at the following init
  *
  * Images are copied, NULL marks one absent ~ BASIC/chargen read the RAM below,

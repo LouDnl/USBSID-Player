@@ -727,6 +727,7 @@ if(${WEB} EQUAL 1)
     _usp_next_subtune _usp_prev_subtune _usp_pause
     _usp_force_socket_two _usp_key_runstop _usp_type
     _usp_set_sid_config
+    _usp_set_vic_chip _usp_vic_chip
     _usp_audio_configure
     _usp_audio_release
     _usp_audio_enabled

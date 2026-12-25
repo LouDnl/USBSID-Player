@@ -57,6 +57,8 @@ export class USBSIDPlayerWorker {
     this._board = null;
     /* Transport for the worker to build, undefined = worker chooses (bench sets it) */
     this._prefer = opts.prefer;
+    /* VIC chip asked for before the worker runs, see setVicChip() */
+    this._vicChip = '';
     /* Log callback for worker messages */
     this._onLog = opts.onLog || null;
     /* Set from the worker answer after connect() */
@@ -70,7 +72,7 @@ export class USBSIDPlayerWorker {
     this._state = {
       playing: false, prg: false, frames: 0, sidWrites: 0, dropped: 0,
       queueDepth: 0, refreshHz: 50.125, name: '', author: '', released: '',
-      song: 1, songs: 1, stats: null,
+      song: 1, songs: 1, stats: null, vicChip: '',
     };
     /* Called with the state snapshot on each worker report (about 10 per second) */
     this.onState = null;
@@ -191,8 +193,25 @@ export class USBSIDPlayerWorker {
     this.transportKind = transport || null;
     if (!opened) throw new Error('the worker could not open the board');
     this._board = board || null;
+    if (this._vicChip) await this.setVicChip(this._vicChip);
     return true;
   }
+
+  /*
+   * VIC chip from the following load on, as USBSIDPlayerWeb.setVicChip()
+   * False also when an older worker does not know the message
+   */
+  async setVicChip(name) {
+    this._vicChip = name || '';
+    if (!this._worker) return true;
+    try {
+      const r = await this._call('vicChip', { name: this._vicChip });
+      return !!(r && r.ok);
+    } catch (_) { return this._vicChip === ''; }
+  }
+
+  /* Chip of loaded file, from last snapshot */
+  vicChip() { return this._state.vicChip || ''; }
 
   async loadSID(bytes, subtune = 0) {
     const copy = bytes.slice().buffer;

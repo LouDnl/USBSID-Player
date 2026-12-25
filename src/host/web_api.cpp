@@ -151,6 +151,13 @@ int usp_load_prg(uint8_t * buf, int size)
   return usplayer_loaded() ? 1 : 0;
 }
 
+/**
+ * @brief Choose VIC chip for following loads, return 0 for an unknown name
+ *
+ * Empty name is automatic, see usplayer_set_vic_chip()
+ */
+int usp_set_vic_chip(const char * name) { return usplayer_set_vic_chip(name) ? 1 : 0; }
+
 /* Playing */
 
 /** @brief Tunes only: boot, relocate the driver and enter it */
@@ -250,6 +257,8 @@ int usp_start_mode(void) { return usplayer_start_mode(); }
 int usp_driver_address(void) { return static_cast<int>(usplayer_driver_address()); }
 /** @brief 1 if the tune states its video standard, 0 if PAL was assumed */
 int usp_video_known(void) { return usplayer_video_known(); }
+/** @brief Name of VIC chip in use, empty without a loaded file */
+const char * usp_vic_chip(void) { return usplayer_vic_chip(); }
 
 /* The ring
  * The page reads ring_ptr out of HEAPU8, takes everything between tail and head and writes the new tail back

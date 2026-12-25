@@ -143,6 +143,15 @@ class ScopeTeeSink final : public SessionSink
                           const AudioSinkOptions & shadow_options = default_shadow_options());
     ~ScopeTeeSink(void) override;
 
+    /**
+     * @brief Give a tap the samples of the shadow, on by default
+     *
+     * Off: a tap neither starts the shadow nor gets samples. Call before playback
+     *
+     * @param on  false for a tee that serves a scope only
+     */
+    void set_tap_audio(bool on) { tap_audio_ = on; }
+
     /** @brief The wrapped output */
     SessionSink & real(void) { return *real_; }
 
@@ -180,6 +189,7 @@ class ScopeTeeSink final : public SessionSink
     /** @brief Samples of the shadow, which runs while a tap is set */
     void set_audio_tap(SessionTap * tap) override
     {
+      if (!tap_audio_) return;
       tapped_ = (tap != nullptr);
       shadow_.set_audio_tap(tap);
     }
@@ -230,6 +240,7 @@ class ScopeTeeSink final : public SessionSink
     bool active_ = false;       /* engine thread only */
     bool held_ = true;          /* silenced, paused or no song, engine thread only */
     bool tapped_ = false;       /* a tap takes shadow samples, engine thread only */
+    bool tap_audio_ = true;     /* set_tap_audio() */
 };
 
 } /* namespace usbsid */

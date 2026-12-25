@@ -331,6 +331,24 @@ int test_tee_activation(void)
   US_CHECK(tee.shadow_active(), "on again");
   tee.backend().reset();
   US_CHECK_EQ_U(mock->be.resets, 1u, "reset on real");
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  /* A tap starts the shadow, unless told to leave it alone */
+  struct Tap final : SessionTap {
+    void frame(const SessionFrame &) override {}
+  } tap;
+  tee.set_scope(false);
+  tee.set_audio_tap(&tap);
+  tee.frame_begin();
+  US_CHECK(tee.shadow_active(), "tap starts the shadow");
+  tee.set_audio_tap(nullptr);
+  tee.frame_begin();
+  US_CHECK(!tee.shadow_active(), "and lets it go");
+  tee.set_tap_audio(false);
+  tee.set_audio_tap(&tap);
+  tee.frame_begin();
+  US_CHECK(!tee.shadow_active(), "tap without audio leaves the shadow off");
+#endif
   return 0;
 }
 

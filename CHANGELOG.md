@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Add C64 picture, keyboard, both joysticks, RESTORE, typed text and VIC chip choice to Session, for a player with a window
 * Fix a program loaded after a SID tune keeping title, author, song count and chip list of that tune
 * Fix ASID output reporting NTSC to the receiver with `--vic 6572` (PAL-N)
 * Add VIC chip choice to the web player: `setVicChip()` and a select in `demo.html`, default stays as each tune asks

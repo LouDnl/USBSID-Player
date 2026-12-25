@@ -40,9 +40,11 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
+#include "input_state.h"
 #include "machine.h"
 #include "pacing.h"
 #include "player.h"
@@ -51,6 +53,10 @@
 #include "sidfile.h"
 #include "songlengths.h"
 #include "types.h"
+#include "vic_timing.h"
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#include "vic_render.h"
+#endif
 
 namespace usbsid {
 
@@ -253,6 +259,7 @@ struct SessionStatus {
   uint64_t frames = 0;         /* since play() */
   double frame_rate = 0.0;
   uint32_t clock_hz = 0;
+  VideoModel video_model = VideoModel::Pal6569;  /* VIC chip in use, for a program from play() on */
   uint8_t sid_count = 0;
   uint16_t chip_mute = 0;      /* bit 0 = chip 1 */
   uint8_t voice_mute[kMaxSids] = { 0 };  /* bits 0-2 = voices 1-3 */
@@ -360,6 +367,73 @@ class Session
     void set_mute(uint8_t chip, uint8_t voice, bool muted);
 
     /**
+     * @brief Choose the VIC chip, applied at following load() and play(), kept until changed
+     *
+     * A tune naming the other video standard plays on its default chip, a program runs on
+     * the chosen chip whatever SessionOptions::prg_video says
+     *
+     * @param model  chip (names: vic_chip_parse()), VideoModel::Count for default chip of each file
+     */
+    void set_vic_chip(VideoModel model);
+
+    /**
+     * @brief Hold a C64 key down or let it up, from the following frame on
+     *
+     * Several keys can be held, a press shorter than a frame is seen for one frame.
+     * Input counts while a file plays only: load(), play() and stop() let everything up
+     *
+     * @param key      place in the matrix, see key_for_char(), Shift is held with it if key.shift
+     * @param pressed  true to hold
+     */
+    void set_key(KeyPos key, bool pressed);
+
+    /** @brief Press RESTORE (NMI) */
+    void press_restore(void);
+
+    /**
+     * @brief Set all directions and fire of one joystick, from the following frame on
+     *
+     * Lines are shared with the keyboard as on a C64: port 1 shows up as keys, port 2 can
+     * hide or add keys of a scan
+     *
+     * @param port  1 ($dc01) or 2 ($dc00)
+     * @param bits  kJoyUp to kJoyFire, 0 to let go
+     */
+    void set_joystick(uint8_t port, uint8_t bits);
+
+    /** @brief Let every key and both joysticks up and drop text still to type (focus lost) */
+    void release_input(void);
+
+    /**
+     * @brief Type text on the C64 keyboard, any length, four frames per character
+     *
+     * Follows text still being typed, characters without a key are skipped, \n is RETURN
+     */
+    void type_text(const std::string & text);
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    /**
+     * @brief Switch C64 picture on or off, off by default, kept across loads
+     *
+     * Also switches sprite collisions, a program that reads them needs it on before play().
+     * Played files give their first picture after two frames, a tune gives none during seek()
+     */
+    void set_picture(bool on);
+
+    /**
+     * @brief Copy picture of the last finished frame when there is a newer one
+     *
+     * Waits for no more than a copy, whatever engine and output do. After pause(), stop() and
+     * song end the last picture stays, load() and set_picture(false) replace it by a black one
+     *
+     * @param frame  room for kVicFrameW * kVicFrameH color indices, untouched without a newer one
+     * @param count  count of the picture held by caller, 0 for none, updated by a copy
+     * @return true when frame holds a newer picture
+     */
+    bool picture(uint8_t * frame, uint64_t & count) const;
+#endif
+
+    /**
      * @brief Run a function at the start of the engine thread (priority etc), set before play()
      */
     void set_engine_thread_setup(std::function<void(void)> setup);
@@ -379,6 +453,9 @@ class Session
     std::unique_lock<std::mutex> lock_as_caller(void) const;
     void run_or_queue(std::function<void(void)> command);
     bool begin(void);
+    bool load_file(uint16_t song);
+    void apply_input(void);
+    void drop_input(void);
     void after_song_start(void);
     void apply_mutes(void);
     void finish_seek(void);
@@ -388,6 +465,11 @@ class Session
     void update_status(void);
     uint64_t shown_frames(void) const;
     void anchor_shown(uint64_t shown);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    void update_capture(void);
+    void publish_picture(void);
+    void blank_picture(void);
+#endif
 
     std::unique_ptr<Machine> machine_;
     Player player_;
@@ -399,6 +481,7 @@ class Session
     std::vector<data_t> bytes_;
     std::vector<char> lengths_db_;
     SongLengths lengths_;
+    VideoModel vic_chip_ = VideoModel::Count;  /* set_vic_chip(), Count for none */
     bool loaded_ = false;
     bool is_sid_ = false;
     uint16_t start_song_ = 0;
@@ -413,6 +496,16 @@ class Session
     uint16_t chip_mute_ = 0;
     uint8_t voice_mute_[kMaxSids] = { 0 };
     char error_[96] = { 0 };
+
+    InputState input_;
+    std::string typing_;         /* text waiting for room in the keyboard queue */
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    bool picture_on_ = false;
+    /* Guards picture_ and picture_count_, held for a copy only, taken after lock_ */
+    mutable std::mutex picture_lock_;
+    std::vector<uint8_t> picture_;  /* empty until the first one */
+    uint64_t picture_count_ = 0;
+#endif
 
     /* Shown elapsed time for lagging outputs (see shown_frames()) */
     mutable std::chrono::steady_clock::time_point shown_t0_ =

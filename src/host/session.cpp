@@ -27,6 +27,7 @@
 
 #include "session.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -42,6 +43,10 @@ namespace {
 constexpr auto kIdleWait = std::chrono::milliseconds(20);
 /* Engine sleep step while callers wait for lock */
 constexpr auto kYieldStep = std::chrono::microseconds(100);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+/* Frames before the end of a seek that line capture needs for a finished picture */
+constexpr uint64_t kSeekPictureFrames = 3;
+#endif
 
 /** @brief Writes from a seek go nowhere */
 NullSidBackend & seek_backend(void)
@@ -115,6 +120,9 @@ bool Session::load(const data_t * bytes, size_t len, uint16_t song)
   ended_ = failed_ = false;
   error_[0] = 0;
   lengths_ = SongLengths{};
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  blank_picture();
+#endif
   if (bytes == nullptr || len == 0) {
     fail("no file");
     update_status();
@@ -125,9 +133,7 @@ bool Session::load(const data_t * bytes, size_t len, uint16_t song)
   is_sid_ = is_sid_file(bytes_.data(), bytes_.size());
   start_song_ = song;
 
-  const bool ok = is_sid_ ? player_.load_sid(bytes_.data(), bytes_.size(), song)
-                          : player_.load_prg(bytes_.data(), bytes_.size());
-  if (!ok) {
+  if (!load_file(song)) {
     fail(is_sid_ ? "not a valid SID file" : "not a valid program");
     update_status();
     return false;
@@ -171,6 +177,7 @@ void Session::stop(void)
   }
   std::lock_guard<std::mutex> lk(lock_);
   commands_.clear();
+  drop_input();
   if (sink_ && player_.playing()) {
     sink_->silence(*machine_);
     sink_->stopped();
@@ -193,6 +200,7 @@ void Session::pause(bool paused)
       sink_->silence(*machine_);
     } else {
       sink_->restore(*machine_);
+      input_.drop_taps(); /* Short presses of the pause */
       pacer_.rebase(frame_);
       anchor_shown(shown_last_);
     }
@@ -260,6 +268,63 @@ void Session::set_mute(uint8_t chip, uint8_t voice, bool muted)
   });
 }
 
+void Session::set_vic_chip(VideoModel model)
+{
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
+  vic_chip_ = model;
+}
+
+void Session::set_key(KeyPos key, bool pressed)
+{
+  run_or_queue([this, key, pressed](void) {
+    if (player_.playing()) input_.set_key(key, pressed);
+  });
+}
+
+void Session::press_restore(void)
+{
+  run_or_queue([this](void) {
+    if (player_.playing()) input_.press_restore();
+  });
+}
+
+void Session::set_joystick(uint8_t port, uint8_t bits)
+{
+  run_or_queue([this, port, bits](void) {
+    if (player_.playing()) input_.set_joystick(port, bits);
+  });
+}
+
+void Session::release_input(void)
+{
+  run_or_queue([this](void) { drop_input(); });
+}
+
+void Session::type_text(const std::string & text)
+{
+  run_or_queue([this, text](void) {
+    if (player_.playing()) typing_ += text;
+  });
+}
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+void Session::set_picture(bool on)
+{
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
+  picture_on_ = on;
+  if (!on) blank_picture();
+}
+
+bool Session::picture(uint8_t * frame, uint64_t & count) const
+{
+  const std::lock_guard<std::mutex> lk(picture_lock_);
+  if (picture_.empty() || count == picture_count_) return false;
+  memcpy(frame, picture_.data(), picture_.size());
+  count = picture_count_;
+  return true;
+}
+#endif
+
 void Session::set_engine_thread_setup(std::function<void(void)> setup)
 {
   const std::unique_lock<std::mutex> lk = lock_as_caller();
@@ -299,11 +364,19 @@ void Session::engine(void)
       continue;
     }
 
+    apply_input();
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    update_capture();
+#endif
     sink_->frame_begin();
     player_.run_frame();
     ++frame_;
 
     const bool seeking = (seek_to_ != 0);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    /* A seek shows its last frame only */
+    if (picture_on_ && (!seeking || frame_ >= seek_to_)) publish_picture();
+#endif
     if (seeking) {
       if (frame_ >= seek_to_) finish_seek();
     } else {
@@ -385,10 +458,7 @@ bool Session::begin(void)
   machine_->mmu().roms = custom_roms_ ? rom_store_->roms() : Roms{};
   if (!sink_->attach(*machine_)) { fail("the output is not available"); return false; }
 
-  const bool loaded = is_sid_
-    ? player_.load_sid(bytes_.data(), bytes_.size(), start_song_)
-    : player_.load_prg(bytes_.data(), bytes_.size());
-  if (!loaded) { fail("cannot load the file"); return false; }
+  if (!load_file(start_song_)) { fail("cannot load the file"); return false; }
 
   if (!is_sid_) {
     /* A program carries no setup: it never inherits count, bases or clock from the last tune */
@@ -400,8 +470,10 @@ bool Session::begin(void)
                   : session_sid_base_valid(options_.prg_base[i]) ? options_.prg_base[i]
                   : session_default_sid_base(i);
     }
-    machine_->set_video_model(options_.prg_video == 2 ? VideoModel::Ntsc6567R8
-                                                      : VideoModel::Pal6569);
+    if (vic_chip_ == VideoModel::Count) {
+      machine_->set_video_model(options_.prg_video == 2 ? VideoModel::Ntsc6567R8
+                                                        : VideoModel::Pal6569);
+    }
   }
 
   sink_->set_file(bytes_.data(), bytes_.size(), is_sid_);
@@ -410,6 +482,9 @@ bool Session::begin(void)
     return false;
   }
 
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  update_capture(); /* A program runs its first frames in init_prg() */
+#endif
   const bool started = player_.is_prg() ? player_.init_prg() : player_.init_tune(0);
   if (!started) {
     fail(player_.needs_roms() ? "needs the C64 BASIC and KERNAL ROMs" : "cannot start");
@@ -421,6 +496,71 @@ bool Session::begin(void)
   after_song_start();
   return true;
 }
+
+/** @brief Parse file bytes on the chosen VIC chip (lock held) */
+bool Session::load_file(uint16_t song)
+{
+  const bool chosen = (vic_chip_ != VideoModel::Count);
+  player_.keep_video_model(chosen);
+  if (chosen) machine_->set_video_model(vic_chip_);
+  return is_sid_ ? player_.load_sid(bytes_.data(), bytes_.size(), song)
+                 : player_.load_prg(bytes_.data(), bytes_.size());
+}
+
+/** @brief Hand held input and waiting text to the machine before a frame (lock held) */
+void Session::apply_input(void)
+{
+  input_.apply(*machine_);
+  size_t done = 0;
+  while (done < typing_.size()) {
+    KeyPos key;
+    if (key_for_char(typing_[done], key) && !player_.tap_key(key)) break; /* queue full */
+    ++done;
+  }
+  if (done != 0) typing_.erase(0, done);
+}
+
+/** @brief Let all input up, text in the keyboard queue included (lock held) */
+void Session::drop_input(void)
+{
+  input_.release_all();
+  typing_.clear();
+  machine_->keyboard().reset();
+}
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+/**
+ * @brief Switch line capture as picture and seek need it (lock held)
+ *
+ * A tune seeks without it until shortly before the end. A program keeps it, sprite
+ * collisions depend on it
+ */
+void Session::update_capture(void)
+{
+  const bool skipping = seek_to_ > frame_ + kSeekPictureFrames && !player_.is_prg();
+  const bool want = picture_on_ && !skipping;
+  if (machine_->vic().line_capture() != want) vic_line_capture(*machine_, want);
+}
+
+/** @brief Hand over the captured frame, none while capture has not finished one (lock held) */
+void Session::publish_picture(void)
+{
+  const uint8_t * lines = machine_->vic().line_frame();
+  if (lines == nullptr) return;
+  const std::lock_guard<std::mutex> lk(picture_lock_);
+  picture_.assign(lines, lines + static_cast<size_t>(kVicFrameW) * kVicFrameH);
+  ++picture_count_;
+}
+
+/** @brief Replace a picture handed over earlier by a black one (lock held) */
+void Session::blank_picture(void)
+{
+  const std::lock_guard<std::mutex> lk(picture_lock_);
+  if (picture_.empty()) return;
+  std::fill(picture_.begin(), picture_.end(), static_cast<uint8_t>(0));
+  ++picture_count_;
+}
+#endif
 
 /** @brief Song (re)started, clock from zero, mutes back on (lock held) */
 void Session::after_song_start(void)
@@ -550,6 +690,7 @@ void Session::update_status(void)
   s.length_ms = loaded_ ? song_length_ms() : 0;
   s.frames = frame_;
   s.clock_hz = machine_->vic().timing().clock_hz;
+  s.video_model = machine_->video_model();
   s.sid_count = machine_->sid().config().count;
   s.chip_mute = chip_mute_;
   memcpy(s.voice_mute, voice_mute_, sizeof(s.voice_mute));

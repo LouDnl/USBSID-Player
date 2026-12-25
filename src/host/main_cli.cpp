@@ -1887,12 +1887,13 @@ int main(int argc, char ** argv)
     if (usb.is_open()) usb.set_clock_rate(machine.vic().timing().clock_hz);
 #if US_HAVE_RTMIDI
     if (output == OutputMode::ASID) {
-      asid.sendSIDEnvironment(machine.vic().timing().clock_hz < 1000000, 1);
+      asid.sendSIDEnvironment(vic_is_pal(machine.video_model()), 1);
       asid.sendSIDType(info.sid_model == SidModel::Mos6581);
     }
 #endif
 #if US_HAVE_NETDEVICE
     if (output == OutputMode::NetDevice) {
+      /* By SID clock, not video standard: 6572 is PAL-N with a clock near NTSC */
       net.configure_tune(machine.vic().timing().clock_hz > 1000000, info.sid_model);
     }
 #endif
@@ -2696,7 +2697,7 @@ int main(int argc, char ** argv)
         machine.cia1().latch_a(),
         vic_cycles_per_frame(machine.video_model()));
       if (mult != asid_mult_sent) {
-        asid.sendSIDEnvironment(machine.vic().timing().clock_hz < 1000000, mult);
+        asid.sendSIDEnvironment(vic_is_pal(machine.video_model()), mult);
         asid_mult_sent = mult;
       }
     }

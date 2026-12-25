@@ -45,6 +45,7 @@ int us_test_keyboard(void);
 int us_test_web(void);
 int us_test_roms(void);
 int us_test_session(void);
+int us_test_reu(void);
 int us_test_netdevice(void);
 int us_test_asid(void);
 int us_test_onboard(void);

@@ -57,6 +57,7 @@ const TestEntry kTests[] = {
   { "web", us_test_web },
   { "roms", us_test_roms },
   { "session", us_test_session },
+  { "reu", us_test_reu },
   { "netdevice", us_test_netdevice },
   { "asid", us_test_asid },
   { "onboard", us_test_onboard },

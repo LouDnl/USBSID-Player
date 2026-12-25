@@ -57,6 +57,7 @@ enum class IrqSource : uint8_t {
   Cia1      = 0x02,
   Cia2      = 0x04, /* Only when CIA2 is jumpered to IRQ, normally NMI */
   Expansion = 0x08,
+  Reu       = 0x10,
 };
 
 enum class NmiSource : uint8_t {
@@ -70,6 +71,9 @@ enum class NmiSource : uint8_t {
 class Mos6510;
 class Mos6526;
 class Mos6569;
+#if US_REU
+class Reu;
+#endif
 
 class Bus
 {
@@ -84,6 +88,12 @@ class Bus
     void attach_cpu(ClockedDevice * cpu);
     /** @brief Device clocked after the CPU on every cycle, nullptr for none (floppy drive) */
     void attach_extra(ClockedDevice * extra) { extra_ = extra; }
+
+#if US_REU
+    /** @brief RAM expansion that can take the bus from the CPU, nullptr for none */
+    void attach_reu(Reu * reu) { reu_ = reu; set_ba(ba_); }
+    Reu * reu(void) const { return reu_; }
+#endif
 
     /* Reset cycle counter, lines and attached devices */
     void reset(void);
@@ -149,7 +159,18 @@ class Bus
     US_ALWAYS_INLINE uint8_t nmi_sources(void) const { return nmi_lines_; }
 
     /* Bus Available, VIC pulls it low while stealing cycles */
+#if US_REU
+    US_ALWAYS_INLINE void set_ba(bool available)
+    {
+      ba_ = available;
+      cpu_free_ = available && reu_ == nullptr;
+    }
+    /** @brief True when nothing can hold the CPU in this cycle, a RAM expansion always can */
+    US_ALWAYS_INLINE bool cpu_free(void) const { return cpu_free_; }
+#else
     US_ALWAYS_INLINE void set_ba(bool available) { ba_ = available; }
+    US_ALWAYS_INLINE bool cpu_free(void) const { return ba_; }
+#endif
     US_ALWAYS_INLINE bool ba(void) const { return ba_; }
 
   private:
@@ -176,6 +197,10 @@ class Bus
     bool    nmi_edge_  = false;
     bool    ba_        = true; /* High = bus available */
     bool    in_cycle_  = false; /* True while tick() runs */
+#if US_REU
+    bool    cpu_free_  = true;
+    Reu *   reu_       = nullptr;
+#endif
 };
 
 } /* namespace usbsid */

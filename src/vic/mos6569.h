@@ -121,6 +121,11 @@ class Mos6569 final : public ClockedDevice, public IoDevice
      */
     data_t bus_byte(const Mmu & mmu) US_RAM_ATTR;
 
+#if US_REU
+    /** @brief True in the cycle that switched DMA of sprite 0 on, asked by the CPU phase of it */
+    bool sprite0_dma_began(void) const { return sprite0_began_ == bus_.cycles() + 1; }
+#endif
+
 #if US_VIC_ROW
     /** @brief Memory the matrix line is read from, for bus_byte() */
     void attach_mmu(const Mmu * mmu) { mmu_ = mmu; }
@@ -240,6 +245,9 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     VicVspBug vsp_;
 #endif
 
+#if US_REU
+    cycle_t sprite0_began_ = 0;  /* ticks_ of the cycle, see sprite0_dma_began() */
+#endif
     uint8_t sprite_match_ = 0; /* Enabled sprites whose Y is the current line */
 
     /* Cycles of a line where sprite DMA pulls BA low, rebuilt when sprite DMA changes (DMA check cycles and cycle 16)

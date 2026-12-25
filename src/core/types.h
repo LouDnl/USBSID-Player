@@ -61,6 +61,13 @@ using ustep_t = uint_fast8_t;
 #define US_RAM_DATA
 #endif
 
+/* RAM expansion unit (mem/reu.h), desktop builds only */
+#if (defined(EMBEDDED) && EMBEDDED) || (defined(WEB) && WEB) || defined(__ANDROID__)
+#define US_REU 0
+#else
+#define US_REU 1
+#endif
+
 /* Force inline for small per cycle accessors */
 #define US_ALWAYS_INLINE inline __attribute__((always_inline))
 

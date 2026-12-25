@@ -63,7 +63,7 @@ void Bus::reset(void)
   irq_lines_ = 0;
   nmi_lines_ = 0;
   nmi_edge_  = false;
-  ba_        = true;
+  set_ba(true);
 
   /* Reset in tick order */
   if (vic_  != nullptr) vic_->reset();

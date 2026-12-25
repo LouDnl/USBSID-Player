@@ -26,6 +26,10 @@
 
 #include "machine.h"
 
+#if US_REU
+#include <utility>
+#endif
+
 namespace usbsid {
 
 Machine::Machine(void)
@@ -73,12 +77,44 @@ void Machine::cia_port_changed(uint8_t port, data_t value)
   }
 }
 
+#if US_REU
+bool Machine::set_reu(uint32_t kb, ReuImage image)
+{
+  const bool same = reu_ && reu_->size_kb() == kb;
+  if (!same) {
+    bus_.attach_reu(nullptr);
+    mmu_.attach_reu(nullptr);
+    reu_.reset();
+  }
+  if (kb == 0) return true;
+  if (!reu_) reu_.reset(new Reu(bus_, mmu_, vic_));
+  if (!reu_->configure(kb, std::move(image))) {
+    bus_.attach_reu(nullptr);
+    mmu_.attach_reu(nullptr);
+    reu_.reset();
+    return false;
+  }
+  bus_.attach_reu(reu_.get());
+  mmu_.attach_reu(reu_.get());
+  return true;
+}
+
+bool Machine::reu_hidden(void) const
+{
+  uint8_t chip = 0;
+  return reu_ && sid_.translate(0xdf00, chip) != kSidNotMapped;
+}
+#endif
+
 void Machine::power_on(void)
 {
   ram_.reset();
   pla_.reset();
   mmu_.reset();
   bus_.reset(); /* Also resets the cpu */
+#if US_REU
+  if (reu_) reu_->power_on();
+#endif
 }
 
 void Machine::reset(void)
@@ -89,6 +125,9 @@ void Machine::reset(void)
   cia2_.reset();
   vic_.reset();
   sid_.reset();
+#if US_REU
+  if (reu_) reu_->reset();
+#endif
   cpu_.reset();
 }
 

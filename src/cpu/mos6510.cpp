@@ -32,6 +32,7 @@
 #include "mos6510.h"
 
 #include "mmu.h"
+#include "reu.h"
 
 #include "util/logging.h"
 
@@ -345,7 +346,21 @@ bool Mos6510::ba_allows_cycle(void)
    * 3 cycle BA grace is in the VIC BA timing
    * (rebuild_sprite_ba(), bad line fetch at cycle 12/15),
    * not in the CPU */
-  if (US_LIKELY(bus_.ba())) return true;
+  if (US_LIKELY(bus_.cpu_free())) return true;
+#if US_REU
+  if (bus_.reu() != nullptr) {
+    if (bus_.reu()->cycle(*this)) {
+      /* /DMA cuts the CPU off at once: second write of a RMW that started it goes nowhere */
+      if (state_ == State::RmwWriteNew) {
+        ++cycle_;
+        end_instruction();
+        sample_lines();
+      }
+      return false;
+    }
+    if (bus_.ba()) return true;
+  }
+#endif
   return state_writes(state_);
 }
 

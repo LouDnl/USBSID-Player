@@ -141,6 +141,9 @@ void test_vsp_and_palette(void)
   US_CHECK(palette_parse("pepto", chip) && !chip, "Pepto palette");
   US_CHECK(!palette_parse("Chip", chip) && !palette_parse("", chip) && !chip, "other names are none");
   US_CHECK(has(cli_help_text("player"), "--vsp-bug[=SEED]"), "player help has --vsp-bug");
+  for (const char * item : { "player", "disk" }) {
+    US_CHECK(has(cli_help_text(item), "--reu SIZE") && has(cli_help_text(item), "--reu-image FILE"), "%s help has --reu", item);
+  }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   US_CHECK(has(cli_help_text("display"), "--palette NAME"), "display help has --palette");
 #else

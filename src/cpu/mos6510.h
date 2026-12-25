@@ -177,6 +177,17 @@ class Mos6510 final : public ClockedDevice
     /* Cycles spent in the current instruction up to the present tick */
     US_ALWAYS_INLINE unsigned insn_cycle(void) const { return cycle_; }
 
+#if US_REU
+    /** @brief True if the following tick writes the operand of an instruction to operand_addr() */
+    bool operand_write_next(void) const
+    {
+      return state_ == State::WriteOperand || state_ == State::RmwWriteOld ||
+             state_ == State::RmwWriteNew;
+    }
+    /* Effective address, final once the write is done */
+    addr_t operand_addr(void) const { return addr_; }
+#endif
+
     /** @brief Attach the MMU by type for direct per cycle access */
     void attach_mmu(Mmu * mmu) { mmu_ = mmu; }
 

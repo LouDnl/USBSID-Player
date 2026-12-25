@@ -29,6 +29,7 @@
 #include "mos6526.h"
 #include "mos6569.h"
 #include "mos6581_8580.h"
+#include "reu.h"
 
 #include "util/logging.h"
 
@@ -111,6 +112,9 @@ data_t Mmu::read_io(addr_t addr)
       return (vic_ != nullptr) ? vic_->bus_byte(*this) : ram_.read(addr);
     default:                                            /* $df00-$dfff IO2 */
       if (io2_ != nullptr && io2_->answers(addr)) return io2_->io_read(addr);
+#if US_REU
+      if (reu_ != nullptr && reu_->answers(addr)) return reu_->io_read(addr);
+#endif
       return (vic_ != nullptr) ? vic_->bus_byte(*this) : ram_.read(addr);
   }
 }
@@ -142,6 +146,12 @@ void Mmu::write_io(addr_t addr, data_t value)
       else ram_.write(addr, value);
       break;
     default:
+#if US_REU
+      if (reu_ != nullptr && reu_->answers(addr) && !(io2_ != nullptr && io2_->answers(addr))) {
+        reu_->io_write(addr, value);
+        break;
+      }
+#endif
       if (io2_ != nullptr) io2_->io_write(addr, value);
       else ram_.write(addr, value);
       break;

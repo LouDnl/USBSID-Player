@@ -43,6 +43,9 @@ namespace usbsid {
 class Mos6526;
 class Mos6569;
 class Mos6581_8580;
+#if US_REU
+class Reu;
+#endif
 
 /**
  * @brief C64 memory management
@@ -68,6 +71,18 @@ class Mmu final : public Memory
     void attach_io1(IoDevice * dev) { io1_ = dev; }
     IoDevice * io1(void) const { return io1_; }
     void attach_io2(Mos6581_8580 * dev) { io2_ = dev; }
+
+#if US_REU
+    void attach_reu(Reu * reu) { reu_ = reu; }
+
+    /** @brief DMA side of memory: as the CPU sees it, with RAM in place of the processor port */
+    data_t rec_read(addr_t addr) { return (addr <= kAddrMemoryLayout) ? ram_.dma_read(addr) : read(addr); }
+    void rec_write(addr_t addr, data_t value)
+    {
+      if (addr <= kAddrMemoryLayout) ram_.dma_write(addr, value);
+      else write(addr, value);
+    }
+#endif
 
     /**
      * @brief VIC side of memory
@@ -111,6 +126,9 @@ class Mmu final : public Memory
     Mos6526 * cia2_      = nullptr;
     IoDevice * io1_      = nullptr;
     Mos6581_8580 * io2_  = nullptr;
+#if US_REU
+    Reu * reu_           = nullptr;
+#endif
 
     /* Processor port at $0000 (direction) and $0001 (data)
      * Input bits read the pull ups, bits 0 to 2 have them

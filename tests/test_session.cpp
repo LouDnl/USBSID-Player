@@ -812,6 +812,50 @@ int test_vic_chip(void)
   return 0;
 }
 
+/** @brief A tune that copies 4 bytes from the RAM expansion to $c000, then shows its status at $c004 */
+int test_reu_option(void)
+{
+  std::vector<data_t> f = three_song_tune();
+  f.resize(0x7c);
+  f[0x08] = f[0x09] = 0;                     /* load address is in the data */
+  f[0x0a] = 0x10; f[0x0b] = 0x00;            /* init */
+  f[0x0c] = 0x10; f[0x0d] = 0x20;            /* play */
+  const data_t code[] = {
+    0x00, 0x10,
+    0xa2, 0x08, 0xbd, 0x16, 0x10, 0x9d, 0x01, 0xdf, 0xca, 0xd0, 0xf7,  /* $1000 registers $df02-$df09 */
+    0xa9, 0x91, 0x8d, 0x01, 0xdf, 0xad, 0x00, 0xdf, 0x8d, 0x04, 0xc0, 0x60,
+    0x00, 0xc0, 0x02, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00,              /* $1017 their values */
+    0x60,                                                              /* $1020 play, rts */
+  };
+  f.insert(f.end(), code, code + sizeof(code));
+
+  Session s;
+  GateSink * g = gate(s);
+  SessionOptions o;
+  US_CHECK(o.reu_kb == 0 && !o.reu_image, "off by default");
+  US_CHECK(s.load(f.data(), f.size()) && s.play() && g->step(1), "plays without");
+  const data_t open_bus = g->mem(4);
+  US_CHECK(open_bus != 0x50, "nothing at $df00: %02x", open_bus);
+
+  o.reu_kb = 256;
+  o.reu_image = std::make_shared<const std::vector<data_t>>(std::vector<data_t>{ 9, 8, 7, 6, 5, 4 });
+  s.set_options(o);
+  US_CHECK(s.play() && g->step(1), "plays with it");
+  US_CHECK(g->mem(0) == 7 && g->mem(3) == 4, "image is read");
+  US_CHECK_EQ_U(g->mem(4), 0x50u, "status of the transfer");
+
+  o.reu_kb = 200;
+  s.set_options(o);
+  US_CHECK(!s.play() && strstr(s.status().error, "RAM expansion") != nullptr, "wrong size: %s", s.status().error);
+  o.reu_kb = 0;
+  o.reu_image = nullptr;
+  s.set_options(o);
+  US_CHECK(s.play() && g->step(1), "plays again");
+  US_CHECK_EQ_U(g->mem(4), open_bus, "and is out");
+  s.stop();
+  return 0;
+}
+
 int test_basic_keys(void)
 {
   US_NEEDS_STOCK_ROMS("session BASIC keys");
@@ -1520,6 +1564,7 @@ int us_test_session(void)
   test_keys();
   test_joystick_and_restore();
   test_vic_chip();
+  test_reu_option();
   test_basic_keys();
   test_program_pause();
   test_stop_keeps_settings();

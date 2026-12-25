@@ -131,6 +131,9 @@ void Mos6569::reset(void)
 
   sprites_ = VicSprites();
   sprite_match_ = 0;
+#if US_REU
+  sprite0_began_ = 0;
+#endif
   rebuild_sprite_ba();
 #if US_VIC_ROW
   row_.reset();
@@ -345,6 +348,9 @@ void Mos6569::update_sprites(void)
       if (((start >> n) & 1) != 0) sprites_.mcbase[n] = 0;
     }
     sprites_.dma = static_cast<uint8_t>(sprites_.dma | start);
+#if US_REU
+    if ((start & 1) != 0) sprite0_began_ = ticks_;
+#endif
     sprites_.advance = static_cast<uint8_t>(sprites_.advance | start);
     rebuild_sprite_ba();
   }

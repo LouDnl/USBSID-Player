@@ -138,6 +138,12 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
                     corrupt RAM at addresses ending in 7 or f. Off by
                     default. SEED picks the damage and repeats it,
                     default 1
+  --reu SIZE        RAM expansion unit: 128, 256, 512 (KB), 1m, 2m, 4m, 8m
+                    or 16m. Off by default. Registers sit at $DF00-$DF17
+                    without the mirrors above, where FM/OPL and more SIDs
+                    go: a SID at $DF00 hides it
+  --reu-image FILE  start with FILE in the memory of --reu, at most its
+                    size. The file is never written
   --palette NAME    colors of --display, --display-ansi and a .ppm dump
                     (C64_DISPLAY=1 builds): pepto (default, the same for
                     every chip) or chip, from luma levels measured on the
@@ -234,6 +240,19 @@ usplayer --board-stop
 curl -sS https://example.org/tune.sid | usplayer -o onboard -
 ```
 
+
+## RAM expansion unit
+`--reu SIZE` fits an REU (MOS 8726 REC) for PRG, P00, D64 and SID files. It is off by default and part of desktop builds only, firmware, web and Android builds have none.
+```bash
+./usplayer --reu 512 program.prg
+./usplayer --reu 16m --reu-image content.reu program.d64
+```
+- Registers sit at `$DF00`-`$DF17`, like the REU of an Ultimate 64. A real one repeats them every 32 bytes up to `$DFFF`: FM/OPL (`$DF40`-`$DF7F`), more SIDs and other cartridges go there. `$DF18`-`$DFFF` reads as without REU.
+- A SID of the tune at `$DF00` wins, REU is out of reach then and the player says it.
+- Transfers take a cycle per byte, two for a swap, and wait for bad lines and sprites. Timing follows x64sc of VICE.
+- 256 KB leaves upper half of its 512 KB empty, larger sizes count addresses inside a 512 KB block, as real units do.
+- `--reu-image` is read once at start. Every song or program starts with that content, the file is never written.
+- A program using Session sets `reu_kb` and `reu_image` in `SessionOptions`, they count from the following `play()`.
 
 # How to
 

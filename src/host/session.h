@@ -307,6 +307,10 @@ struct SessionOptions {
                                   0xd5c0 };
   /** Video clock every PRG/P00 starts with, 1 PAL, 2 NTSC, anything else counts as PAL */
   uint8_t prg_video = 1;
+  /** RAM expansion unit in KB, see reu_size_valid(), 0 for none. Desktop builds only */
+  uint32_t reu_kb = 0;
+  /** What its memory starts with, at most reu_kb, nullptr for none. Never written back */
+  std::shared_ptr<const std::vector<data_t>> reu_image;
 };
 
 /** @brief Default SID base of chip n, $D400 + n * $20 */

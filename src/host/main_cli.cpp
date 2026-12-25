@@ -82,6 +82,7 @@
 #endif
 #include "cli_help.h"
 #include "vic_option.h"
+#include "reu_option.h"
 
 #include <cstdarg>
 
@@ -716,6 +717,8 @@ int main(int argc, char ** argv)
   const char * vic_name = nullptr;             /* --vic MODEL, nullptr: standard chip */
   bool vsp_bug = false;                        /* --vsp-bug[=SEED] */
   uint32_t vsp_seed = 1;
+  uint32_t reu_kb = 0;                         /* --reu SIZE, 0 for none */
+  const char * reu_image_path = nullptr;       /* --reu-image FILE */
 
   /* Output mode, usbsid is tried first and falls back to audio with no board */
   OutputMode output = OutputMode::USBSID;
@@ -803,6 +806,13 @@ int main(int argc, char ** argv)
         return 2;
       }
     }
+    else if (!strcmp(a, "--reu") && i + 1 < argc) {
+      if (!reu_size_parse(argv[++i], reu_kb)) {
+        printf("--reu SIZE is 128, 256, 512, 1m, 2m, 4m, 8m or 16m, not %s\n", argv[i]);
+        return 2;
+      }
+    }
+    else if (!strcmp(a, "--reu-image") && i + 1 < argc) reu_image_path = argv[++i];
     else if (!strcmp(a, "-1") || !strcmp(a, "--single")) single = true;
     else if ((!strcmp(a, "-s") || !strcmp(a, "--song")) && i + 1 < argc)
       song = static_cast<uint16_t>(atoi(argv[++i]));
@@ -1036,6 +1046,10 @@ int main(int argc, char ** argv)
       return 2;
     }
   }
+  if (reu_image_path != nullptr && reu_kb == 0) {
+    printf("--reu-image needs --reu SIZE\n");
+    return 2;
+  }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   /* Require playback loop machine for screen options */
   if ((display_at > 0 || display_ansi) && display_dump_path == nullptr) {
@@ -1140,6 +1154,7 @@ int main(int argc, char ** argv)
     else if (mute_solo_spec != nullptr) refused = "-ms";
     else if (mute_spec != nullptr) refused = "-m";
     else if (select_sids_spec != nullptr) refused = "-ss";
+    else if (reu_kb != 0) refused = "--reu";
     if (refused != nullptr) {
       printf("%s cannot be used with --sidemu-update\n", refused);
       return 2;
@@ -1252,6 +1267,7 @@ int main(int argc, char ** argv)
     else if (force_address) refused = "-fa";
     else if (vic_name != nullptr) refused = "--vic";
     else if (vsp_bug) refused = "--vsp-bug";
+    else if (reu_kb != 0) refused = "--reu";
     else if (wav_path != nullptr) refused = "-w";
     if (refused != nullptr) {
       printf("%s cannot be used with --output=onboard\n", refused);
@@ -1452,6 +1468,18 @@ int main(int argc, char ** argv)
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     return run_onboard(onboard, &g_stop);
+  }
+
+  /* RAM of the expansion, read once: the file is never written */
+  ReuImage reu_image;
+  if (reu_image_path != nullptr) {
+    std::vector<data_t> image;
+    if (!read_file(reu_image_path, image)) { printf("cannot read %s\n", reu_image_path); return 1; }
+    if (image.size() > static_cast<size_t>(reu_kb) << 10) {
+      printf("%s does not fit in a REU of %u KB\n", reu_image_path, static_cast<unsigned>(reu_kb));
+      return 1;
+    }
+    reu_image = std::make_shared<const std::vector<data_t>>(std::move(image));
   }
 
   Machine machine;
@@ -1876,6 +1904,11 @@ int main(int argc, char ** argv)
     machine.vic().set_vsp_bug(&machine.ram(), vsp_seed);
     printf("  vsp bug  : on, seed %u\n", static_cast<unsigned>(vsp_seed));
   }
+  if (reu_kb != 0) {
+    if (!machine.set_reu(reu_kb, reu_image)) { printf("no memory for the REU\n"); return 1; }
+    printf("  reu      : %u KB at $DF00%s%s\n", static_cast<unsigned>(reu_kb),
+           reu_image ? ", image " : "", reu_image ? reu_image_path : "");
+  }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   /* Raster line capture sets sprite collisions and records the picture, display keys never
    * switch it. Programs: always. Tunes: only for --display or a .ppm dump, capture costs
@@ -1934,6 +1967,7 @@ int main(int argc, char ** argv)
       return 1;
     }
   }
+  if (machine.reu_hidden()) printf("  reu      : out of reach, a SID of this tune sits at $DF00\n");
 
   const VicTiming & timing = machine.vic().timing();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY

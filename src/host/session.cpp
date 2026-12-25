@@ -721,6 +721,14 @@ bool Session::begin(void)
 #endif
 
   machine_->mmu().roms = custom_roms_ ? rom_store_->roms() : Roms{};
+#if US_REU
+  if (!machine_->set_reu(options_.reu_kb, options_.reu_image)) {
+    fail("cannot fit the RAM expansion");
+    return false;
+  }
+#else
+  if (options_.reu_kb != 0) { fail("no RAM expansion in this build"); return false; }
+#endif
   if (!sink_->attach(*machine_)) { fail("the output is not available"); return false; }
 
   if (!load_file(start_song_)) { fail("cannot load the file"); return false; }

@@ -106,6 +106,12 @@ const Opt kOpts[] = {
     "play on a C64 with the VSP bug: a VSP (DMA delay) may corrupt RAM at addresses ending in 7 or f. "
     "Off by default. SEED picks the damage and repeats it, default 1",
     Gate::Always },
+  { "reu", "--reu SIZE", nullptr,
+    "RAM expansion unit: 128, 256, 512 (KB), 1m, 2m, 4m, 8m or 16m. Off by default. Registers sit at "
+    "$DF00-$DF17 without the mirrors above, where FM/OPL and more SIDs go: a SID at $DF00 hides it",
+    Gate::Always },
+  { "reuimage", "--reu-image FILE", nullptr,
+    "start with FILE in the memory of --reu, at most its size. The file is never written", Gate::Always },
   { "noroms", "--no-roms", nullptr,
     "run on the stub KERNAL, without BASIC and character ROM, the way a build without ROMs does",
     Gate::Always },
@@ -318,8 +324,8 @@ struct Section {
 
 const Section kSections[] = {
   { "player", Gate::Always,
-    { "song", "single", "seconds", "info", "nodevice", "pal", "ntsc", "vic", "vspbug", "noroms", "sidcount",
-      "selectsids", "songlengths", "nosonglengths", "mute", "solo", "mutesolo", "scope", "type", "expect",
+    { "song", "single", "seconds", "info", "nodevice", "pal", "ntsc", "vic", "vspbug", "reu", "reuimage",
+      "noroms", "sidcount", "selectsids", "songlengths", "nosonglengths", "mute", "solo", "mutesolo", "scope", "type", "expect",
       "help", nullptr },
     nullptr },
   { "output", Gate::Always,
@@ -344,13 +350,13 @@ const Section kSections[] = {
     { "output", "listmidi", "asid", "midiin", "help", nullptr }, nullptr },
   { "display", Gate::Display,
     { "display", "displayfps", "scope", "displaydump", "displayat", "displayansi", "displayascii",
-      "displaypixels", "palette", "type", "expect", "midiin", "pal", "ntsc", "vic", "vspbug", "nodevice",
-      "seconds", "help", nullptr },
+      "displaypixels", "palette", "type", "expect", "midiin", "pal", "ntsc", "vic", "vspbug", "reu",
+      "reuimage", "nodevice", "seconds", "help", nullptr },
     "keys with --display: Tab toggles player keys and C64 keyboard, g text or picture screen, v "
     "picture mode, i info rows (off at start), o toggle scope, d next disk, Ctrl-C quits" },
   { "disk", Gate::Always,
     { "disk", "d64file", "drive1541", "driverom", "type", "expect", "display", "pal", "ntsc", "vic", "vspbug",
-      "help", nullptr },
+      "reu", "reuimage", "help", nullptr },
     nullptr },
   { "debug", Gate::Always,
     { "trace", "log-srw", "log-sid", "log-cia", "log-vic", "log-lrw", "log-llrw", "log-pla", "log-ins",

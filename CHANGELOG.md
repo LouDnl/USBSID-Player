@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Add a cycle exact RAM expansion unit (REU, 128 KB to 16 MB) to desktop builds: `--reu SIZE`, `--reu-image FILE` and options in Session, off by default
 * Fix a possible crash with software audio when song or output changes: the closing device could read freed memory
 * Render reSIDfp on several processor cores for tunes with 3 or more SIDs in desktop builds, same output (`US_SOFTSID_THREADS`)
 * Add a switch to the scope tee that keeps a tap from starting its synthesis, for a program that shows a scope and records other sound

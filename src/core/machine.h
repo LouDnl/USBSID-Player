@@ -39,6 +39,7 @@
 #include "mos6510.h"
 #include "mos906114_pla.h"
 #include "ram.h"
+#include "reu.h"
 #include "types.h"
 
 namespace usbsid {
@@ -79,6 +80,23 @@ class Machine final : public CiaPortObserver
     void set_video_model(VideoModel model);
     VideoModel video_model(void) const { return vic_.model(); }
 
+#if US_REU
+    /**
+     * @brief Fit a RAM expansion unit or take it out, off by default
+     *
+     * Contents start over at every power_on()
+     *
+     * @param kb     size, see reu_size_valid(), 0 for none
+     * @param image  RAM contents at power on, never written back
+     * @return false for a wrong size, an image larger than that or without memory, nothing fitted
+     */
+    bool set_reu(uint32_t kb, ReuImage image = nullptr);
+    /** @brief RAM expansion fitted, nullptr for none */
+    Reu * reu(void) { return reu_.get(); }
+    /** @brief True if a SID chip of the tune sits on the REU registers and gets their accesses */
+    bool reu_hidden(void) const;
+#endif
+
     /* CIA2 port A carries the VIC bank in its two low bits, inverted */
     void cia_port_changed(uint8_t port, data_t value) override;
 
@@ -106,6 +124,9 @@ class Machine final : public CiaPortObserver
     Keyboard keyboard_;
     NullSidBackend null_sid_;
     Mos6581_8580 sid_;
+#if US_REU
+    std::unique_ptr<Reu> reu_;
+#endif
 };
 
 } /* namespace usbsid */

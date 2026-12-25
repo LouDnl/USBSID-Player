@@ -447,6 +447,8 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/session.cpp)
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/session_onboard.cpp)
   list(APPEND US_CORE_INCLUDE_DIRS ${CMAKE_CURRENT_LIST_DIR}/src/host)
+  ### RAM expansion unit (--reu), see US_REU in types.h
+  list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/mem/reu.cpp)
   ### D64 disks of the session and the command line player, US_SESSION_DISK below
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp)
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp)
@@ -886,7 +888,7 @@ endif()
 if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
   enable_testing()
 
-  set(US_TEST_NAMES bus ram cpu mmu cia vic sid player embedded prg keyboard web roms session)
+  set(US_TEST_NAMES bus ram cpu mmu cia vic sid player embedded prg keyboard web roms session reu)
   list(APPEND US_TEST_NAMES netdevice asid onboard session_onboard vdrive d64 drive1541)
   ### Software audio and the scope tee, only with reSIDfp (test_scope_tee needs the usbsidsoft library below)
   if(US_HAVE_RESIDFP)

@@ -112,6 +112,15 @@ jobs:
           cp repo/lib/residfp/COPYING stage/licenses/reSIDfp-COPYING 2>/dev/null || true
           cp repo/lib/miniaudio/LICENSE stage/licenses/miniaudio-LICENSE 2>/dev/null || true
           cp repo/lib/rtmidi/LICENSE stage/licenses/RtMidi-LICENSE 2>/dev/null || true
+          # Nuked OPL3 (LGPL-2.1) and the USB driver (GPL-3.0-or-later) are in it
+          # too. A missing file fails the job.
+          cp repo/lib/nukedopl/LICENSE stage/licenses/Nuked-OPL3-LICENSE
+          cp repo/lib/driver/LICENSE stage/licenses/USBSID-Pico-driver-LICENSE
+          # MinGW links libusb and winpthread statically.
+          if [ "${{ matrix.os }}" = "windows-2022" ]; then
+            cp /ucrt64/share/licenses/libusb/COPYING stage/licenses/libusb-COPYING
+            cp /ucrt64/share/licenses/libwinpthread/COPYING stage/licenses/winpthread-COPYING
+          fi
 
           # A MinGW build needs its runtime beside it or it will not start on a
           # machine without MSYS2. Take whatever it actually links against.
@@ -182,6 +191,7 @@ jobs:
           cp repo/lib/miniaudio/LICENSE stage/licenses/miniaudio-LICENSE
           cp repo/lib/rtmidi/LICENSE stage/licenses/RtMidi-LICENSE
           cp repo/lib/nukedopl/LICENSE stage/licenses/Nuked-OPL3-LICENSE
+          cp repo/lib/driver/LICENSE stage/licenses/USBSID-Pico-driver-LICENSE
           ls -l stage
           cd stage
           tar -czf ../usbsid-linux-x86_64-display.tar.gz ./*
@@ -287,6 +297,8 @@ jobs:
           # reSIDfp is compiled into the wasm, so its licence ships beside it.
           mkdir -p web/licenses
           cp lib/residfp/COPYING web/licenses/reSIDfp-COPYING
+          cp lib/nukedopl/LICENSE web/licenses/Nuked-OPL3-LICENSE
+          cp LICENSE web/LICENSE
           # The bundle must be able to make a sound on its own, and
           # usplayer-audio.js is what does it. Named rather than trusted to the
           # glob: it is the newest file here and the one a stale checkout would

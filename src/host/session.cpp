@@ -729,6 +729,11 @@ bool Session::begin(void)
 #else
   if (options_.reu_kb != 0) { fail("no RAM expansion in this build"); return false; }
 #endif
+#if US_TURBO
+  if (!machine_->set_turbo(options_.turbo)) { fail("no such turbo speed"); return false; }
+#else
+  if (options_.turbo.mode != TurboMode::Off) { fail("no CPU turbo in this build"); return false; }
+#endif
   if (!sink_->attach(*machine_)) { fail("the output is not available"); return false; }
 
   if (!load_file(start_song_)) { fail("cannot load the file"); return false; }

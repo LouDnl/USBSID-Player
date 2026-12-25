@@ -95,6 +95,25 @@ class Bus
     Reu * reu(void) const { return reu_; }
 #endif
 
+#if US_TURBO
+    /**
+     * @brief Set CPU clocks per cycle
+     *
+     * @param slots     0 for a plain 1 MHz CPU
+     * @param badlines  BA low halts the CPU, else only its I/O accesses
+     */
+    void set_turbo(uint8_t slots, bool badlines)
+    {
+      turbo_slots_ = slots;
+      turbo_badlines_ = badlines;
+      set_ba(ba_);
+    }
+    US_ALWAYS_INLINE uint8_t turbo_slots(void) const { return turbo_slots_; }
+    US_ALWAYS_INLINE bool turbo_badlines(void) const { return turbo_badlines_; }
+    /** @brief Let the CPU through whatever BA says, until set_ba() */
+    US_ALWAYS_INLINE void free_cpu(void) { cpu_free_ = true; }
+#endif
+
     /* Reset cycle counter, lines and attached devices */
     void reset(void);
 
@@ -163,9 +182,9 @@ class Bus
     US_ALWAYS_INLINE void set_ba(bool available)
     {
       ba_ = available;
-      cpu_free_ = available && reu_ == nullptr;
+      cpu_free_ = available && reu_ == nullptr && turbo_slots_ == 0;
     }
-    /** @brief True when nothing can hold the CPU in this cycle, a RAM expansion always can */
+    /** @brief True when nothing can hold or speed up the CPU in this cycle, a RAM expansion always can */
     US_ALWAYS_INLINE bool cpu_free(void) const { return cpu_free_; }
 #else
     US_ALWAYS_INLINE void set_ba(bool available) { ba_ = available; }
@@ -200,6 +219,10 @@ class Bus
 #if US_REU
     bool    cpu_free_  = true;
     Reu *   reu_       = nullptr;
+#endif
+#if US_TURBO
+    uint8_t turbo_slots_ = 0;
+    bool    turbo_badlines_ = true;
 #endif
 };
 

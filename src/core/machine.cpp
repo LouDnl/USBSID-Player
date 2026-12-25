@@ -106,6 +106,15 @@ bool Machine::reu_hidden(void) const
 }
 #endif
 
+#if US_TURBO
+bool Machine::set_turbo(const TurboConfig & config)
+{
+  if (!turbo_.configure(config)) return false;
+  mmu_.attach_turbo(turbo_.has_registers() ? &turbo_ : nullptr);
+  return true;
+}
+#endif
+
 void Machine::power_on(void)
 {
   ram_.reset();
@@ -114,6 +123,9 @@ void Machine::power_on(void)
   bus_.reset(); /* Also resets the cpu */
 #if US_REU
   if (reu_) reu_->power_on();
+#endif
+#if US_TURBO
+  turbo_.reset();
 #endif
 }
 
@@ -127,6 +139,9 @@ void Machine::reset(void)
   sid_.reset();
 #if US_REU
   if (reu_) reu_->reset();
+#endif
+#if US_TURBO
+  turbo_.reset();
 #endif
   cpu_.reset();
 }

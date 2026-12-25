@@ -143,6 +143,7 @@ void test_vsp_and_palette(void)
   US_CHECK(has(cli_help_text("player"), "--vsp-bug[=SEED]"), "player help has --vsp-bug");
   for (const char * item : { "player", "disk" }) {
     US_CHECK(has(cli_help_text(item), "--reu SIZE") && has(cli_help_text(item), "--reu-image FILE"), "%s help has --reu", item);
+    US_CHECK(has(cli_help_text(item), "--turbo MODE") && has(cli_help_text(item), "--turbo-no-badlines"), "%s help has --turbo", item);
   }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   US_CHECK(has(cli_help_text("display"), "--palette NAME"), "display help has --palette");

@@ -200,6 +200,10 @@ bool Player::init_prg_without_roms(void)
   const addr_t entry = prg_.has_sys_stub ? prg_.sys_addr : prg_.load_addr;
   const bool is_pal = vic_is_pal(machine_.video_model());
 
+#if US_TURBO
+  /* Set up at 1 MHz */
+  machine_.turbo().hold(true);
+#endif
   machine_.power_on();
   machine_.sid().reset();
   apply_boot_image();
@@ -223,6 +227,9 @@ bool Player::init_prg_without_roms(void)
   ram.dma_write(0x01f7, static_cast<data_t>(ret & 0xff));
   cpu.sp(0xf6);
   cpu.pc(entry);
+#if US_TURBO
+  machine_.turbo().hold(false);
+#endif
 
   machine_.sid().resync();
 
@@ -259,6 +266,10 @@ bool Player::init_prg(void)
   if (!loaded_ || !is_prg_ || !prg_.valid) return false;
   if (!machine_.mmu().roms.complete()) return init_prg_without_roms();
 
+#if US_TURBO
+  /* Boot at 1 MHz */
+  machine_.turbo().hold(true);
+#endif
   machine_.power_on();
   machine_.sid().reset();
   /* Boot is not rendered as silence */
@@ -288,6 +299,9 @@ bool Player::init_prg(void)
 
   if (booted_ != nullptr) booted_(booted_ctx_);
 
+#if US_TURBO
+  machine_.turbo().hold(false);
+#endif
   Keyboard & keys = machine_.keyboard();
   keys.reset();
 
@@ -342,6 +356,10 @@ bool Player::init_tune(uint16_t song)
 
   const bool is_pal = vic_is_pal(machine_.video_model());
 
+#if US_TURBO
+  /* Set up at 1 MHz */
+  machine_.turbo().hold(true);
+#endif
   /* Fresh machine every time */
   machine_.power_on();
   machine_.sid().reset();
@@ -350,6 +368,9 @@ bool Player::init_tune(uint16_t song)
   apply_boot_image();
 
   if (!psiddrv_install(machine_.ram(), tune_, song_, is_pal, reloc_addr_)) {
+#if US_TURBO
+    machine_.turbo().hold(false);
+#endif
     return false;
   }
 
@@ -360,6 +381,9 @@ bool Player::init_tune(uint16_t song)
    * Interrupts must be disabled on entry (Krakout, Miami Vice and Bubble Bobble crash otherwise) */
   while (!machine_.cpu().instruction_done()) machine_.tick();
   machine_.cpu().reset();
+#if US_TURBO
+  machine_.turbo().hold(false);
+#endif
 
   /* Time starts at this point */
   machine_.sid().resync();

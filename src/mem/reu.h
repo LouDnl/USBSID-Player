@@ -99,6 +99,11 @@ class Reu
      */
     bool cycle(const Mos6510 & cpu);
 
+#if US_TURBO
+    /** @brief Take note of a write by a CPU on turbo, true when it starts a transfer: CPU stops at once */
+    bool turbo_write(addr_t addr);
+#endif
+
     /** @brief True from start to end of a transfer */
     bool active(void) const { return phase_ > Phase::Armed; }
 

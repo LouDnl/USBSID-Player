@@ -856,6 +856,51 @@ int test_reu_option(void)
   return 0;
 }
 
+/** @brief A tune whose init counts cycles of a CIA timer over 256 loops, at $c000 */
+int test_turbo_option(void)
+{
+  std::vector<data_t> f = three_song_tune();
+  f.resize(0x7c);
+  f[0x08] = f[0x09] = 0;                     /* load address is in the data */
+  f[0x0a] = 0x10; f[0x0b] = 0x00;            /* init */
+  f[0x0c] = 0x10; f[0x0d] = 0x26;            /* play */
+  const data_t code[] = {
+    0x00, 0x10,
+    0xa9, 0xff, 0x8d, 0x06, 0xdc, 0x8d, 0x07, 0xdc,        /* $1000 timer B from $ffff */
+    0xa9, 0x11, 0x8d, 0x0f, 0xdc,
+    0xa2, 0x00, 0xca, 0xd0, 0xfd,                          /* 256 loops, 1279 clocks */
+    0x38, 0xa9, 0xff, 0xed, 0x06, 0xdc, 0x8d, 0x00, 0xc0,  /* cycles gone */
+    0xa9, 0xff, 0xed, 0x07, 0xdc, 0x8d, 0x01, 0xc0, 0x60, 0xea,
+    0x60,                                                  /* $1026 play, rts */
+  };
+  f.insert(f.end(), code, code + sizeof(code));
+
+  Session s;
+  GateSink * g = gate(s);
+  SessionOptions o;
+  US_CHECK(o.turbo.mode == TurboMode::Off, "off by default");
+  const auto gone = [&]() { return g->mem(0) | (g->mem(1) << 8); };
+  US_CHECK(s.load(f.data(), f.size()) && s.play() && g->step(1), "plays without");
+  const int plain = gone();
+  US_CHECK(plain > 1270 && plain < 1500, "1 MHz: %d cycles", plain);
+
+  o.turbo.mode = TurboMode::Manual;
+  o.turbo.mhz = 20;
+  s.set_options(o);
+  US_CHECK(s.play() && g->step(1), "plays with it");
+  US_CHECK(gone() > 60 && gone() < 120, "20 MHz: %d cycles", gone());
+
+  o.turbo.mhz = 5;
+  s.set_options(o);
+  US_CHECK(!s.play() && strstr(s.status().error, "turbo") != nullptr, "wrong speed: %s", s.status().error);
+  o.turbo = TurboConfig();
+  s.set_options(o);
+  US_CHECK(s.play() && g->step(1), "plays again");
+  US_CHECK_EQ_U(gone(), plain, "at 1 MHz");
+  s.stop();
+  return 0;
+}
+
 int test_basic_keys(void)
 {
   US_NEEDS_STOCK_ROMS("session BASIC keys");
@@ -1565,6 +1610,7 @@ int us_test_session(void)
   test_joystick_and_restore();
   test_vic_chip();
   test_reu_option();
+  test_turbo_option();
   test_basic_keys();
   test_program_pause();
   test_stop_keeps_settings();

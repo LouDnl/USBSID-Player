@@ -83,6 +83,7 @@
 #include "cli_help.h"
 #include "vic_option.h"
 #include "reu_option.h"
+#include "turbo_option.h"
 
 #include <cstdarg>
 
@@ -719,6 +720,7 @@ int main(int argc, char ** argv)
   uint32_t vsp_seed = 1;
   uint32_t reu_kb = 0;                         /* --reu SIZE, 0 for none */
   const char * reu_image_path = nullptr;       /* --reu-image FILE */
+  TurboConfig turbo;                           /* --turbo MODE, --turbo-no-badlines */
 
   /* Output mode, usbsid is tried first and falls back to audio with no board */
   OutputMode output = OutputMode::USBSID;
@@ -813,6 +815,14 @@ int main(int argc, char ** argv)
       }
     }
     else if (!strcmp(a, "--reu-image") && i + 1 < argc) reu_image_path = argv[++i];
+    else if (!strcmp(a, "--turbo") && i + 1 < argc) {
+      if (!turbo_parse(argv[++i], turbo)) {
+        printf("--turbo MODE is regs, bit, regs:MHZ, bit:MHZ or a speed: 1, 2, 3, 4, 6, 8, 10, 12, 14, 16, "
+               "20, 24, 32, 40, 48 or 64, not %s\n", argv[i]);
+        return 2;
+      }
+    }
+    else if (!strcmp(a, "--turbo-no-badlines")) turbo.badlines = false;
     else if (!strcmp(a, "-1") || !strcmp(a, "--single")) single = true;
     else if ((!strcmp(a, "-s") || !strcmp(a, "--song")) && i + 1 < argc)
       song = static_cast<uint16_t>(atoi(argv[++i]));
@@ -1050,6 +1060,10 @@ int main(int argc, char ** argv)
     printf("--reu-image needs --reu SIZE\n");
     return 2;
   }
+  if (!turbo.badlines && turbo.mode == TurboMode::Off) {
+    printf("--turbo-no-badlines needs --turbo MODE\n");
+    return 2;
+  }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   /* Require playback loop machine for screen options */
   if ((display_at > 0 || display_ansi) && display_dump_path == nullptr) {
@@ -1155,6 +1169,7 @@ int main(int argc, char ** argv)
     else if (mute_spec != nullptr) refused = "-m";
     else if (select_sids_spec != nullptr) refused = "-ss";
     else if (reu_kb != 0) refused = "--reu";
+    else if (turbo.mode != TurboMode::Off) refused = "--turbo";
     if (refused != nullptr) {
       printf("%s cannot be used with --sidemu-update\n", refused);
       return 2;
@@ -1268,6 +1283,7 @@ int main(int argc, char ** argv)
     else if (vic_name != nullptr) refused = "--vic";
     else if (vsp_bug) refused = "--vsp-bug";
     else if (reu_kb != 0) refused = "--reu";
+    else if (turbo.mode != TurboMode::Off) refused = "--turbo";
     else if (wav_path != nullptr) refused = "-w";
     if (refused != nullptr) {
       printf("%s cannot be used with --output=onboard\n", refused);
@@ -1908,6 +1924,13 @@ int main(int argc, char ** argv)
     if (!machine.set_reu(reu_kb, reu_image)) { printf("no memory for the REU\n"); return 1; }
     printf("  reu      : %u KB at $DF00%s%s\n", static_cast<unsigned>(reu_kb),
            reu_image ? ", image " : "", reu_image ? reu_image_path : "");
+  }
+  if (turbo.mode != TurboMode::Off) {
+    machine.set_turbo(turbo);
+    printf("  turbo    : %u MHz%s%s\n", static_cast<unsigned>(turbo.mhz),
+           turbo.mode == TurboMode::Registers ? " at start, registers on"
+           : turbo.mode == TurboMode::EnableBit ? " once bit 0 of $D030 is set, registers on" : "",
+           turbo.badlines ? "" : ", no bad line timing");
   }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   /* Raster line capture sets sprite collisions and records the picture, display keys never

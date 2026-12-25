@@ -40,6 +40,7 @@
 #include "mos906114_pla.h"
 #include "ram.h"
 #include "reu.h"
+#include "turbo.h"
 #include "types.h"
 
 namespace usbsid {
@@ -97,6 +98,12 @@ class Machine final : public CiaPortObserver
     bool reu_hidden(void) const;
 #endif
 
+#if US_TURBO
+    /** @brief Set speed control of the CPU, off by default, false for a wrong speed */
+    bool set_turbo(const TurboConfig & config);
+    Turbo & turbo(void) { return turbo_; }
+#endif
+
     /* CIA2 port A carries the VIC bank in its two low bits, inverted */
     void cia_port_changed(uint8_t port, data_t value) override;
 
@@ -126,6 +133,9 @@ class Machine final : public CiaPortObserver
     Mos6581_8580 sid_;
 #if US_REU
     std::unique_ptr<Reu> reu_;
+#endif
+#if US_TURBO
+    Turbo turbo_{bus_};
 #endif
 };
 

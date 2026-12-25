@@ -30,6 +30,7 @@
 #include "mos6569.h"
 #include "mos6581_8580.h"
 #include "reu.h"
+#include "turbo.h"
 
 #include "util/logging.h"
 
@@ -94,6 +95,9 @@ data_t Mmu::read_io(addr_t addr)
 {
   switch (addr & 0x0f00) {
     case 0x0000: case 0x0100: case 0x0200: case 0x0300: /* $d000-$d3ff VIC */
+#if US_TURBO
+      if (US_UNLIKELY(turbo_ != nullptr) && turbo_->answers(addr)) return turbo_->io_read(addr);
+#endif
       return (vic_ != nullptr) ? vic_->io_read(addr) : ram_.read(addr);
     case 0x0400: case 0x0500: case 0x0600: case 0x0700: /* $d400-$d7ff SID */
       return (sid_ != nullptr) ? sid_->io_read(addr) : ram_.read(addr);
@@ -123,6 +127,9 @@ void Mmu::write_io(addr_t addr, data_t value)
 {
   switch (addr & 0x0f00) {
     case 0x0000: case 0x0100: case 0x0200: case 0x0300:
+#if US_TURBO
+      if (US_UNLIKELY(turbo_ != nullptr)) turbo_->io_write(addr, value);
+#endif
       if (vic_ != nullptr) vic_->io_write(addr, value);
       else ram_.write(addr, value);
       break;

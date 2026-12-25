@@ -305,6 +305,12 @@ bool Reu::cycle(const Mos6510 & cpu)
   if (US_LIKELY(phase_ == Phase::Idle)) return false;
 
   if (phase_ == Phase::Armed) {
+#if US_TURBO
+    if (bus_.turbo_slots() != 0) {
+      ff00_next_ = false;
+      return false;
+    }
+#endif
     const bool written = ff00_next_ && cpu.operand_addr() == kTriggerAddr;
     ff00_next_ = cpu.operand_write_next();
     if (!written) return false;
@@ -325,6 +331,15 @@ bool Reu::cycle(const Mos6510 & cpu)
   if (!stalled()) transfer();
   return true;
 }
+
+#if US_TURBO
+bool Reu::turbo_write(addr_t addr)
+{
+  if (phase_ != Phase::Armed || addr != kTriggerAddr) return false;
+  start();
+  return true;
+}
+#endif
 
 /** @brief One cycle on the C64 bus */
 void Reu::transfer(void)

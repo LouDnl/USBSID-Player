@@ -144,6 +144,15 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
                     go: a SID at $DF00 hides it
   --reu-image FILE  start with FILE in the memory of --reu, at most its
                     size. The file is never written
+  --turbo MODE      CPU turbo of an Ultimate 64, I/O stays at 1 MHz. A speed (1,
+                    2, 3, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 48 or 64 MHz)
+                    is fixed. regs lets a program set it in $D031, bit as well
+                    while bit 0 of $D030 is set. regs:MHZ and bit:MHZ give the
+                    speed to start with, default 1 for regs, 64 for bit. Off by
+                    default
+  --turbo-no-badlines
+                    with --turbo: bad lines and sprites hold I/O accesses only,
+                    not the CPU
   --palette NAME    colors of --display, --display-ansi and a .ppm dump
                     (C64_DISPLAY=1 builds): pepto (default, the same for
                     every chip) or chip, from luma levels measured on the
@@ -253,6 +262,25 @@ curl -sS https://example.org/tune.sid | usplayer -o onboard -
 - 256 KB leaves upper half of its 512 KB empty, larger sizes count addresses inside a 512 KB block, as real units do.
 - `--reu-image` is read once at start. Every song or program starts with that content, the file is never written.
 - A program using Session sets `reu_kb` and `reu_image` in `SessionOptions`, they count from the following `play()`.
+
+## CPU turbo
+`--turbo MODE` runs the CPU at 1 to 64 MHz like an Ultimate 64 does. It is off by default and part of desktop builds only, firmware, web and Android builds have none.
+```bash
+./usplayer --turbo 20 program.prg       # fixed speed, a program cannot change it
+./usplayer --turbo regs program.prg     # 1 MHz until a program writes $D031
+./usplayer --turbo bit:48 program.prg   # 48 MHz while bit 0 of $D030 is set
+```
+- Speeds are those of an Ultimate 64 Elite-II: 1, 2, 3, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 48 and 64 clocks per C64 cycle.
+- `$D031` holds the index of a speed in that list (0 to 15) in bits 0-3, a set bit 7 switches bad line timing off. An Ultimate 64 with 48 MHz has another list: index 15 is 48 MHz there.
+- `$D030` works with `--turbo bit` only: bit 0 clear is 1 MHz with bad lines, set is the speed of `$D031`.
+- A write to `$D07B` sets 20 MHz, one to `$D07A` 1 MHz, like a SuperCPU. Its detection register `$D0BC` is not there.
+- Without registers (`--turbo` with a speed, or no turbo) these addresses read `$FF` as on a C64.
+- RAM and ROM run at full speed. An access to `$D000`-`$DFFF` starts with a C64 cycle and takes all of it, color RAM included: a SID gets one write per cycle at most. VIC, CIAs, SID, REU and drive keep their clock.
+- Bad lines and sprites halt the CPU as on a C64. `--turbo-no-badlines` lets it run on, only I/O waits.
+- A KERNAL boot and the setup of a tune run at 1 MHz, turbo starts with RUN or init of a tune.
+- Timing loops of a program run faster too. Loading from `--drive-1541` needs 1 MHz while KERNAL talks to it: start with `regs` or `bit`. Virtual drive of `--disk` loads at any speed.
+- 64 MHz takes up to a third of a processor core of a desktop PC, on top of sound and picture.
+- A program using Session sets `turbo` in `SessionOptions`, it counts from the following `play()`.
 
 # How to
 

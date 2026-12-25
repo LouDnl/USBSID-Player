@@ -358,7 +358,13 @@ bool Mos6510::ba_allows_cycle(void)
       }
       return false;
     }
-    if (bus_.ba()) return true;
+    if (bus_.ba() && bus_.turbo_slots() == 0) return true;
+  }
+#endif
+#if US_TURBO
+  if (bus_.turbo_slots() != 0) {
+    turbo_cycle();
+    return false;
   }
 #endif
   return state_writes(state_);

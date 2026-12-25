@@ -68,6 +68,9 @@ using ustep_t = uint_fast8_t;
 #define US_REU 1
 #endif
 
+/* CPU turbo (core/turbo.h), same builds */
+#define US_TURBO US_REU
+
 /* Force inline for small per cycle accessors */
 #define US_ALWAYS_INLINE inline __attribute__((always_inline))
 

@@ -311,6 +311,8 @@ struct SessionOptions {
   uint32_t reu_kb = 0;
   /** What its memory starts with, at most reu_kb, nullptr for none. Never written back */
   std::shared_ptr<const std::vector<data_t>> reu_image;
+  /** CPU turbo, off by default. Desktop builds only */
+  TurboConfig turbo;
 };
 
 /** @brief Default SID base of chip n, $D400 + n * $20 */

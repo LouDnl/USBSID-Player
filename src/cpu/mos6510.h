@@ -298,6 +298,13 @@ class Mos6510 final : public ClockedDevice
     bool ba_allows_cycle(void) US_RAM_ATTR;
     void sample_lines(void) US_RAM_ATTR;
     static bool state_writes(State s) US_RAM_ATTR;
+#if US_TURBO
+    /* mos6510_turbo.cpp */
+    void clock(void);
+    bool io_next(void) const;
+    unsigned run_instruction(unsigned left);
+    void turbo_cycle(void);
+#endif
     /* operations */
     void exec_implied(void) US_RAM_ATTR;
     void adc(data_t value) US_RAM_ATTR;

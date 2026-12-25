@@ -46,6 +46,9 @@ class Mos6581_8580;
 #if US_REU
 class Reu;
 #endif
+#if US_TURBO
+class Turbo;
+#endif
 
 /**
  * @brief C64 memory management
@@ -80,6 +83,32 @@ class Mmu final : public Memory
     void rec_write(addr_t addr, data_t value)
     {
       if (addr <= kAddrMemoryLayout) ram_.dma_write(addr, value);
+      else write(addr, value);
+    }
+#endif
+
+#if US_TURBO
+    /** @brief Speed registers, nullptr for none */
+    void attach_turbo(Turbo * turbo) { turbo_ = turbo; }
+
+    /** @brief True if CPU accesses at this address reach I/O */
+    US_ALWAYS_INLINE bool is_io(addr_t addr) const
+    {
+      return (addr & 0xf000) == 0xd000 && pla_.bank(Zone::IoChar) == Bank::Io;
+    }
+    /** @brief read() and write() outside the I/O block, without a log */
+    US_ALWAYS_INLINE data_t read_mem(addr_t addr)
+    {
+      if (US_LIKELY(addr > kAddrMemoryLayout)) {
+        const Bank bank = pla_.bank_for_page(static_cast<uint8_t>(addr >> 12));
+        if (US_LIKELY(bank == Bank::Ram)) return ram_.read(addr);
+        if (bank == Bank::Kernal) return roms.kernal[addr - kAddrKernalFirstPage];
+      }
+      return read(addr);
+    }
+    US_ALWAYS_INLINE void write_mem(addr_t addr, data_t value)
+    {
+      if (US_LIKELY(addr > kAddrMemoryLayout)) ram_.write(addr, value);
       else write(addr, value);
     }
 #endif
@@ -128,6 +157,9 @@ class Mmu final : public Memory
     Mos6581_8580 * io2_  = nullptr;
 #if US_REU
     Reu * reu_           = nullptr;
+#endif
+#if US_TURBO
+    Turbo * turbo_       = nullptr;
 #endif
 
     /* Processor port at $0000 (direction) and $0001 (data)

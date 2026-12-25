@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Fix a mute or option change getting lost in Session when playback stops or loads before it was taken
 * End playback in Session when the board gets unplugged
 * Fix a paused program breaking after resume in Session: a pause holds the engine and types no RUN/STOP
 * Add C64 picture, keyboard, both joysticks, RESTORE, typed text and VIC chip choice to Session, for a player with a window

@@ -1127,6 +1127,40 @@ int test_frontend_thread(void)
   return 0;
 }
 
+/** @brief Options and mutes still queued when stop() ends the engine are kept */
+int test_stop_keeps_settings(void)
+{
+  const std::vector<data_t> tune = three_song_tune();
+  Session s;
+  GateSink * g = gate(s);
+  SessionOptions o;
+  o.default_song_ms = 0;
+  s.set_options(o);
+  US_CHECK(s.load(tune.data(), tune.size()) && s.play() && g->step(5), "tune plays");
+
+  /* Engine is held in frame_done(): calls stay queued until stop() */
+  o.default_song_ms = 1234;
+  s.set_options(o);
+  s.set_mute(1, 1, true);
+  s.set_mute(2, 0, true);
+  s.set_mute(1, 3, true);
+  s.set_mute(1, 3, false);
+  s.stop();
+
+  const SessionStatus st = s.status();
+  US_CHECK(!st.playing, "stopped");
+  US_CHECK_EQ_U(st.length_ms, 1234u, "queued option is applied");
+  US_CHECK_EQ_U(st.voice_mute[0], 0x01u, "queued voice mutes are applied in order");
+  US_CHECK_EQ_U(st.chip_mute, 0x02u, "queued chip mute is applied");
+
+  /* load() stops first: a mute queued right before it counts */
+  US_CHECK(s.play() && g->step(5), "plays again");
+  s.set_mute(1, 2, true);
+  US_CHECK(s.load(tune.data(), tune.size()), "loads while playing");
+  US_CHECK_EQ_U(s.status().voice_mute[0], 0x03u, "mute before load() is applied");
+  return 0;
+}
+
 int us_test_session(void)
 {
   US_TEST_BEGIN("session");
@@ -1145,6 +1179,7 @@ int us_test_session(void)
   test_vic_chip();
   test_basic_keys();
   test_program_pause();
+  test_stop_keeps_settings();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   test_picture();
   test_picture_off();

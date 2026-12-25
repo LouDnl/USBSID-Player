@@ -275,7 +275,8 @@ struct SessionStatus {
  * @brief A tune or program playing on an engine thread
  *
  * Commands come from any thread, queued between two frames while the engine
- * runs and executed at once while it is stopped
+ * runs and executed at once while it is stopped. stop() drops queued ones,
+ * apart from set_options() and set_mute()
  */
 class Session
 {
@@ -451,7 +452,7 @@ class Session
     void engine(void);
     void join(void);
     std::unique_lock<std::mutex> lock_as_caller(void) const;
-    void run_or_queue(std::function<void(void)> command);
+    void run_or_queue(std::function<void(void)> command, bool keep = false);
     bool begin(void);
     bool load_file(uint16_t song);
     void apply_input(void);
@@ -521,7 +522,11 @@ class Session
     /* Count callers waiting for lock_, engine stands back while any wait */
     mutable std::atomic<int> waiters_{0};
     std::condition_variable wake_;
-    std::deque<std::function<void(void)>> commands_;
+    struct Command {
+      std::function<void(void)> run;
+      bool keep;  /* a setting, outlives stop() */
+    };
+    std::deque<Command> commands_;
     SessionStatus status_;
 };
 

@@ -90,7 +90,7 @@ void Session::set_sink(std::unique_ptr<SessionSink> sink)
 
 void Session::set_options(const SessionOptions & options)
 {
-  run_or_queue([this, options](void) { options_ = options; });
+  run_or_queue([this, options](void) { options_ = options; }, true);
 }
 
 void Session::set_roms(const data_t * basic, const data_t * kernal, const data_t * chargen)
@@ -176,6 +176,11 @@ void Session::stop(void)
     join();
   }
   std::lock_guard<std::mutex> lk(lock_);
+  /* Under lock: a concurrent call queues behind the waiting commands until here */
+  running_ = false;
+  for (const Command & command : commands_) {
+    if (command.keep) command.run();
+  }
   commands_.clear();
   drop_input();
   if (sink_ && player_.playing()) {
@@ -266,7 +271,7 @@ void Session::set_mute(uint8_t chip, uint8_t voice, bool muted)
       machine_->sid().set_voice_mute(chip, voice, muted);
     }
     if (sink_) sink_->mute(chip, voice, muted);
-  });
+  }, true);
 }
 
 void Session::set_vic_chip(VideoModel model)
@@ -353,7 +358,7 @@ void Session::engine(void)
   std::unique_lock<std::mutex> lk(lock_);
   while (!stopping_) {
     while (!commands_.empty()) {
-      std::function<void(void)> command = std::move(commands_.front());
+      std::function<void(void)> command = std::move(commands_.front().run);
       commands_.pop_front();
       command();
     }
@@ -419,7 +424,6 @@ void Session::engine(void)
 void Session::join(void)
 {
   if (thread_.joinable()) thread_.join();
-  running_ = false;
 }
 
 /** @brief Take lock_ from outside engine, engine yields until it is held */
@@ -431,11 +435,11 @@ std::unique_lock<std::mutex> Session::lock_as_caller(void) const
   return lk;
 }
 
-void Session::run_or_queue(std::function<void(void)> command)
+void Session::run_or_queue(std::function<void(void)> command, bool keep)
 {
   const std::unique_lock<std::mutex> lk = lock_as_caller();
   if (running_) {
-    commands_.push_back(std::move(command));
+    commands_.push_back({ std::move(command), keep });
     wake_.notify_all();
   } else {
     command();

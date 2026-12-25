@@ -96,12 +96,20 @@ class ScopeFanOut final : public SidBackend
     /** @brief Give the shadow cycles of time with no write */
     void shadow_wait_(uint32_t cycles);
 
+    /** @brief Part of a delta that catch_up() has not given to shadow yet */
+    uint32_t pending_(uint32_t cycles);
+
+    /** @brief Real backend took all pending time: catch shadow up first */
+    void real_took_time_(void);
+
     SidBackend & real_;
     SidBackend & shadow_;
     Machine * machine_ = nullptr;
     bool shadow_on_ = false;
     uint64_t clock_ = 0;           /* cycles given to shadow since anchor() */
     cycle_t anchor_ = 0;           /* machine cycle at anchor() */
+    uint64_t ahead_ = 0;           /* cycles of catch_up() that real deltas still hold */
+    bool fresh_ = true;            /* first delta after anchor() reaches back before it */
     uint64_t shadow_writes_ = 0;
 };
 

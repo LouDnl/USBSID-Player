@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Fix sound of the scope copy beside board and network output running idle time twice
 * Fix a program playing on the SID layout of the tune before it in web and embedded player
 * Fix start mode of an RSID holding a BASIC program, reported as started by the driver
 * Add D64 disks to Session: named or first program, KERNAL level or emulated 1541 drive, insert while playing, for a player with a window

@@ -334,6 +334,40 @@ int test_tee_activation(void)
   return 0;
 }
 
+/** @brief Shadow time follows machine time, idle time counts once */
+int test_tee_time(void)
+{
+  Machine m;
+  MockSink * mock = new MockSink();
+  ScopeTeeSink tee{ std::unique_ptr<SessionSink>(mock) };
+  const SidFile tune = one_chip_tune();
+  tee.attach(m);
+  tee.prepare(m, &tune);
+  advance(m, 100);
+  m.sid().io_write(0xd418, 0x0f);
+  advance(m, 7000);
+  tee.set_scope(true);
+  tee.frame_begin();
+  uint64_t machine = 0;
+  const auto run = [&](uint32_t cycles) {
+    advance(m, cycles);
+    machine += cycles;
+  };
+  for (int f = 0; f < 200; f++) {
+    tee.frame_begin();
+    /* Writes in most frames, long silences, some reads */
+    run(4000);
+    if (f % 50 < 30) m.sid().io_write(0xd402, static_cast<data_t>(f));
+    run(6000);
+    if (f % 7 == 0) m.sid().io_read(0xd41b);
+    run(9656);
+    tee.frame_done(std::atomic<bool>{ false });
+    US_CHECK_EQ_U(tee.fan_out().shadow_cycles(), machine, "shadow at frame end");
+    if (tee.fan_out().shadow_cycles() != machine) break;
+  }
+  return 0;
+}
+
 int test_tee_delegates(void)
 {
   Machine m;
@@ -615,6 +649,7 @@ int us_test_scope_tee(void)
   test_muted_audio_sink();
   test_tee_inactive();
   test_tee_activation();
+  test_tee_time();
   test_tee_delegates();
   test_tee_fm_address();
   test_tee_session();

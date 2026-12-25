@@ -51,6 +51,8 @@ void ScopeFanOut::anchor(void)
 {
   clock_ = 0;
   anchor_ = (machine_ != nullptr) ? machine_->cycles() : 0;
+  ahead_ = 0;
+  fresh_ = true;
 }
 
 void ScopeFanOut::shadow_wait_(uint32_t cycles)
@@ -70,9 +72,24 @@ void ScopeFanOut::catch_up(void)
   if (gap > 0 && gap <= kMaxCatchUp) {
     shadow_wait_(static_cast<uint32_t>(gap));
     clock_ += static_cast<uint64_t>(gap);
+    ahead_ += static_cast<uint64_t>(gap);
   } else if (gap > kMaxCatchUp || gap < -kMaxCatchUp) {
     anchor();
   }
+}
+
+uint32_t ScopeFanOut::pending_(uint32_t cycles)
+{
+  const uint32_t given = (ahead_ < cycles) ? static_cast<uint32_t>(ahead_) : cycles;
+  ahead_ -= given;
+  return cycles - given;
+}
+
+void ScopeFanOut::real_took_time_(void)
+{
+  if (!shadow_on_) return;
+  catch_up();
+  ahead_ = 0;
 }
 
 void ScopeFanOut::write(addr_t reg, data_t value, uint16_t cycles)
@@ -92,11 +109,23 @@ void ScopeFanOut::write(addr_t reg, data_t value, uint16_t cycles)
       /* -f and -fa moved the chips on the board, the shadow has the tune layout */
       reg = machine_->sid().logical_reg(reg);
       if (reg == kSidNotMapped) {
+        total = pending_(total);
+        ahead_ = 0;
         shadow_wait_(total);
         clock_ += total;
         return;
       }
     }
+  }
+  /* Delta of real backend spans frame ends that catch_up() gave already */
+  total = pending_(total);
+  ahead_ = 0;
+  if (fresh_ && machine_ != nullptr) {
+    /* Time before anchor() is not part of shadow */
+    const uint64_t elapsed = static_cast<uint64_t>(machine_->cycles() - anchor_);
+    const uint64_t room = elapsed > clock_ ? elapsed - clock_ : 0;
+    if (total > room) total = static_cast<uint32_t>(room);
+    fresh_ = false;
   }
   while (total > 0xffffu) {
     shadow_.wait(0xffff);
@@ -110,11 +139,13 @@ void ScopeFanOut::write(addr_t reg, data_t value, uint16_t cycles)
 
 data_t ScopeFanOut::read(addr_t reg, uint16_t cycles)
 {
+  real_took_time_();
   return real_.read(reg, cycles);
 }
 
 void ScopeFanOut::note_read(addr_t reg, data_t value, uint16_t cycles)
 {
+  real_took_time_();
   real_.note_read(reg, value, cycles);
 }
 
@@ -122,8 +153,9 @@ void ScopeFanOut::wait(uint16_t cycles)
 {
   real_.wait(cycles);
   if (!shadow_on_) return;
-  shadow_.wait(cycles);
-  clock_ += cycles;
+  const uint32_t rest = pending_(cycles);
+  shadow_wait_(rest);
+  clock_ += rest;
 }
 
 void ScopeFanOut::flush(void)

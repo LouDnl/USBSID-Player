@@ -357,6 +357,13 @@ class ResidFpSidBackend final : public SidBackend
     unsigned sample_rate(void) const { return sample_rate_; }
     uint8_t chips(void) const { return chips_; }
 
+    /**
+     * @brief Worker threads that suit this computer, for set_workers()
+     *
+     * One per two processor threads, 4 at most. 0 in builds without US_SOFTSID_THREADS
+     */
+    static unsigned default_workers(void);
+
 #if US_SOFTSID_THREADS
     /* ---- worker threads ------------------------------------------------ */
 

@@ -459,6 +459,15 @@ void ResidFpSidBackend::store_scope_(uint8_t chip, int count, size_t base, const
   }
 }
 
+unsigned ResidFpSidBackend::default_workers(void)
+{
+#if US_SOFTSID_THREADS
+  return std::min(4u, std::thread::hardware_concurrency() / 2u);
+#else
+  return 0;
+#endif
+}
+
 #if US_SOFTSID_THREADS
 void ResidFpSidBackend::log_event_(uint32_t cycles, addr_t reg, data_t value, uint8_t kind)
 {

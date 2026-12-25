@@ -68,9 +68,9 @@ set(REQUIRE_AUDIO 0 CACHE STRING "Refuse to configure without software audio")
 set(FM_YMFM 0 CACHE STRING "Use ymfm instead of Nuked-OPL3-fast for FM/OPL (CLI only)")
 
 ### Render reSIDfp chips on worker threads for tunes with 3 or more SIDs (src/sid/sid_residfp.h)
-### Off: code and output as before. On: AudioSinkOptions::soft_workers picks the thread count
-### Desktop only, wasm has no std::thread without -pthread
-option(US_SOFTSID_THREADS "Render reSIDfp chips on worker threads (desktop)" OFF)
+### Same output either way, ResidFpSidBackend::default_workers() picks the thread count
+### Desktop only, off in web, embedded and Android builds whatever its value
+option(US_SOFTSID_THREADS "Render reSIDfp chips on worker threads (desktop)" ON)
 
 ### Compile the stock Commodore BASIC, KERNAL and character ROMs in
 ### With 0 tunes start on the stub KERNAL (src/mem/roms/stub_kernal.cpp), real images via usplayer_set_roms()
@@ -176,7 +176,7 @@ set(US_COMPILE_DEFS
 )
 ### usbsidcore passes these on (PUBLIC) to every target including sid_residfp.h, one class layout everywhere
 ### RESIDFP_NOISE_CURSOR switches on patches/residfp/0003-noise-cursor.patch
-if(US_SOFTSID_THREADS AND ${WEB} EQUAL 0 AND ${EMBEDDED} EQUAL 0)
+if(US_SOFTSID_THREADS AND ${WEB} EQUAL 0 AND ${EMBEDDED} EQUAL 0 AND NOT ANDROID)
   list(APPEND US_COMPILE_DEFS US_SOFTSID_THREADS=1 RESIDFP_NOISE_CURSOR=1)
   message(STATUS "reSIDfp worker threads: ON")
 endif()

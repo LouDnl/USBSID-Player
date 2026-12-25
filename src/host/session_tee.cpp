@@ -177,6 +177,7 @@ AudioSinkOptions ScopeTeeSink::default_shadow_options(void)
   AudioSinkOptions o;
   o.quality = SoftSidQuality::Fast;
   o.muted = true;
+  o.soft_workers = ResidFpSidBackend::default_workers();
   return o;
 }
 

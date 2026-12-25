@@ -1626,6 +1626,9 @@ int main(int argc, char ** argv)
     const uint8_t chips = static_cast<uint8_t>(
       is_sid ? info.sid_count : (prg_sids > 0 ? prg_sids : 1));
 
+#if US_SOFTSID_THREADS
+    soft.set_workers(ResidFpSidBackend::default_workers());
+#endif
     if (!soft.configure(chips, static_cast<double>(clock_hz), rate,
                         soft_quality, model, soft_stereo)) {
       printf("  audio    : reSIDfp would not accept %u Hz at a %u Hz clock\n",
@@ -1693,6 +1696,9 @@ int main(int argc, char ** argv)
       scope_rate = soft_out_rate;
     } else if (active_backend != nullptr) {
       /* Board, network or asid: muted reSIDfp gets the same writes, access cost and idle time added */
+#if US_SOFTSID_THREADS
+      scope_shadow.set_workers(ResidFpSidBackend::default_workers());
+#endif
       if (!scope_shadow.configure(chips, static_cast<double>(clock_hz), kShadowRate,
                                   SoftSidQuality::Fast, scope_model, false)) {
         printf("  scope    : reSIDfp would not accept %u Hz at a %u Hz clock\n", kShadowRate, clock_hz);

@@ -349,6 +349,26 @@ add_subdirectory(lib/player ${CMAKE_BINARY_DIR}/player EXCLUDE_FROM_ALL)
 target_link_libraries(myplayer PRIVATE usplayerhost)
 ```
 
+### Memory viewer and debugger
+Desktop builds of Session have the engine side of a memory viewer and debugger, `usplayer` itself has no option for it. All calls work from any thread, see `src/host/session.h` and `src/core/debugger.h`.
+```cpp
+DebugBreakpoint b;
+b.kind = DebugBreak::Write;
+b.first = 0xd418;
+session.debug_add(b);
+/* status().debug_stopped is set after a stop */
+DebugSnapshot state;
+data_t page[256];
+DebugRead block = { DebugMemory::Cpu, 0xc000, page, sizeof(page) };
+session.debug_read(&state, &block, 1);
+session.debug_run(DebugRun::Step);
+```
+- `debug_read()` copies registers of CPU, SIDs, VIC, CIAs and 1541 and blocks of memory, all of one point in time. Nothing is acknowledged or sent to a SID.
+- `debug_write()` and `debug_set_register()` change memory and CPU registers between two instructions.
+- `debug_add()` takes breakpoints on an address, on reads and writes with a condition, on a raster line, on IRQ and NMI.
+- `debug_break()` stops at once, `debug_run()` goes on, by steps too. Output is silent while stopped, SID timing stays as without a stop.
+- `disassemble()` in `src/cpu/disassembler.h` needs no session.
+
 ## Build the WebAssembly player
 Linux example.  
 Needs the Emscripten SDK (built and tested with emcc 4.0.12):

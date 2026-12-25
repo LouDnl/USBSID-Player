@@ -88,6 +88,8 @@ class Uci
     /** @brief True for a register address in $df00-$dfff */
     bool answers(addr_t addr) const { return (addr & 0xfc) == 0x1c; }
     data_t io_read(addr_t addr);
+    /** @brief Same without moving on: state as of the last access, buffers stay where they are */
+    data_t io_peek(addr_t addr) const;
     void io_write(addr_t addr, data_t value);
 
     /** @brief Run one cycle ahead of the CPU while a command holds it or owes it an interrupt, true to halt it */

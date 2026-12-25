@@ -140,6 +140,25 @@ class Mos6569 final : public ClockedDevice, public IoDevice
     /* Register state */
     data_t peek(uint8_t reg) const US_RAM_ATTR;
 
+#if US_DEBUGGER
+    /** @brief What io_read() returns, without its side effects */
+    data_t io_peek(addr_t addr) override
+    {
+      catch_up_now();
+      return peek(static_cast<uint8_t>(addr & 0x3f));
+    }
+    /** @brief bus_byte() that leaves row state alone */
+    data_t peek_bus_byte(const Mmu & mmu);
+    /**
+     * @brief Line and cycle the CPU runs in
+     *
+     * @param held  VIC has run that cycle, see Bus::held()
+     */
+    void position(bool held, uint16_t & line, uint16_t & cycle);
+    /** @brief Line that raises the raster interrupt */
+    uint16_t raster_compare(void) const { return raster_irq_; }
+#endif
+
     /** @brief Raster counter as $d011/$d012 shows it */
     uint16_t visible_raster(void) const US_RAM_ATTR;
     data_t irq_flags(void) const { return irq_flags_; }
@@ -165,6 +184,13 @@ class Mos6569 final : public ClockedDevice, public IoDevice
 
     /** @brief Last complete captured frame, kVicLineW * kVicLineH color indices, nullptr if none */
     const uint8_t * line_frame(void) const { return lines_ ? lines_->frame() : nullptr; }
+#if US_DEBUGGER
+    /** @brief Same with lines of the running frame on top, false if none */
+    bool frame_so_far(std::vector<uint8_t> & to) const
+    {
+      return lines_ && lines_->so_far(raster_, timing_->lines_per_frame, to);
+    }
+#endif
 #endif
 
   private:

@@ -92,6 +92,27 @@ class VicLines
     /** @brief Last finished frame, kVicLineW * kVicLineH color indices, nullptr before one exists */
     const uint8_t * frame(void) const { return ready_ ? frame_[cur_ ^ 1].data() : nullptr; }
 
+#if US_DEBUGGER
+    /**
+     * @brief Last finished frame with the lines drawn since on top, false before one exists
+     *
+     * @param raster  line in progress, left out
+     * @param lines   lines of a frame
+     */
+    bool so_far(uint16_t raster, uint16_t lines, std::vector<uint8_t> & to) const
+    {
+      if (!ready_) return false;
+      to = frame_[cur_ ^ 1];
+      for (uint16_t r = 0; collecting_ && r < raster; r++) {
+        const int row = static_cast<int>(r) + (r < kVicLineTop ? lines : 0) - kVicLineTop;
+        if (row >= kVicLineH) continue;
+        const size_t at = static_cast<size_t>(row) * kVicLineW;
+        std::memcpy(to.data() + at, frame_[cur_].data() + at, kVicLineW);
+      }
+      return true;
+    }
+#endif
+
     /** @brief Start a line */
     void begin_line(uint16_t raster)
     {

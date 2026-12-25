@@ -237,6 +237,13 @@ class Mos6581_8580 final : public IoDevice, public VicFrameObserver
      * Masked to 0x1ff (kRegsSize - 1) to stay a cheap AND */
     data_t peek(addr_t reg) const { return regs_[reg & (kRegsSize - 1)]; }
 
+#if US_DEBUGGER
+    /** @brief Register of a chip (counted from 0) as written, $1b and $1c as emulated for voice three */
+    data_t peek_chip(uint8_t chip, reg_t reg) const;
+    /** @brief What io_read() returns without asking a real or synthesized SID */
+    data_t io_peek(addr_t addr) override;
+#endif
+
     /**
      * @brief Hold one voice silent or release it
      *

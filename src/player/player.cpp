@@ -264,6 +264,9 @@ bool Player::chain_prg(const data_t * bytes, size_t len)
 bool Player::init_prg(void)
 {
   if (!loaded_ || !is_prg_ || !prg_.valid) return false;
+#if US_DEBUGGER
+  frame_open_ = false;
+#endif
   if (!machine_.mmu().roms.complete()) return init_prg_without_roms();
 
 #if US_TURBO
@@ -326,18 +329,40 @@ bool Player::init_prg(void)
     keys.type(line);
   }
 
+#if US_DEBUGGER
+  /* Program can be at a breakpoint before start-up is over */
+  bool stopped = false;
+#endif
   /* Feed the keys through the CIA1 matrix for the KERNAL scan, frame limit stops a stuck boot */
   for (unsigned frame = 0; frame < 300; frame++) {
     keys.tick_frame();
+#if US_DEBUGGER
+    if (machine_.debugger().armed()) {
+      stopped = !run_to_frame_end();
+      if (stopped) break;
+      if (!keys.busy() && frame > 8) break;
+      continue;
+    }
+#endif
     const uint64_t target = machine_.vic().frames() + 1;
     while (machine_.vic().frames() < target) machine_.tick();
     if (!keys.busy() && frame > 8) break;
   }
   for (unsigned frame = 0; frame < 10; frame++) {
+#if US_DEBUGGER
+    if (stopped) break;
+    if (machine_.debugger().armed()) {
+      stopped = !run_to_frame_end();
+      continue;
+    }
+#endif
     const uint64_t target = machine_.vic().frames() + 1;
     while (machine_.vic().frames() < target) machine_.tick();
   }
 
+#if US_DEBUGGER
+  if (!stopped)
+#endif
   machine_.sid().resync();
 
   frames_ = 0;
@@ -349,6 +374,9 @@ bool Player::init_prg(void)
 bool Player::init_tune(uint16_t song)
 {
   if (!loaded_ || is_prg_ || !tune_.valid) return false;
+#if US_DEBUGGER
+  frame_open_ = false;
+#endif
 
   if (song != 0) {
     song_ = (song < 1 || song > tune_.songs) ? tune_.start_song : song;
@@ -477,6 +505,30 @@ void Player::run_frame(void)
   machine_.run(machine_.vic().cycles_to_frame_end());
   ++frames_;
 }
+
+#if US_DEBUGGER
+bool Player::debug_frame(void)
+{
+  if (!playing_ || paused_) return true;
+  if (!frame_open_) machine_.keyboard().tick_frame();
+  if (!run_to_frame_end()) return false;
+  ++frames_;
+  return true;
+}
+
+/** @brief Run the cycles left in the frame, false when the debugger stopped before that */
+bool Player::run_to_frame_end(void)
+{
+  if (!frame_open_) {
+    /* VIC is a cycle ahead in one that is stopped in */
+    frame_end_ = machine_.bus().catch_up_target() + machine_.vic().cycles_to_frame_end();
+    frame_open_ = true;
+  }
+  if (!machine_.run_until(frame_end_)) return false;
+  frame_open_ = false;
+  return true;
+}
+#endif
 
 void Player::run_frames(uint32_t frames)
 {

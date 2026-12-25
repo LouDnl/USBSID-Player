@@ -134,6 +134,15 @@ data_t Drive1541::read(addr_t addr)
   return ram_[addr & 0x7ff];
 }
 
+data_t Drive1541::peek(addr_t addr) const
+{
+  if (addr & 0x8000) return rom_[addr & 0x3fff];
+  if ((addr & 0x1800) == 0x1800) {
+    return ((addr & 0x0400) ? via2_ : via1_).peek(static_cast<uint8_t>(addr));
+  }
+  return ram_[addr & 0x7ff];
+}
+
 void Drive1541::write(addr_t addr, data_t value)
 {
   if (addr & 0x8000) return;

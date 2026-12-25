@@ -42,6 +42,7 @@
 #include "reu.h"
 #include "turbo.h"
 #include "cart/uci.h"
+#include "debugger.h"
 #include "types.h"
 
 namespace usbsid {
@@ -118,6 +119,23 @@ class Machine final : public CiaPortObserver
     bool uci_hidden(void) const;
 #endif
 
+#if US_DEBUGGER
+    /** @brief Breakpoints and steps, without any run_until() is run() */
+    Debugger & debugger(void) { return debugger_; }
+    /** @brief Run up to a cycle, false once the debugger halts the machine ahead of an instruction */
+    bool run_until(cycle_t end);
+    /**
+     * @brief Run to the end of the instruction the CPU is in, memory and registers can change there
+     *
+     * @return false when the debugger stopped there
+     */
+    bool finish_instruction(void);
+    /** @brief Write as the CPU would. Call it between two instructions */
+    void debug_write(addr_t addr, data_t value);
+    /** @brief Same for the I/O block, banked in or not */
+    void debug_write_io(addr_t addr, data_t value);
+#endif
+
     /* CIA2 port A carries the VIC bank in its two low bits, inverted */
     void cia_port_changed(uint8_t port, data_t value) override;
 
@@ -153,6 +171,9 @@ class Machine final : public CiaPortObserver
 #endif
 #if US_UCI
     std::unique_ptr<Uci> uci_;
+#endif
+#if US_DEBUGGER
+    Debugger debugger_{*this};
 #endif
 };
 

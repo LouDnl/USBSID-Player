@@ -209,6 +209,41 @@ data_t Mmu::read(addr_t addr)
   }
 }
 
+#if US_DEBUGGER
+data_t Mmu::peek(addr_t addr)
+{
+  if (addr <= kAddrMemoryLayout) return (addr == kAddrDataDirection) ? port_dir_ : port_read();
+  const Bank bank = pla_.bank_for_page(static_cast<uint8_t>(addr >> 12));
+  if (bank == Bank::Ram) return ram_.read(addr);
+  return (bank == Bank::Io) ? peek_io(addr) : read_rom(bank, addr);
+}
+
+data_t Mmu::peek_io(addr_t addr)
+{
+  const auto floating = [&]() { return (vic_ != nullptr) ? vic_->peek_bus_byte(*this) : ram_.read(addr); };
+  switch (addr & 0x0f00) {
+    case 0x0000: case 0x0100: case 0x0200: case 0x0300:
+      if (turbo_ != nullptr && turbo_->answers(addr)) return turbo_->io_read(addr);
+      return (vic_ != nullptr) ? vic_->io_peek(addr) : ram_.read(addr);
+    case 0x0400: case 0x0500: case 0x0600: case 0x0700:
+      return (sid_ != nullptr) ? sid_->io_peek(addr) : ram_.read(addr);
+    case 0x0800: case 0x0900: case 0x0a00: case 0x0b00:
+      return static_cast<data_t>(ram_.read_color(addr) | (vic_ != nullptr ? floating() & 0xf0 : 0));
+    case 0x0c00:
+      return (cia1_ != nullptr) ? cia1_->io_peek(addr) : ram_.read(addr);
+    case 0x0d00:
+      return (cia2_ != nullptr) ? cia2_->io_peek(addr) : ram_.read(addr);
+    case 0x0e00:
+      return (io1_ != nullptr) ? io1_->io_peek(addr) : floating();
+    default:
+      if (io2_ != nullptr && io2_->answers(addr)) return io2_->io_peek(addr);
+      if (reu_ != nullptr && reu_->answers(addr)) return reu_->io_peek(addr);
+      if (uci_ != nullptr && uci_->answers(addr)) return uci_->io_peek(addr);
+      return floating();
+  }
+}
+#endif
+
 void Mmu::write(addr_t addr, data_t value)
 {
   if (US_UNLIKELY(addr <= kAddrMemoryLayout)) {

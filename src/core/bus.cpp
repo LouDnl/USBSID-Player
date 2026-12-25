@@ -30,6 +30,7 @@
 #include "mos6510.h"
 #include "mos6526.h"
 #include "mos6569.h"
+#include "debugger.h"
 
 namespace usbsid {
 
@@ -63,6 +64,9 @@ void Bus::reset(void)
   irq_lines_ = 0;
   nmi_lines_ = 0;
   nmi_edge_  = false;
+#if US_DEBUGGER
+  held_ = in_cycle_ = false;
+#endif
   set_ba(true);
 
   /* Reset in tick order */
@@ -96,30 +100,35 @@ void Bus::cia_rescheduled(const Mos6526 * who)
 Profile profile;
 #endif
 
+/** @brief VIC and CIA part of a cycle */
+US_ALWAYS_INLINE void Bus::wake_chips(void)
+{
+  if (US_UNLIKELY(--vic_wake_ == 0)) {
+    US_PROF(woke_vic);
+    fast_vic_->catch_up(cycles_ + 1);
+    vic_wake_ = fast_vic_->cycles_to_event();
+  }
+
+  /* CIAs are only looked at when an event is due, reads catch them up */
+  if (US_UNLIKELY(--cia1_wake_ == 0)) {
+    US_PROF(woke_cia1);
+    fast_cia1_->catch_up(cycles_ + 1);
+    cia1_wake_ = fast_cia1_->cycles_to_event();
+  }
+  if (US_UNLIKELY(--cia2_wake_ == 0)) {
+    US_PROF(woke_cia2);
+    fast_cia2_->catch_up(cycles_ + 1);
+    cia2_wake_ = fast_cia2_->cycles_to_event();
+  }
+}
+
 void Bus::tick(void)
 {
   in_cycle_ = true;
   US_PROF(ticks);
 
   if (US_LIKELY(fast_cpu_ != nullptr)) {
-    if (US_UNLIKELY(--vic_wake_ == 0)) {
-      US_PROF(woke_vic);
-      fast_vic_->catch_up(cycles_ + 1);
-      vic_wake_ = fast_vic_->cycles_to_event();
-    }
-
-    /* CIAs are only looked at when an event is due, reads catch them up */
-    if (US_UNLIKELY(--cia1_wake_ == 0)) {
-      US_PROF(woke_cia1);
-      fast_cia1_->catch_up(cycles_ + 1);
-      cia1_wake_ = fast_cia1_->cycles_to_event();
-    }
-    if (US_UNLIKELY(--cia2_wake_ == 0)) {
-      US_PROF(woke_cia2);
-      fast_cia2_->catch_up(cycles_ + 1);
-      cia2_wake_ = fast_cia2_->cycles_to_event();
-    }
-
+    wake_chips();
     fast_cpu_->tick();
     if (US_UNLIKELY(extra_ != nullptr)) extra_->tick();
     ++cycles_;
@@ -143,5 +152,37 @@ void Bus::run(cycle_t n)
     tick();
   }
 }
+
+#if US_DEBUGGER
+bool Bus::run_debug(Debugger & debugger, cycle_t end)
+{
+  debugger.begin();
+  debugger_ = &debugger;
+  update_watch();
+  bool on = true;
+  while (cycles_ < end) {
+    if (!held_) {
+      in_cycle_ = true;
+      wake_chips();
+    }
+    held_ = false;
+    if (US_UNLIKELY(fast_cpu_->jammed())) debugger.jammed(*fast_cpu_);
+    else fast_cpu_->tick();
+    if (US_UNLIKELY(debugger.halted())) {
+      held_ = true;
+      on = false;
+      break;
+    }
+    if (extra_ != nullptr) extra_->tick();
+    ++cycles_;
+    in_cycle_ = false;
+    if (!debugger.armed()) break;
+  }
+  debugger_ = nullptr;
+  update_watch();
+  if (on && cycles_ < end) run(end - cycles_);
+  return on;
+}
+#endif
 
 } /* namespace usbsid */

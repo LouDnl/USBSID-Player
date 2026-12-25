@@ -151,6 +151,9 @@ void Machine::power_on(void)
 #if US_UCI
   if (uci_) uci_->power_on();
 #endif
+#if US_DEBUGGER
+  debugger_.restart();
+#endif
 }
 
 void Machine::reset(void)
@@ -177,6 +180,40 @@ void Machine::run(cycle_t cycles)
 {
   bus_.run(cycles);
 }
+
+#if US_DEBUGGER
+bool Machine::run_until(cycle_t end)
+{
+  if (US_UNLIKELY(debugger_.armed() || bus_.held())) return bus_.run_debug(debugger_, end);
+  if (bus_.cycles() < end) bus_.run(end - bus_.cycles());
+  return true;
+}
+
+bool Machine::finish_instruction(void)
+{
+  while (!cpu_.instruction_done() && !debugger_.halted()) {
+    debugger_.settle();
+    bus_.run_debug(debugger_, bus_.cycles() + 1);
+  }
+  return !debugger_.stopped();
+}
+
+void Machine::debug_write(addr_t addr, data_t value)
+{
+  if (mmu_.is_io(addr)) {
+    debug_write_io(addr, value);
+    return;
+  }
+  mmu_.write(addr, value);
+  if (reu_ && reu_->turbo_write(addr)) cpu_.restart_cycle();
+}
+
+void Machine::debug_write_io(addr_t addr, data_t value)
+{
+  cpu_.restart_cycle();
+  mmu_.poke_io(addr, value);
+}
+#endif
 
 void Machine::step_instruction(void)
 {

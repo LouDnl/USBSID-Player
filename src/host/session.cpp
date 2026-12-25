@@ -402,6 +402,10 @@ void Session::stop(void)
   player_.stop();
   detach_drive();
   paused_ = false;
+#if US_DEBUGGER
+  debug_quiet_ = false;
+  machine_->debugger().restart();
+#endif
   seek_to_ = 0;
   update_status();
 }
@@ -414,6 +418,9 @@ void Session::pause(bool paused)
     paused_ = paused;
     /* Held engine pauses a program, Player::pause() types RUN/STOP and breaks it */
     if (!player_.is_prg()) player_.pause(paused);
+#if US_DEBUGGER
+    if (debug_quiet_) return; /* Output is held already */
+#endif
     sink_->paused(paused);
     if (paused) {
       sink_->silence(*machine_);
@@ -584,6 +591,221 @@ SessionStatus Session::status(void) const
   return s;
 }
 
+#if US_DEBUGGER
+/* ---- memory viewer and debugger ----------------------------------------- */
+
+void Session::debug_read(DebugSnapshot * snapshot, DebugRead * blocks, size_t count) const
+{
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
+#if US_SESSION_DISK && defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  Drive1541 * const drive = drive1541_.get();
+#endif
+  if (snapshot != nullptr) {
+    *snapshot = DebugSnapshot();
+    snapshot->stopped = machine_->debugger().stopped();
+    snapshot->stop = machine_->debugger().stop();
+    debug_inspect(*machine_, *snapshot);
+#if US_SESSION_DISK && defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    if (drive != nullptr) {
+      snapshot->drive = true;
+      snapshot->drive_cpu = drive->cpu().inspect();
+      snapshot->drive_half_track = static_cast<uint8_t>(drive->half_track());
+      snapshot->drive_motor = drive->motor();
+      snapshot->drive_led = drive->led();
+    }
+#endif
+  }
+  for (size_t i = 0; i < count; i++) {
+    DebugRead & b = blocks[i];
+    b.got = 0;
+    if (b.to == nullptr) continue;
+    if (b.memory != DebugMemory::Drive) {
+      b.got = debug_copy(*machine_, b.memory, b.address, b.to, b.len);
+      continue;
+    }
+#if US_SESSION_DISK && defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    if (drive == nullptr) continue;
+    for (; b.got < b.len && b.address + b.got < 0x10000; b.got++) {
+      b.to[b.got] = drive->peek(static_cast<addr_t>(b.address + b.got));
+    }
+#endif
+  }
+}
+
+size_t Session::debug_read(DebugMemory memory, uint32_t address, data_t * to, size_t len) const
+{
+  DebugRead block;
+  block.memory = memory;
+  block.address = address;
+  block.to = to;
+  block.len = len;
+  debug_read(nullptr, &block, 1);
+  return block.got;
+}
+
+bool Session::debug_write(DebugMemory memory, uint32_t address, const data_t * bytes, size_t len)
+{
+  uint32_t first = 0, end = 0x10000;
+  switch (memory) {
+    case DebugMemory::Cpu:
+    case DebugMemory::Ram:   break;
+    case DebugMemory::Io:    first = 0xd000; end = 0xe000; break;
+    case DebugMemory::Reu:   end = 0x1000000; break;
+    case DebugMemory::Drive: end = 0x8000; break;
+    default: return false;
+  }
+  if (bytes == nullptr || address < first || address >= end) return false;
+  std::vector<data_t> copy(bytes, bytes + std::min<size_t>(len, end - address));
+  run_or_queue([this, memory, address, copy = std::move(copy)](void) { debug_store(memory, address, copy); });
+  return true;
+}
+
+/** @brief Write between two instructions (lock held) */
+void Session::debug_store(DebugMemory memory, uint32_t address, const std::vector<data_t> & bytes)
+{
+  if (debug_ready()) machine_->finish_instruction();
+  else if (memory == DebugMemory::Cpu || memory == DebugMemory::Io) return;
+  for (size_t i = 0; i < bytes.size(); i++) {
+    const uint32_t at = address + static_cast<uint32_t>(i);
+    const addr_t addr = static_cast<addr_t>(at);
+    switch (memory) {
+      case DebugMemory::Cpu: machine_->debug_write(addr, bytes[i]); break;
+      case DebugMemory::Io:  machine_->debug_write_io(addr, bytes[i]); break;
+      case DebugMemory::Ram: machine_->ram().dma_write(addr, bytes[i]); break;
+      case DebugMemory::Reu:
+        if (machine_->reu() != nullptr && at < machine_->reu()->size_kb() << 10) machine_->reu()->ram()[at] = bytes[i];
+        break;
+      case DebugMemory::Drive:
+#if US_SESSION_DISK && defined(US_C64_DISPLAY) && US_C64_DISPLAY
+        if (drive1541_) drive1541_->write(addr, bytes[i]);
+#endif
+        break;
+      default: break;
+    }
+  }
+}
+
+void Session::debug_set_register(DebugRegister reg, uint16_t value)
+{
+  run_or_queue([this, reg, value](void) {
+    if (!debug_ready()) return;
+    machine_->finish_instruction();
+    Mos6510 & cpu = machine_->cpu();
+    const data_t byte = static_cast<data_t>(value);
+    switch (reg) {
+      case DebugRegister::Pc: cpu.jump(value); break;
+      case DebugRegister::A:  cpu.a(byte); break;
+      case DebugRegister::X:  cpu.x(byte); break;
+      case DebugRegister::Y:  cpu.y(byte); break;
+      case DebugRegister::Sp: cpu.sp(byte); break;
+      case DebugRegister::P:  cpu.p(byte); break;
+    }
+  });
+}
+
+void Session::debug_break(void)
+{
+  run_or_queue([this](void) {
+    if (!debug_ready() || machine_->debugger().stopped()) return;
+    leave_pause();
+    machine_->debugger().break_now();
+  });
+}
+
+void Session::debug_run(DebugRun how, uint16_t where)
+{
+  run_or_queue([this, how, where](void) {
+    if (!debug_ready()) return;
+    Debugger & debugger = machine_->debugger();
+    leave_pause();
+    if (how != DebugRun::Continue && !debugger.stopped() && !machine_->finish_instruction()) return;
+    debugger.go(how, where);
+    debug_frames_ = 0;
+    if (how == DebugRun::Continue) resume_output();
+  });
+}
+
+uint32_t Session::debug_add(const DebugBreakpoint & point)
+{
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
+  return machine_->debugger().add(point);
+}
+
+bool Session::debug_change(uint32_t id, const DebugBreakpoint & point)
+{
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
+  return machine_->debugger().change(id, point);
+}
+
+bool Session::debug_enable(uint32_t id, bool on)
+{
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
+  return machine_->debugger().enable(id, on);
+}
+
+bool Session::debug_remove(uint32_t id)
+{
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
+  return machine_->debugger().remove(id);
+}
+
+void Session::debug_clear(void)
+{
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
+  machine_->debugger().clear();
+}
+
+std::vector<DebugBreakpointState> Session::debug_breakpoints(void) const
+{
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
+  return machine_->debugger().breakpoints();
+}
+
+/** @brief Debugger stopped the machine: silence output, show what is drawn (lock held) */
+void Session::enter_stop(void)
+{
+  debug_stops_ = machine_->debugger().stop().count;
+  if (!debug_quiet_) {
+    shown_frames(); /* Freeze the shown time */
+    debug_quiet_ = true;
+    sink_->paused(true);
+  }
+  machine_->sid().backend().flush();
+  sink_->silence(*machine_);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (!picture_on_) return;
+  const std::lock_guard<std::mutex> lk(picture_lock_);
+  if (machine_->vic().frame_so_far(picture_)) ++picture_count_;
+#endif
+}
+
+/** @brief Hand a paused session over to the debugger, output stays silent (lock held) */
+void Session::leave_pause(void)
+{
+  if (!paused_) return;
+  paused_ = false;
+  if (!player_.is_prg()) player_.pause(false);
+  debug_quiet_ = true;
+  debug_frames_ = 0;
+}
+
+/** @brief Sound, pacing and shown time go on after a stop (lock held) */
+void Session::resume_output(void)
+{
+  if (!debug_quiet_) return;
+  sink_->paused(false);
+  /* A seek in progress restores at its end */
+  if (seek_to_ == 0) sink_->restore(*machine_);
+  input_.drop_taps();
+  pacer_.rebase(frame_);
+  anchor_shown(shown_last_);
+  debug_quiet_ = false;
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  tap_break_ = true;
+#endif
+}
+#endif
+
 /* ---- engine ------------------------------------------------------------- */
 
 void Session::engine(void)
@@ -603,12 +825,21 @@ void Session::engine(void)
     }
     if (stopping_) break;
 
-    if (paused_ || ended_ || failed_ || !player_.playing()) {
+#if US_DEBUGGER
+    if (machine_->debugger().stopped() && machine_->debugger().stop().count != debug_stops_) enter_stop();
+    const bool halted = machine_->debugger().stopped();
+#else
+    constexpr bool halted = false;
+#endif
+    if (paused_ || ended_ || failed_ || halted || !player_.playing()) {
       update_status();
       wake_.wait_for(lk, kIdleWait);
       continue;
     }
 
+#if US_DEBUGGER
+    if (!player_.frame_open())
+#endif
     apply_input();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
     if (tap != tap_) {
@@ -619,7 +850,13 @@ void Session::engine(void)
     update_capture();
 #endif
     sink_->frame_begin();
+#if US_DEBUGGER
+    if (!player_.debug_frame()) continue;
+    const bool quiet = debug_quiet_;
+#else
     player_.run_frame();
+    constexpr bool quiet = false;
+#endif
     ++frame_;
 #if US_SESSION_DISK
     if (vdrive_) vdrive_->refresh();
@@ -629,7 +866,7 @@ void Session::engine(void)
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
     /* A seek shows its last frame only */
     if (picture_on_ && (!seeking || frame_ >= seek_to_)) publish_picture();
-    if (tap && !seeking) {
+    if (tap && !seeking && !quiet) {
       const VideoModel model = machine_->video_model();
       tap->frame({ machine_->vic().line_frame(), machine_->vic().timing().clock_hz,
                    vic_cycles_per_frame(model), model, tap_break_ });
@@ -638,6 +875,11 @@ void Session::engine(void)
 #endif
     if (seeking) {
       if (frame_ >= seek_to_) finish_seek();
+#if US_DEBUGGER
+    } else if (quiet) {
+      sink_->silence(*machine_);
+      if (++debug_frames_ >= 2) resume_output();
+#endif
     } else {
       const uint32_t length = song_length_ms();
       const double rate = pacer_.frame_rate();
@@ -662,7 +904,7 @@ void Session::engine(void)
 
     lk.unlock();
     bool ok = true;
-    if (!seeking) {
+    if (!seeking && !quiet) {
       ok = sink_->frame_done(stopping_);
       if (ok && sink_->wall_clock() && !stopping_) pacer_.wait_for_frame(frame_);
     }
@@ -709,6 +951,9 @@ bool Session::begin(void)
   ended_ = failed_ = false;
   error_[0] = 0;
   paused_ = false;
+#if US_DEBUGGER
+  debug_quiet_ = false;
+#endif
   seek_to_ = 0;
   frame_ = song_frame0_ = 0;
   anchor_shown(0);
@@ -980,7 +1225,13 @@ void Session::after_song_start(void)
     seek_to_ = 0;
     machine_->set_sid_backend(sink_->backend());
   }
-  if (paused_) {
+#if US_DEBUGGER
+  const bool held = paused_ || debug_quiet_;
+  debug_quiet_ = false;
+#else
+  const bool held = paused_;
+#endif
+  if (held) {
     paused_ = false;
     sink_->paused(false);
     sink_->restore(*machine_);
@@ -1023,6 +1274,9 @@ void Session::finish_seek(void)
 {
   seek_to_ = 0;
   machine_->set_sid_backend(sink_->backend());
+#if US_DEBUGGER
+  if (!debug_quiet_)
+#endif
   sink_->restore(*machine_);
   pacer_.rebase(frame_);
   anchor_shown(frame_ - song_frame0_);
@@ -1064,6 +1318,9 @@ uint64_t Session::shown_frames(void) const
   if (!sink_ || !sink_->lags_audio() || rate <= 0.0) return emu;
   if (ended_ || seek_to_ != 0) { shown_last_ = emu; return emu; }
   if (paused_) return shown_last_;
+#if US_DEBUGGER
+  if (debug_quiet_) return shown_last_;
+#endif
   const double secs = std::chrono::duration<double>(
     std::chrono::steady_clock::now() - shown_t0_).count();
   uint64_t v = shown_base_ + static_cast<uint64_t>(secs * rate);
@@ -1123,6 +1380,10 @@ void Session::update_status(void)
   s.file_calls = vdrive_ ? vdrive_->calls() : 0;
   s.disk_files = disk_ ? static_cast<uint16_t>(disk_->files().size()) : 0;
   snprintf(s.disk_name, sizeof(s.disk_name), "%s", disk_ ? disk_->name() : "");
+#endif
+#if US_DEBUGGER
+  s.debug_stopped = machine_->debugger().stopped();
+  s.debug_stops = machine_->debugger().stop().count;
 #endif
   snprintf(s.sink, sizeof(s.sink), "%s", sink_ ? sink_->name() : "");
   snprintf(s.error, sizeof(s.error), "%s", error_);

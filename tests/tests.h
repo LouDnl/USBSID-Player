@@ -48,6 +48,7 @@ int us_test_session(void);
 int us_test_reu(void);
 int us_test_turbo(void);
 int us_test_uci(void);
+int us_test_debugger(void);
 int us_test_netdevice(void);
 int us_test_asid(void);
 int us_test_onboard(void);

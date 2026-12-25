@@ -130,6 +130,12 @@ class Player
 
     /** @brief Run one frame of cycles */
     void run_frame(void);
+#if US_DEBUGGER
+    /** @brief run_frame() that a debugger can stop: false until a call that ends the frame */
+    bool debug_frame(void);
+    /** @brief True after a stop inside a frame */
+    bool frame_open(void) const { return frame_open_; }
+#endif
     /** @brief Run n frames */
     void run_frames(uint32_t frames);
 
@@ -151,6 +157,9 @@ class Player
     bool init_prg_without_roms(void);
     void apply_boot_image(void);
     void setup_for_driver(bool is_pal);
+#if US_DEBUGGER
+    bool run_to_frame_end(void);
+#endif
     /** @brief Set the BASIC end of program pointers */
     void set_basic_pointers(addr_t end_addr);
 
@@ -168,6 +177,10 @@ class Player
     bool playing_ = false;
     bool paused_ = false;
     uint32_t frames_ = 0;
+#if US_DEBUGGER
+    bool frame_open_ = false;
+    cycle_t frame_end_ = 0;
+#endif
 };
 
 } /* namespace usbsid */

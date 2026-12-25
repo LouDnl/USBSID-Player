@@ -168,21 +168,28 @@ void Uci::lines(void)
   bus_.attach_uci(watch ? this : nullptr);
 }
 
+data_t Uci::io_peek(addr_t addr) const
+{
+  switch (addr & 3) {
+    case 0:  return state_byte();
+    case 1:  return static_cast<data_t>((replied() && irq_on_) ? kIdentification & 0x7f : kIdentification);
+    case 2:  return has_data() ? data_[data_at_] : 0;
+    default: return has_status() ? status_[status_at_] : 0;
+  }
+}
+
 data_t Uci::io_read(addr_t addr)
 {
   settle();
-  data_t value = 0;
+  const data_t value = io_peek(addr);
   switch (addr & 3) {
     case 0:
-      return state_byte();
     case 1:
-      return static_cast<data_t>((replied() && irq_on_) ? kIdentification & 0x7f : kIdentification);
+      return value;
     case 2:
-      if (has_data()) value = data_[data_at_];
       if (data_at_ < kBufferSize - 1) data_at_++;
       break;
     default:
-      if (has_status()) value = status_[status_at_];
       if (status_at_ < kStatusSize - 1) status_at_++;
       break;
   }

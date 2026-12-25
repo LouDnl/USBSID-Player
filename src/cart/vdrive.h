@@ -60,6 +60,13 @@ class VirtualDrive : public IoDevice
                  const char * disk_name, const char * disk_id);
 
     data_t io_read(addr_t addr) override;
+#if US_DEBUGGER
+    data_t io_peek(addr_t addr) override
+    {
+      if ((addr & 0xff) >= 0x80) return io_read(addr);
+      return (lower_ != nullptr) ? lower_->io_peek(addr) : 0xff;
+    }
+#endif
     void io_write(addr_t addr, data_t value) override;
 
     /* After the KERNAL boot (it sets $031a-$0333), points the file vectors at the stub */

@@ -41,6 +41,10 @@ class IoDevice
 
     virtual data_t io_read(addr_t addr) = 0;
     virtual void io_write(addr_t addr, data_t value) = 0;
+#if US_DEBUGGER
+    /** @brief What io_read() returns, without its side effects */
+    virtual data_t io_peek(addr_t addr) { (void)addr; return 0xff; }
+#endif
 };
 
 } /* namespace usbsid */

@@ -373,6 +373,10 @@ struct SessionStatus {
   char disk_name[24] = { 0 };  /* PETSCII */
   char sink[16] = { 0 };
   char error[96] = { 0 };
+#if US_DEBUGGER
+  bool debug_stopped = false;  /* Machine stands still, see debug_run() */
+  uint32_t debug_stops = 0;    /* Number of stops, see DebugSnapshot::stop */
+#endif
 };
 
 /**
@@ -598,6 +602,71 @@ class Session
     void set_tap(std::shared_ptr<SessionTap> tap);
 #endif
 
+#if US_DEBUGGER
+    /* ---- memory viewer and debugger ---- */
+    /*
+     * All of it from any thread. A stop holds the machine between two instructions, in the middle
+     * of a frame: status().debug_stopped is set, output is silenced as by pause() and all commands
+     * go on working. Stop, load, play and a song change end it, pause(false) does not.
+     * An output that runs the tune on its own (onboard player) pauses only, steps do not move it
+     */
+
+    /**
+     * @brief Copy state and blocks of memory, all of the same point in time
+     *
+     * Without a side effect on the machine. While playing that point is between two frames, after
+     * stop() and song end the last state stays. Waits for a frame in progress
+     *
+     * @param snapshot  nullptr for none
+     * @param blocks    memory to copy, got is filled in
+     * @param count     number of them
+     */
+    void debug_read(DebugSnapshot * snapshot, DebugRead * blocks = nullptr, size_t count = 0) const;
+    /** @brief One block alone, returns bytes copied */
+    size_t debug_read(DebugMemory memory, uint32_t address, data_t * to, size_t len) const;
+
+    /**
+     * @brief Write memory, on the engine thread between two instructions
+     *
+     * Cpu writes as a program would, registers and RAM below ROM included, and a SID register goes
+     * to the output. Io does that for $d000-$dfff whatever is banked in. Both need a file that plays.
+     * Drive writes below $8000 as its CPU would
+     *
+     * @return false for a ROM or an address outside
+     */
+    bool debug_write(DebugMemory memory, uint32_t address, const data_t * bytes, size_t len);
+    /** @brief Set a CPU register between two instructions of a file that plays, Pc also ends a JAM */
+    void debug_set_register(DebugRegister reg, uint16_t value);
+
+    /** @brief Stop at the following instruction, does nothing while stopped. Ends pause() */
+    void debug_break(void);
+    /**
+     * @brief Go on after a stop, ends pause()
+     *
+     * A run that reaches its second frame gets sound and frame pacing back, shorter ones stay silent
+     *
+     * @param how    all but Continue also work while playing, a stop follows
+     * @param where  address or raster line, a line the VIC does not have is never reached
+     */
+    void debug_run(DebugRun how = DebugRun::Continue, uint16_t where = 0);
+
+    /**
+     * @brief Add a breakpoint, kept across load() and play()
+     *
+     * They count from init of a tune and from RUN of a program on, not during a boot
+     *
+     * @return its id, 0 for a raster line no VIC has
+     */
+    uint32_t debug_add(const DebugBreakpoint & point);
+    /** @brief Replace one, hits start over. This and the following: false for an unknown id */
+    bool debug_change(uint32_t id, const DebugBreakpoint & point);
+    bool debug_enable(uint32_t id, bool on);
+    bool debug_remove(uint32_t id);
+    void debug_clear(void);
+    /** @brief All of them with their hits */
+    std::vector<DebugBreakpointState> debug_breakpoints(void) const;
+#endif
+
     /**
      * @brief Run a function at the start of the engine thread (priority etc), set before play()
      */
@@ -643,6 +712,13 @@ class Session
     void publish_picture(void);
     void blank_picture(void);
 #endif
+#if US_DEBUGGER
+    bool debug_ready(void) const { return player_.playing() && !ended_ && !failed_; }
+    void debug_store(DebugMemory memory, uint32_t address, const std::vector<data_t> & bytes);
+    void enter_stop(void);
+    void leave_pause(void);
+    void resume_output(void);
+#endif
 
     std::unique_ptr<Machine> machine_;
     Player player_;
@@ -687,6 +763,11 @@ class Session
     uint16_t chip_mute_ = 0;
     uint8_t voice_mute_[kMaxSids] = { 0 };
     char error_[96] = { 0 };
+#if US_DEBUGGER
+    bool debug_quiet_ = false;   /* output silenced by a stop */
+    uint32_t debug_frames_ = 0;  /* frames run like that */
+    uint32_t debug_stops_ = 0;   /* stops seen */
+#endif
 
     InputState input_;
     std::string typing_;         /* text waiting for room in the keyboard queue */

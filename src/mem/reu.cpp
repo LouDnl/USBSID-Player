@@ -32,6 +32,7 @@
 #include <new>
 
 #include "core/bus.h"
+#include "core/debugger.h"
 #include "mmu.h"
 #include "mos6510.h"
 #include "mos6569.h"
@@ -149,13 +150,18 @@ void Reu::reset(void)
 
 data_t Reu::io_read(addr_t addr)
 {
+  const data_t value = io_peek(addr);
+  if ((addr & 0x1f) == kRegStatus) {
+    status_ &= static_cast<data_t>(~(kStatusIrq | kStatusEnd | kStatusFault));
+    bus_.set_irq(IrqSource::Reu, false);
+  }
+  return value;
+}
+
+data_t Reu::io_peek(addr_t addr) const
+{
   switch (addr & 0x1f) {
-    case kRegStatus: {
-      const data_t value = status_;
-      status_ &= static_cast<data_t>(~(kStatusIrq | kStatusEnd | kStatusFault));
-      bus_.set_irq(IrqSource::Reu, false);
-      return value;
-    }
+    case kRegStatus:  return status_;
     case kRegCommand: return command_;
     case kRegC64Lo:   return static_cast<data_t>(now_.c64);
     case kRegC64Hi:   return static_cast<data_t>(now_.c64 >> 8);
@@ -341,13 +347,30 @@ bool Reu::turbo_write(addr_t addr)
 }
 #endif
 
+data_t Reu::c64_read(void)
+{
+  const data_t value = mmu_.rec_read(now_.c64);
+#if US_DEBUGGER
+  if (US_UNLIKELY(bus_.debugger() != nullptr)) bus_.debugger()->dma(now_.c64, value, false);
+#endif
+  return value;
+}
+
+void Reu::c64_write(data_t value)
+{
+#if US_DEBUGGER
+  if (US_UNLIKELY(bus_.debugger() != nullptr)) bus_.debugger()->dma(now_.c64, value, true);
+#endif
+  mmu_.rec_write(now_.c64, value);
+}
+
 /** @brief One cycle on the C64 bus */
 void Reu::transfer(void)
 {
   switch (mode_) {
     case Mode::ToReu:
       phase_ = Phase::Read;
-      latch_ = mmu_.rec_read(now_.c64);
+      latch_ = c64_read();
       store(now_.reu, latch_);
       advance();
       break;
@@ -355,7 +378,7 @@ void Reu::transfer(void)
     case Mode::FromReu:
       phase_ = Phase::Write;
       latch_ = load(now_.reu);
-      mmu_.rec_write(now_.c64, latch_);
+      c64_write(latch_);
       advance();
       /* Byte after the last one is fetched too */
       if (left_ == 0) latch_ = load(now_.reu);
@@ -364,14 +387,14 @@ void Reu::transfer(void)
     case Mode::Swap: {
       if (!second_half_) {
         phase_ = Phase::Read;
-        from_c64_ = mmu_.rec_read(now_.c64);
+        from_c64_ = c64_read();
         second_half_ = true;
         return;
       }
       phase_ = Phase::Write;
       const data_t value = load(now_.reu);
       store(now_.reu, from_c64_);
-      mmu_.rec_write(now_.c64, value);
+      c64_write(value);
       second_half_ = false;
       advance();
       break;
@@ -379,7 +402,7 @@ void Reu::transfer(void)
 
     case Mode::Verify: {
       phase_ = Phase::Read;
-      const bool same = mmu_.rec_read(now_.c64) == load(now_.reu);
+      const bool same = c64_read() == load(now_.reu);
       if (failed_) {
         /* Cycle after a difference looks at the following byte, which can still end the block */
         finish(static_cast<data_t>(kStatusFault | ((left_ == 1 && same) ? kStatusEnd : 0)));

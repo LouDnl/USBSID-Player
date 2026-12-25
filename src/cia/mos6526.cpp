@@ -579,6 +579,16 @@ data_t Mos6526::peek(uint8_t reg) const
   }
 }
 
+#if US_DEBUGGER
+data_t Mos6526::io_peek(addr_t addr)
+{
+  catch_up_now();
+  const uint8_t reg = static_cast<uint8_t>(addr & 0x0f);
+  /* Hours freeze with the rest */
+  return (reg == 0x0b && tod_latch_) ? tod_latched_[3] : peek(reg);
+}
+#endif
+
 data_t Mos6526::io_read(addr_t addr)
 {
   catch_up_now();

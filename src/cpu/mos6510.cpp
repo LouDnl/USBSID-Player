@@ -34,6 +34,7 @@
 #include "mmu.h"
 #include "reu.h"
 #include "cart/uci.h"
+#include "core/debugger.h"
 
 #include "util/logging.h"
 
@@ -308,6 +309,9 @@ void Mos6510::reset(void)
   jammed_ = false;
   irq_sampled_ = nmi_sampled_ = take_interrupt_ = false;
   nmi_hijack_ = false;
+#if US_DEBUGGER
+  turbo_left_ = 0;
+#endif
 
   /* Vector fetch without spending cycles, cycle exact variant is trigger_reset() */
   const data_t lo = read(kVectorReset);
@@ -342,9 +346,19 @@ bool Mos6510::state_writes(State s)
 }
 
 #if US_REU
-/** @brief A cycle in which BA, RAM expansion, turbo or command interface may hold the CPU, true to run it */
+/** @brief A cycle in which BA, RAM expansion, turbo, command interface or debugger may hold the CPU, true to run it */
 __attribute__((noinline)) bool Mos6510::watched_cycle(void)
 {
+#if US_DEBUGGER
+  Debugger * const debugger = bus_.debugger();
+  if (US_UNLIKELY(debugger != nullptr)) {
+    if (turbo_left_ != 0) {
+      turbo_cycle<true>();
+      return false;
+    }
+    if (debugger->cycle(*this)) return false;
+  }
+#endif
 #if US_UCI
   if (bus_.uci() != nullptr && bus_.uci()->cycle()) return false;
 #endif
@@ -359,13 +373,127 @@ __attribute__((noinline)) bool Mos6510::watched_cycle(void)
       return false;
     }
   }
+#if US_DEBUGGER
+  /* Once more in the same cycle after a stop: devices above have no cycle left to run */
+  if (US_UNLIKELY(debugger != nullptr) && debugger->boundary(*this)) return false;
+#endif
 #if US_TURBO
   if (bus_.turbo_slots() != 0) {
-    turbo_cycle();
+#if US_DEBUGGER
+    if (US_UNLIKELY(debugger != nullptr)) {
+      turbo_cycle<true>();
+      return false;
+    }
+#endif
+    turbo_cycle<false>();
     return false;
   }
 #endif
-  return bus_.ba() || state_writes(state_);
+  const bool runs = bus_.ba() || state_writes(state_);
+#if US_DEBUGGER
+  if (US_UNLIKELY(debugger != nullptr) && runs) debugger->access(*this);
+#endif
+  return runs;
+}
+#endif
+
+#if US_DEBUGGER
+DebugCpu Mos6510::inspect(void) const
+{
+  DebugCpu c;
+  c.running = !instruction_done();
+  c.pc = c.running ? insn_pc_ : pc_;
+  c.a = a_;
+  c.x = x_;
+  c.y = y_;
+  c.sp = sp_;
+  c.p = p();
+  c.jammed = jammed_;
+  return c;
+}
+
+bool Mos6510::next_access(addr_t & addr, data_t & value, bool & write) const
+{
+  write = false;
+  value = 0;
+  switch (state_) {
+    case State::ReadOperand:
+    case State::RmwRead:
+      addr = addr_;
+      return true;
+    case State::AbsiFix:
+    case State::IndyFix:
+      /* Last clock of a read inside a page, a dummy for all others */
+      addr = addr_;
+      return kind_ == Kind::Read && !page_crossed_;
+    case State::IndxLo:
+    case State::IndyLo:
+      addr = ptr_;
+      return true;
+    case State::IndxHi:
+    case State::IndyHi:
+      addr = (ptr_ + 1) & 0xff;
+      return true;
+    case State::JmpIndVecLo:
+      addr = ptr_;
+      return true;
+    case State::JmpIndVecHi:
+      addr = static_cast<addr_t>((ptr_ & 0xff00) | ((ptr_ + 1) & 0x00ff));
+      return true;
+    case State::RtsPullLo:
+    case State::RtsPullHi:
+    case State::RtiPullP:
+    case State::RtiPullLo:
+    case State::RtiPullHi:
+    case State::PullRead:
+      addr = static_cast<addr_t>(kBaseAddrStack | static_cast<data_t>(sp_ + 1));
+      return true;
+    case State::IntrVecLo:
+      addr = (nmi_hijack_ || intr_type_ == IntrType::Nmi) ? kVectorNmi
+           : (intr_type_ == IntrType::Reset) ? kVectorReset : kVectorIrq;
+      return true;
+    case State::IntrVecHi:
+      addr = static_cast<addr_t>(addr_ + 1);
+      return true;
+    default:
+      break;
+  }
+
+  write = true;
+  addr = static_cast<addr_t>(kBaseAddrStack | sp_);
+  switch (state_) {
+    case State::WriteOperand: {
+      Mos6510 copy(*this); /* TAS sets SP here */
+      value = copy.write_value();
+      addr = addr_;
+      if (is_unstable_store(op_) && page_crossed_) addr = static_cast<addr_t>((value << 8) | (addr_ & 0x00ff));
+      return true;
+    }
+    case State::RmwWriteNew: /* Old value written back one clock before does not count */
+      addr = addr_;
+      value = data_;
+      return true;
+    case State::JsrPushHi:
+      value = static_cast<data_t>(pc_ >> 8);
+      return true;
+    case State::JsrPushLo:
+      value = static_cast<data_t>(pc_);
+      return true;
+    case State::PushWrite:
+      value = (op_ == Op::Pha) ? a_ : static_cast<data_t>(p_ | kFlagU | kFlagB);
+      return true;
+    case State::IntrPushHi:
+      value = static_cast<data_t>(pc_ >> 8);
+      return intr_type_ != IntrType::Reset;
+    case State::IntrPushLo:
+      value = static_cast<data_t>(pc_);
+      return intr_type_ != IntrType::Reset;
+    case State::IntrPushP:
+      value = static_cast<data_t>(p_ | kFlagU | (intr_type_ == IntrType::Brk ? kFlagB : 0));
+      return intr_type_ != IntrType::Reset;
+    default:
+      return false;
+  }
 }
 #endif
 

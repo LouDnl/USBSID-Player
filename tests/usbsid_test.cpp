@@ -60,6 +60,7 @@ const TestEntry kTests[] = {
   { "reu", us_test_reu },
   { "turbo", us_test_turbo },
   { "uci", us_test_uci },
+  { "debugger", us_test_debugger },
   { "netdevice", us_test_netdevice },
   { "asid", us_test_asid },
   { "onboard", us_test_onboard },

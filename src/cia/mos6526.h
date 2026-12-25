@@ -104,6 +104,10 @@ class Mos6526 final : public ClockedDevice, public IoDevice
 
     /* Register access without read side effects */
     data_t peek(uint8_t reg) const US_RAM_ATTR;
+#if US_DEBUGGER
+    /** @brief What io_read() returns, without its side effects */
+    data_t io_peek(addr_t addr) override;
+#endif
     void set_port_observer(CiaPortObserver * obs) { observer_ = obs; }
 
     /* External inputs */

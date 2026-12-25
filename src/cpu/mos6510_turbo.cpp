@@ -30,8 +30,10 @@
 #if US_TURBO
 
 #include <array>
+#include <utility>
 
 #include "constants.h"
+#include "core/debugger.h"
 #include "mmu.h"
 #include "reu.h"
 
@@ -289,8 +291,10 @@ unsigned Mos6510::run_instruction(unsigned left)
 }
 
 /** @brief One CPU clock */
+template <bool kDebug>
 void Mos6510::clock(void)
 {
+  if (kDebug) bus_.debugger()->access(*this);
   bus_.free_cpu();
   tick();
   bus_.set_ba(bus_.ba());
@@ -302,24 +306,35 @@ void Mos6510::clock(void)
  * An I/O access starts with a cycle and fills it, clocks left before it are lost. RAM and ROM
  * take one clock. BA low halts reads like at 1 MHz, without bad line timing it holds all I/O
  * accesses and nothing else
+ *
+ * @tparam kDebug  ask a debugger ahead of every instruction
  */
+template <bool kDebug>
 void Mos6510::turbo_cycle(void)
 {
+  unsigned left = kDebug ? std::exchange(turbo_left_, 0) : 0;
   const bool ba = bus_.ba();
   const bool badlines = bus_.turbo_badlines();
-  if (io_next()) {
-    if (ba || (badlines && state_writes(state_))) clock();
-    return;
+  if (left == 0) {
+    if (io_next()) {
+      if (ba || (badlines && state_writes(state_))) clock<kDebug>();
+      return;
+    }
+    left = bus_.turbo_slots();
   }
 
   const bool halted = !ba && badlines;
   const bool logged = us_log.instructions || us_log.read_writes || us_log.rom_rw;
-  unsigned left = bus_.turbo_slots();
   for (;;) {
-    if (state_ == State::Fetch && !halted && !take_interrupt_ && !bus_.nmi_edge() &&
+    if (kDebug && bus_.debugger()->boundary(*this)) {
+      turbo_left_ = left;
+      return;
+    }
+    if (!(kDebug && bus_.debugger()->watches()) && state_ == State::Fetch && !halted && !take_interrupt_ && !bus_.nmi_edge() &&
         (!bus_.irq_asserted() || flag(kFlagI)) && US_LIKELY(!logged)) {
       const unsigned used = run_instruction(left);
       left -= used;
+      if (kDebug && used != 0) bus_.debugger()->ran();
       if (left == 0) return;
       if (used != 0) continue;
     }
@@ -328,13 +343,16 @@ void Mos6510::turbo_cycle(void)
 #if US_REU
     const bool writes = operand_write_next();
 #endif
-    clock();
+    clock<kDebug>();
 #if US_REU
     if (US_UNLIKELY(bus_.reu() != nullptr) && writes && bus_.reu()->turbo_write(addr_)) return;
 #endif
     if (--left == 0 || US_UNLIKELY(jammed_)) return;
   }
 }
+
+template void Mos6510::turbo_cycle<false>(void);
+template void Mos6510::turbo_cycle<true>(void);
 
 } /* namespace usbsid */
 

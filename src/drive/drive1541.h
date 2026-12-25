@@ -80,6 +80,8 @@ class Drive1541 final : public ClockedDevice, public Memory
     void write(addr_t addr, data_t value) override;
 
     /* Inspection */
+    /** @brief What read() returns, without its side effects */
+    data_t peek(addr_t addr) const;
     Mos6510 & cpu(void) { return cpu_; }
     uint8_t * ram(void) { return ram_; }
     bool led(void) const { return (via2_.pb_out() & 0x08) != 0 && (via2_.ddrb() & 0x08) != 0; }

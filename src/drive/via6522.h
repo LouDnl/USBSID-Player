@@ -51,6 +51,8 @@ class Via6522
     void tick(void);
 
     uint8_t read(uint8_t reg);
+    /** @brief Same without clearing a flag */
+    uint8_t peek(uint8_t reg) const { Via6522 copy(*this); return copy.read(reg); }
     void write(uint8_t reg, uint8_t value);
 
     /** @brief Interrupt line, true while any enabled flag is set */

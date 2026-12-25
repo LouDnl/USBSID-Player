@@ -78,6 +78,9 @@ class Reu;
 #if US_UCI
 class Uci;
 #endif
+#if US_DEBUGGER
+class Debugger;
+#endif
 
 class Bus
 {
@@ -127,6 +130,19 @@ class Bus
       update_watch();
     }
     Uci * uci(void) const { return uci_; }
+#endif
+
+#if US_DEBUGGER
+    /**
+     * @brief Run up to a cycle with a debugger watching
+     *
+     * @return false once it halts the machine, in the middle of a cycle: held() until the following call
+     */
+    bool run_debug(Debugger & debugger, cycle_t end);
+    /** @brief True in a cycle that VIC and CIAs have run and the CPU has not */
+    bool held(void) const { return held_; }
+    /** @brief Debugger to ask ahead of the CPU, nullptr outside run_debug() */
+    Debugger * debugger(void) const { return debugger_; }
 #endif
 
     /* Reset cycle counter, lines and attached devices */
@@ -208,11 +224,12 @@ class Bus
     US_ALWAYS_INLINE bool ba(void) const { return ba_; }
 
   private:
+    void wake_chips(void);
 #if US_REU
     /** @brief Look again whether something besides BA holds or speeds up the CPU */
     void update_watch(void)
     {
-      cpu_watched_ = reu_ != nullptr || turbo_slots_ != 0 || uci_ != nullptr;
+      cpu_watched_ = reu_ != nullptr || turbo_slots_ != 0 || uci_ != nullptr || debugger_ != nullptr;
       set_ba(ba_);
     }
 #endif
@@ -251,6 +268,10 @@ class Bus
 #endif
 #if US_UCI
     Uci *   uci_       = nullptr;
+#endif
+#if US_DEBUGGER
+    Debugger * debugger_ = nullptr;
+    bool    held_      = false;
 #endif
 };
 

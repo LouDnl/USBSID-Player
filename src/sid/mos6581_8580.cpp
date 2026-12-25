@@ -489,6 +489,26 @@ bool Mos6581_8580::answers(addr_t addr) const
   return addr >= kFmOplWindowFirst && addr <= kFmOplWindowLast;
 }
 
+#if US_DEBUGGER
+data_t Mos6581_8580::peek_chip(uint8_t chip, reg_t reg) const
+{
+  if (reg == kSidRegOsc3 || reg == kSidRegEnv3) {
+    SidVoice3 voice = voice3_[chip];
+    return voice.read(reg, bus_.cycles());
+  }
+  return peek(static_cast<addr_t>(chip * 0x20 + reg));
+}
+
+data_t Mos6581_8580::io_peek(addr_t addr)
+{
+  uint8_t chip = 0;
+  const addr_t reg = translate(addr, chip);
+  if (reg == kSidNotMapped) return 0xff;
+  if (chip >= 1 && chip <= kMaxSids) return peek_chip(static_cast<uint8_t>(chip - 1), addr & 0x1f);
+  return peek(reg);
+}
+#endif
+
 data_t Mos6581_8580::io_read(addr_t addr)
 {
   uint8_t chip = 0;

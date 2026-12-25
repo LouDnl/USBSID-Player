@@ -142,6 +142,15 @@ class Mmu final : public Memory
     US_ALWAYS_INLINE data_t dma_read(addr_t addr) const { return ram_.dma_read(addr); }
     US_ALWAYS_INLINE void dma_write(addr_t addr, data_t value) { ram_.dma_write(addr, value); }
 
+#if US_DEBUGGER
+    /** @brief What read() returns, without a side effect: nothing is acknowledged, latched or sent */
+    data_t peek(addr_t addr);
+    /** @brief Same for the I/O block at $d000-$dfff, banked in or not */
+    data_t peek_io(addr_t addr);
+    /** @brief Write to the I/O block, banked in or not */
+    void poke_io(addr_t addr, data_t value) { write_io(addr, value); }
+#endif
+
     /* Processor port */
     US_ALWAYS_INLINE data_t port_dir(void) const { return port_dir_; }
     US_ALWAYS_INLINE data_t port_data(void) const { return port_data_; }

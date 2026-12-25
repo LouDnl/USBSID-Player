@@ -89,6 +89,8 @@ class Reu
     /** @brief True for an address the registers answer, false while a transfer runs */
     bool answers(addr_t addr) const { return (addr & 0xff) < kDecoded && !active(); }
     data_t io_read(addr_t addr);
+    /** @brief Same without clearing status */
+    data_t io_peek(addr_t addr) const;
     void io_write(addr_t addr, data_t value);
 
     /**
@@ -128,6 +130,8 @@ class Reu
     void start(void);
     bool stalled(void);
     void transfer(void);
+    data_t c64_read(void);
+    void c64_write(data_t value);
     void advance(void);
     void finish(data_t status);
     void raise_irq(void);

@@ -124,6 +124,10 @@ struct OpcodeInfo {
   Op   op;
 };
 
+#if US_DEBUGGER
+struct DebugCpu;
+#endif
+
 /**
  * @brief MOS 6510 microprocessor, cycle exact
  */
@@ -186,6 +190,19 @@ class Mos6510 final : public ClockedDevice
     }
     /* Effective address, final once the write is done */
     addr_t operand_addr(void) const { return addr_; }
+#endif
+
+#if US_DEBUGGER
+    /** @brief Registers for a debugger */
+    DebugCpu inspect(void) const;
+    /** @brief True if the following instruction gives way to an interrupt */
+    bool interrupt_next(void) const { return take_interrupt_; }
+    /** @brief Memory access of the following clock, false for opcodes, operand bytes and dummy accesses */
+    bool next_access(addr_t & addr, data_t & value, bool & write) const;
+    /** @brief Go on at an address, also after a JAM */
+    void jump(addr_t addr) { pc_ = addr; jammed_ = false; }
+    /** @brief Give the CPU a whole cycle again after a stop inside one */
+    void restart_cycle(void) { turbo_left_ = 0; }
 #endif
 
     /** @brief Attach the MMU by type for direct per cycle access */
@@ -300,10 +317,10 @@ class Mos6510 final : public ClockedDevice
     static bool state_writes(State s) US_RAM_ATTR;
 #if US_TURBO
     /* mos6510_turbo.cpp */
-    void clock(void);
+    template <bool kDebug> void clock(void);
     bool io_next(void) const;
     unsigned run_instruction(unsigned left);
-    void turbo_cycle(void);
+    template <bool kDebug> void turbo_cycle(void);
 #endif
 #if US_REU
     bool watched_cycle(void);
@@ -348,6 +365,9 @@ class Mos6510 final : public ClockedDevice
     bool nmi_hijack_ = false; /* NMI took the vector of a BRK or IRQ */
     bool jammed_ = false;
 
+#if US_DEBUGGER
+    unsigned turbo_left_ = 0; /* Clocks of a cycle a debugger stopped in */
+#endif
 };
 
 } /* namespace usbsid */

@@ -625,6 +625,31 @@ data_t Mos6569::bus_byte(const Mmu & mmu)
 #endif
 }
 
+#if US_DEBUGGER
+data_t Mos6569::peek_bus_byte(const Mmu & mmu)
+{
+  catch_up_now();
+  const VicRow keep = row_;
+  const data_t value = bus_byte(mmu);
+  row_ = keep;
+  return value;
+}
+
+void Mos6569::position(bool held, uint16_t & line, uint16_t & cycle)
+{
+  catch_up_now();
+  line = raster_;
+  cycle = cycle_;
+  if (!held) return;
+  if (cycle > 1) {
+    --cycle;
+    return;
+  }
+  cycle = timing_->cycles_per_line;
+  line = static_cast<uint16_t>(((line != 0) ? line : timing_->lines_per_frame) - 1);
+}
+#endif
+
 data_t Mos6569::peek(uint8_t reg) const
 {
   const uint8_t r = static_cast<uint8_t>(reg & 0x3f);

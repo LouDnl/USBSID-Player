@@ -223,6 +223,10 @@ bool AudioSessionSink::frame_done(const std::atomic<bool> & stopping)
 void AudioSessionSink::silence(Machine & machine)
 {
   (void)machine;
+#if US_DEBUGGER
+  /* Steps of a debugger play into a silenced output */
+  if (held_) soft_.discard();
+#endif
   if (held_) return;
   held_ = true;
   held_since_ = audio_.underruns();

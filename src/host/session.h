@@ -96,6 +96,46 @@ struct SessionDisk {
 /** @brief Play time of a song with unknown length, 0 for no limit */
 constexpr uint32_t kSessionDefaultSongMs = 5u * 60u * 1000u;
 
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+/** @brief One emulated frame, as a SessionTap gets it */
+struct SessionFrame {
+  const uint8_t * picture;    /* kVicFrameW * kVicFrameH color indices, nullptr without one */
+  uint32_t clock_hz;          /* clock_hz / cycles_per_frame is exact frame rate */
+  uint32_t cycles_per_frame;
+  VideoModel model;           /* VIC chip in use */
+  bool after_break;           /* first one after a start, pause, seek or song change */
+};
+
+/**
+ * @brief Takes every emulated frame and, from a sink with synthesis, its samples
+ *
+ * For a recording. Calls come from engine thread and must not block: a call waiting on a
+ * disk, a pipe or a lock held over one stalls playback. Frames of a seek are not handed
+ * over, a paused session hands over none
+ */
+class SessionTap
+{
+  public:
+    virtual ~SessionTap(void) = default;
+
+    /** @brief One frame is emulated, called with session lock held: copy and return */
+    virtual void frame(const SessionFrame & frame) = 0;
+
+    /**
+     * @brief Samples of synthesis for the frame handed over last, before the device
+     *
+     * @param samples   interleaved, valid during call
+     * @param frames    sample frames
+     * @param channels  1 or 2
+     * @param rate      sample frames per second
+     */
+    virtual void audio(const int16_t * samples, size_t frames, unsigned channels, unsigned rate)
+    {
+      (void)samples; (void)frames; (void)channels; (void)rate;
+    }
+};
+#endif
+
 /**
  * @brief Where the register writes go and what paces the frames
  *
@@ -207,6 +247,15 @@ class SessionSink
 
     /** @brief False when output cannot play a program with a disk */
     virtual bool takes_disk(void) const { return true; }
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    /**
+     * @brief Hand samples of synthesis to a tap, nullptr to stop, engine thread
+     *
+     * A sink without synthesis ignores it
+     */
+    virtual void set_audio_tap(SessionTap * tap) { (void)tap; }
+#endif
 };
 
 /** @brief Discards everything, unpaced or wall clock paced */
@@ -529,6 +578,14 @@ class Session
      * @return true when frame holds a newer picture
      */
     bool picture(uint8_t * frame, uint64_t & count) const;
+
+    /**
+     * @brief Hand every emulated frame to a tap, nullptr to stop, any thread
+     *
+     * Kept across loads, plays and sinks. A tap captures picture whatever set_picture()
+     * says. Session holds a reference until engine let go of the tap
+     */
+    void set_tap(std::shared_ptr<SessionTap> tap);
 #endif
 
     /**
@@ -625,6 +682,8 @@ class Session
     std::string typing_;         /* text waiting for room in the keyboard queue */
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
     bool picture_on_ = false;
+    std::shared_ptr<SessionTap> tap_;  /* guarded by lock_ */
+    bool tap_break_ = true;            /* following frame of tap does not continue the last */
     /* Guards picture_ and picture_count_, held for a copy only, taken after lock_ */
     mutable std::mutex picture_lock_;
     std::vector<uint8_t> picture_;  /* empty until the first one */

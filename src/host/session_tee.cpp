@@ -277,7 +277,7 @@ ScopeWindow ScopeTeeSink::read_scope(int16_t * out, size_t frames, size_t capaci
 
 void ScopeTeeSink::sync_(void)
 {
-  const bool want = want_.load();
+  const bool want = want_.load() || tapped_;
   if (want && shadow_ok_ && !held_ && !active_) {
     activate_();
   } else if (!want && (active_ || shadow_.scope())) {

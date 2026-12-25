@@ -109,6 +109,9 @@ class AudioSessionSink final : public SessionSink
     void detach(Machine & machine) override;
     uint64_t underruns(void) const override;
     uint64_t clipped(void) const override { return soft_.clipped(); }
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    void set_audio_tap(SessionTap * tap) override { tap_ = tap; }
+#endif
 
     /** @brief Device error text after a failed attach() */
     const char * error(void) const { return audio_.error(); }
@@ -204,6 +207,9 @@ class AudioSessionSink final : public SessionSink
     AudioOut audio_;
     std::vector<int16_t> buf_;
     bool held_ = false;            /* silenced, nothing pushed */
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    SessionTap * tap_ = nullptr;   /* engine thread only */
+#endif
     uint64_t held_since_ = 0;      /* underruns when the hold started */
     uint64_t held_total_ = 0;      /* underruns counted while held */
 

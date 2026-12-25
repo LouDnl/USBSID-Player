@@ -423,6 +423,9 @@ void Session::pause(bool paused)
       input_.drop_taps(); /* Short presses of the pause */
       pacer_.rebase(frame_);
       anchor_shown(shown_last_);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+      tap_break_ = true;
+#endif
     }
   });
 }
@@ -554,6 +557,13 @@ bool Session::picture(uint8_t * frame, uint64_t & count) const
   count = picture_count_;
   return true;
 }
+
+void Session::set_tap(std::shared_ptr<SessionTap> tap)
+{
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
+  tap_ = std::move(tap);
+  wake_.notify_all();
+}
 #endif
 
 void Session::set_engine_thread_setup(std::function<void(void)> setup)
@@ -581,6 +591,10 @@ void Session::engine(void)
   if (thread_setup_) thread_setup_();
 
   std::unique_lock<std::mutex> lk(lock_);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  std::shared_ptr<SessionTap> tap;  /* the one sink_ knows */
+  tap_break_ = true;
+#endif
   while (!stopping_) {
     while (!commands_.empty()) {
       std::function<void(void)> command = std::move(commands_.front().run);
@@ -597,6 +611,11 @@ void Session::engine(void)
 
     apply_input();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    if (tap != tap_) {
+      tap = tap_;
+      sink_->set_audio_tap(tap.get());
+      tap_break_ = true;
+    }
     update_capture();
 #endif
     sink_->frame_begin();
@@ -610,6 +629,12 @@ void Session::engine(void)
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
     /* A seek shows its last frame only */
     if (picture_on_ && (!seeking || frame_ >= seek_to_)) publish_picture();
+    if (tap && !seeking) {
+      const VideoModel model = machine_->video_model();
+      tap->frame({ machine_->vic().line_frame(), machine_->vic().timing().clock_hz,
+                   vic_cycles_per_frame(model), model, tap_break_ });
+      tap_break_ = false;
+    }
 #endif
     if (seeking) {
       if (frame_ >= seek_to_) finish_seek();
@@ -646,6 +671,9 @@ void Session::engine(void)
     lk.lock();
     if (!ok) fail("the output stopped working");
   }
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (tap) sink_->set_audio_tap(nullptr);
+#endif
   update_status();
 }
 
@@ -902,7 +930,7 @@ void Session::attach_drive(void)
 void Session::update_capture(void)
 {
   const bool skipping = seek_to_ > frame_ + kSeekPictureFrames && !player_.is_prg();
-  const bool want = picture_on_ && !skipping;
+  const bool want = (picture_on_ || tap_) && !skipping;
   if (machine_->vic().line_capture() != want) vic_line_capture(*machine_, want);
 }
 
@@ -945,6 +973,9 @@ void Session::after_song_start(void)
   const bool plain_prg = player_.is_prg() && !player_.is_basic_tune();
   sink_->song_started(plain_prg ? 0 : player_.song(), song_length_ms(), has_following_song());
   pacer_.rebase(frame_);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  tap_break_ = true;
+#endif
 }
 
 /** @brief True when session plays a further song after this one (lock held) */
@@ -979,6 +1010,9 @@ void Session::finish_seek(void)
   sink_->restore(*machine_);
   pacer_.rebase(frame_);
   anchor_shown(frame_ - song_frame0_);
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  tap_break_ = true;
+#endif
 }
 
 /** @brief Length of the current song in ms, 0 for no limit (lock held) */

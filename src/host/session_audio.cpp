@@ -167,6 +167,12 @@ bool AudioSessionSink::frame_done(const std::atomic<bool> & stopping)
   size_t got;
   while ((got = soft_.take(buf_.data(), chunk)) != 0) {
     produced += got;
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    /* Every sample, a stalled device drops some further down */
+    if (tap_ != nullptr) {
+      tap_->audio(buf_.data(), got, static_cast<unsigned>(ch), audio_.rate());
+    }
+#endif
     if (voices != 0) {
       const size_t have = soft_.take_scope(scope_buf_.data(), got, voices, fm_buf_.data());
       std::fill(scope_buf_.begin() + static_cast<long>(have * voices),

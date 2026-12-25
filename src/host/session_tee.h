@@ -4,8 +4,8 @@
  *
  * session_tee.h
  * Scope tee: any session output plus a muted reSIDfp that feeds the scope
- * Real output is paced and written as before, the shadow only renders while
- * the scope is on
+ * or a tap. Real output is paced and written as before, the shadow only renders
+ * while the scope is on or a tap is set
  *
  * This file is part of USBSID-Player (https://github.com/LouDnl/USBSID-Player)
  * File author: LouD
@@ -176,6 +176,14 @@ class ScopeTeeSink final : public SessionSink
     }
     bool can_seek(void) const override { return real_->can_seek(); }
     SidBackend * seek_backend(void) override { return real_->seek_backend(); }
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    /** @brief Samples of the shadow, which runs while a tap is set */
+    void set_audio_tap(SessionTap * tap) override
+    {
+      tapped_ = (tap != nullptr);
+      shadow_.set_audio_tap(tap);
+    }
+#endif
 
     /** @brief Record voice, FM and mix output for read_scope(), or stop, any thread */
     void set_scope(bool on) { want_.store(on); }
@@ -221,6 +229,7 @@ class ScopeTeeSink final : public SessionSink
     bool shadow_ok_ = false;    /* shadow configured for this tune */
     bool active_ = false;       /* engine thread only */
     bool held_ = true;          /* silenced, paused or no song, engine thread only */
+    bool tapped_ = false;       /* a tap takes shadow samples, engine thread only */
 };
 
 } /* namespace usbsid */

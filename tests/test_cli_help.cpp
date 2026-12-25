@@ -144,6 +144,7 @@ void test_vsp_and_palette(void)
   for (const char * item : { "player", "disk" }) {
     US_CHECK(has(cli_help_text(item), "--reu SIZE") && has(cli_help_text(item), "--reu-image FILE"), "%s help has --reu", item);
     US_CHECK(has(cli_help_text(item), "--turbo MODE") && has(cli_help_text(item), "--turbo-no-badlines"), "%s help has --turbo", item);
+    US_CHECK(has(cli_help_text(item), "--uci-dir DIR") && has(cli_help_text(item), "--uci-write"), "%s help has --uci", item);
   }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   US_CHECK(has(cli_help_text("display"), "--palette NAME"), "display help has --palette");

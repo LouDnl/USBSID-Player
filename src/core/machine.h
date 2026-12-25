@@ -41,6 +41,7 @@
 #include "ram.h"
 #include "reu.h"
 #include "turbo.h"
+#include "cart/uci.h"
 #include "types.h"
 
 namespace usbsid {
@@ -104,6 +105,19 @@ class Machine final : public CiaPortObserver
     Turbo & turbo(void) { return turbo_; }
 #endif
 
+#if US_UCI
+    /**
+     * @brief Fit the command interface of an Ultimate or take it out, off by default
+     *
+     * @return false when the folder cannot be opened, nothing fitted
+     */
+    bool set_uci(const UciConfig & config);
+    /** @brief Command interface fitted, nullptr for none */
+    Uci * uci(void) { return uci_.get(); }
+    /** @brief True if a SID chip of the tune sits on its registers and gets their accesses */
+    bool uci_hidden(void) const;
+#endif
+
     /* CIA2 port A carries the VIC bank in its two low bits, inverted */
     void cia_port_changed(uint8_t port, data_t value) override;
 
@@ -136,6 +150,9 @@ class Machine final : public CiaPortObserver
 #endif
 #if US_TURBO
     Turbo turbo_{bus_};
+#endif
+#if US_UCI
+    std::unique_ptr<Uci> uci_;
 #endif
 };
 

@@ -58,6 +58,7 @@ enum class IrqSource : uint8_t {
   Cia2      = 0x04, /* Only when CIA2 is jumpered to IRQ, normally NMI */
   Expansion = 0x08,
   Reu       = 0x10,
+  Uci       = 0x20,
 };
 
 enum class NmiSource : uint8_t {
@@ -73,6 +74,9 @@ class Mos6526;
 class Mos6569;
 #if US_REU
 class Reu;
+#endif
+#if US_UCI
+class Uci;
 #endif
 
 class Bus
@@ -91,7 +95,7 @@ class Bus
 
 #if US_REU
     /** @brief RAM expansion that can take the bus from the CPU, nullptr for none */
-    void attach_reu(Reu * reu) { reu_ = reu; set_ba(ba_); }
+    void attach_reu(Reu * reu) { reu_ = reu; update_watch(); }
     Reu * reu(void) const { return reu_; }
 #endif
 
@@ -106,12 +110,23 @@ class Bus
     {
       turbo_slots_ = slots;
       turbo_badlines_ = badlines;
-      set_ba(ba_);
+      update_watch();
     }
     US_ALWAYS_INLINE uint8_t turbo_slots(void) const { return turbo_slots_; }
     US_ALWAYS_INLINE bool turbo_badlines(void) const { return turbo_badlines_; }
     /** @brief Let the CPU through whatever BA says, until set_ba() */
     US_ALWAYS_INLINE void free_cpu(void) { cpu_free_ = true; }
+#endif
+
+#if US_UCI
+    /** @brief Command interface that needs every cycle, nullptr for none */
+    void attach_uci(Uci * uci)
+    {
+      if (uci == uci_) return;
+      uci_ = uci;
+      update_watch();
+    }
+    Uci * uci(void) const { return uci_; }
 #endif
 
     /* Reset cycle counter, lines and attached devices */
@@ -182,7 +197,7 @@ class Bus
     US_ALWAYS_INLINE void set_ba(bool available)
     {
       ba_ = available;
-      cpu_free_ = available && reu_ == nullptr && turbo_slots_ == 0;
+      cpu_free_ = available && !cpu_watched_;
     }
     /** @brief True when nothing can hold or speed up the CPU in this cycle, a RAM expansion always can */
     US_ALWAYS_INLINE bool cpu_free(void) const { return cpu_free_; }
@@ -193,6 +208,15 @@ class Bus
     US_ALWAYS_INLINE bool ba(void) const { return ba_; }
 
   private:
+#if US_REU
+    /** @brief Look again whether something besides BA holds or speeds up the CPU */
+    void update_watch(void)
+    {
+      cpu_watched_ = reu_ != nullptr || turbo_slots_ != 0 || uci_ != nullptr;
+      set_ba(ba_);
+    }
+#endif
+
     ClockedDevice * vic_  = nullptr;
     ClockedDevice * cia1_ = nullptr;
     ClockedDevice * cia2_ = nullptr;
@@ -218,11 +242,15 @@ class Bus
     bool    in_cycle_  = false; /* True while tick() runs */
 #if US_REU
     bool    cpu_free_  = true;
+    bool    cpu_watched_ = false;
     Reu *   reu_       = nullptr;
 #endif
 #if US_TURBO
     uint8_t turbo_slots_ = 0;
     bool    turbo_badlines_ = true;
+#endif
+#if US_UCI
+    Uci *   uci_       = nullptr;
 #endif
 };
 

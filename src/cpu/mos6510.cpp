@@ -33,6 +33,7 @@
 
 #include "mmu.h"
 #include "reu.h"
+#include "cart/uci.h"
 
 #include "util/logging.h"
 
@@ -340,14 +341,13 @@ bool Mos6510::state_writes(State s)
   }
 }
 
-bool Mos6510::ba_allows_cycle(void)
-{
-  /* A read waits for the bus, a write does not
-   * 3 cycle BA grace is in the VIC BA timing
-   * (rebuild_sprite_ba(), bad line fetch at cycle 12/15),
-   * not in the CPU */
-  if (US_LIKELY(bus_.cpu_free())) return true;
 #if US_REU
+/** @brief A cycle in which BA, RAM expansion, turbo or command interface may hold the CPU, true to run it */
+__attribute__((noinline)) bool Mos6510::watched_cycle(void)
+{
+#if US_UCI
+  if (bus_.uci() != nullptr && bus_.uci()->cycle()) return false;
+#endif
   if (bus_.reu() != nullptr) {
     if (bus_.reu()->cycle(*this)) {
       /* /DMA cuts the CPU off at once: second write of a RMW that started it goes nowhere */
@@ -358,16 +358,29 @@ bool Mos6510::ba_allows_cycle(void)
       }
       return false;
     }
-    if (bus_.ba() && bus_.turbo_slots() == 0) return true;
   }
-#endif
 #if US_TURBO
   if (bus_.turbo_slots() != 0) {
     turbo_cycle();
     return false;
   }
 #endif
+  return bus_.ba() || state_writes(state_);
+}
+#endif
+
+bool Mos6510::ba_allows_cycle(void)
+{
+  /* A read waits for the bus, a write does not
+   * 3 cycle BA grace is in the VIC BA timing
+   * (rebuild_sprite_ba(), bad line fetch at cycle 12/15),
+   * not in the CPU */
+  if (US_LIKELY(bus_.cpu_free())) return true;
+#if US_REU
+  return watched_cycle();
+#else
   return state_writes(state_);
+#endif
 }
 
 void Mos6510::sample_lines(void)

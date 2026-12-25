@@ -49,6 +49,9 @@ class Reu;
 #if US_TURBO
 class Turbo;
 #endif
+#if US_UCI
+class Uci;
+#endif
 
 /**
  * @brief C64 memory management
@@ -85,6 +88,10 @@ class Mmu final : public Memory
       if (addr <= kAddrMemoryLayout) ram_.dma_write(addr, value);
       else write(addr, value);
     }
+#endif
+
+#if US_UCI
+    void attach_uci(Uci * uci) { uci_ = uci; }
 #endif
 
 #if US_TURBO
@@ -160,6 +167,9 @@ class Mmu final : public Memory
 #endif
 #if US_TURBO
     Turbo * turbo_       = nullptr;
+#endif
+#if US_UCI
+    Uci * uci_           = nullptr;
 #endif
 
     /* Processor port at $0000 (direction) and $0001 (data)

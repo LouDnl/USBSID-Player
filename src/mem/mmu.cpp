@@ -31,6 +31,7 @@
 #include "mos6581_8580.h"
 #include "reu.h"
 #include "turbo.h"
+#include "cart/uci.h"
 
 #include "util/logging.h"
 
@@ -119,6 +120,9 @@ data_t Mmu::read_io(addr_t addr)
 #if US_REU
       if (reu_ != nullptr && reu_->answers(addr)) return reu_->io_read(addr);
 #endif
+#if US_UCI
+      if (US_UNLIKELY(uci_ != nullptr) && uci_->answers(addr)) return uci_->io_read(addr);
+#endif
       return (vic_ != nullptr) ? vic_->bus_byte(*this) : ram_.read(addr);
   }
 }
@@ -156,6 +160,12 @@ void Mmu::write_io(addr_t addr, data_t value)
 #if US_REU
       if (reu_ != nullptr && reu_->answers(addr) && !(io2_ != nullptr && io2_->answers(addr))) {
         reu_->io_write(addr, value);
+        break;
+      }
+#endif
+#if US_UCI
+      if (US_UNLIKELY(uci_ != nullptr) && uci_->answers(addr) && !(io2_ != nullptr && io2_->answers(addr))) {
+        uci_->io_write(addr, value);
         break;
       }
 #endif

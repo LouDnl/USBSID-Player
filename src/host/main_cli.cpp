@@ -721,6 +721,7 @@ int main(int argc, char ** argv)
   uint32_t reu_kb = 0;                         /* --reu SIZE, 0 for none */
   const char * reu_image_path = nullptr;       /* --reu-image FILE */
   TurboConfig turbo;                           /* --turbo MODE, --turbo-no-badlines */
+  UciConfig uci;                               /* --uci, --uci-dir DIR, --uci-write */
 
   /* Output mode, usbsid is tried first and falls back to audio with no board */
   OutputMode output = OutputMode::USBSID;
@@ -823,6 +824,12 @@ int main(int argc, char ** argv)
       }
     }
     else if (!strcmp(a, "--turbo-no-badlines")) turbo.badlines = false;
+    else if (!strcmp(a, "--uci")) uci.on = true;
+    else if (!strcmp(a, "--uci-dir") && i + 1 < argc) {
+      uci.dir = argv[++i];
+      if (uci.dir.empty()) { printf("--uci-dir DIR is a folder, not an empty name\n"); return 2; }
+    }
+    else if (!strcmp(a, "--uci-write")) uci.write = true;
     else if (!strcmp(a, "-1") || !strcmp(a, "--single")) single = true;
     else if ((!strcmp(a, "-s") || !strcmp(a, "--song")) && i + 1 < argc)
       song = static_cast<uint16_t>(atoi(argv[++i]));
@@ -1064,6 +1071,14 @@ int main(int argc, char ** argv)
     printf("--turbo-no-badlines needs --turbo MODE\n");
     return 2;
   }
+  if (!uci.on && !uci.dir.empty()) {
+    printf("--uci-dir needs --uci\n");
+    return 2;
+  }
+  if (uci.write && (!uci.on || uci.dir.empty())) {
+    printf("--uci-write needs --uci and --uci-dir DIR\n");
+    return 2;
+  }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   /* Require playback loop machine for screen options */
   if ((display_at > 0 || display_ansi) && display_dump_path == nullptr) {
@@ -1170,6 +1185,7 @@ int main(int argc, char ** argv)
     else if (select_sids_spec != nullptr) refused = "-ss";
     else if (reu_kb != 0) refused = "--reu";
     else if (turbo.mode != TurboMode::Off) refused = "--turbo";
+    else if (uci.on) refused = "--uci";
     if (refused != nullptr) {
       printf("%s cannot be used with --sidemu-update\n", refused);
       return 2;
@@ -1284,6 +1300,7 @@ int main(int argc, char ** argv)
     else if (vsp_bug) refused = "--vsp-bug";
     else if (reu_kb != 0) refused = "--reu";
     else if (turbo.mode != TurboMode::Off) refused = "--turbo";
+    else if (uci.on) refused = "--uci";
     else if (wav_path != nullptr) refused = "-w";
     if (refused != nullptr) {
       printf("%s cannot be used with --output=onboard\n", refused);
@@ -1932,6 +1949,12 @@ int main(int argc, char ** argv)
            : turbo.mode == TurboMode::EnableBit ? " once bit 0 of $D030 is set, registers on" : "",
            turbo.badlines ? "" : ", no bad line timing");
   }
+  if (uci.on) {
+    if (!machine.set_uci(uci)) { printf("cannot open the folder %s\n", uci.dir.c_str()); return 1; }
+    if (uci.dir.empty()) printf("  uci      : at $DF1C, no folder, no file access\n");
+    else printf("  uci      : at $DF1C, files in %s, %s\n", uci.dir.c_str(),
+                uci.write ? "programs may write, rename and delete there" : "read only");
+  }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   /* Raster line capture sets sprite collisions and records the picture, display keys never
    * switch it. Programs: always. Tunes: only for --display or a .ppm dump, capture costs
@@ -1991,6 +2014,7 @@ int main(int argc, char ** argv)
     }
   }
   if (machine.reu_hidden()) printf("  reu      : out of reach, a SID of this tune sits at $DF00\n");
+  if (machine.uci_hidden()) printf("  uci      : out of reach, a SID of this tune sits at $DF00\n");
 
   const VicTiming & timing = machine.vic().timing();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY

@@ -115,6 +115,27 @@ bool Machine::set_turbo(const TurboConfig & config)
 }
 #endif
 
+#if US_UCI
+bool Machine::set_uci(const UciConfig & config)
+{
+  bus_.attach_uci(nullptr);
+  bus_.set_irq(IrqSource::Uci, false);
+  mmu_.attach_uci(nullptr);
+  uci_.reset();
+  if (!config.on) return true;
+  uci_.reset(new Uci(bus_, sid_, turbo_));
+  if (!uci_->configure(config)) { uci_.reset(); return false; }
+  mmu_.attach_uci(uci_.get());
+  return true;
+}
+
+bool Machine::uci_hidden(void) const
+{
+  uint8_t chip = 0;
+  return uci_ && sid_.translate(0xdf1c, chip) != kSidNotMapped;
+}
+#endif
+
 void Machine::power_on(void)
 {
   ram_.reset();
@@ -126,6 +147,9 @@ void Machine::power_on(void)
 #endif
 #if US_TURBO
   turbo_.reset();
+#endif
+#if US_UCI
+  if (uci_) uci_->power_on();
 #endif
 }
 
@@ -142,6 +166,9 @@ void Machine::reset(void)
 #endif
 #if US_TURBO
   turbo_.reset();
+#endif
+#if US_UCI
+  if (uci_) uci_->reset();
 #endif
   cpu_.reset();
 }

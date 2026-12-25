@@ -313,6 +313,10 @@ struct SessionOptions {
   std::shared_ptr<const std::vector<data_t>> reu_image;
   /** CPU turbo, off by default. Desktop builds only */
   TurboConfig turbo;
+#if US_UCI
+  /** Command interface of an Ultimate, off by default. A program reads files below uci.dir only, see UciConfig */
+  UciConfig uci;
+#endif
 };
 
 /** @brief Default SID base of chip n, $D400 + n * $20 */

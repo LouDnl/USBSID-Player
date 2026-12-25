@@ -734,6 +734,9 @@ bool Session::begin(void)
 #else
   if (options_.turbo.mode != TurboMode::Off) { fail("no CPU turbo in this build"); return false; }
 #endif
+#if US_UCI
+  if (!machine_->set_uci(options_.uci)) { fail("cannot open the folder for UCI"); return false; }
+#endif
   if (!sink_->attach(*machine_)) { fail("the output is not available"); return false; }
 
   if (!load_file(start_song_)) { fail("cannot load the file"); return false; }

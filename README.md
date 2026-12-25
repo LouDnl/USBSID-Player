@@ -153,6 +153,13 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
   --turbo-no-badlines
                     with --turbo: bad lines and sprites hold I/O accesses only,
                     not the CPU
+  --uci             Ultimate Command Interface at $DF1C-$DF1F: DOS and control
+                    commands, no network. Off by default, a SID at $DF00 hides
+                    it. Without --uci-dir a program has no access to files
+  --uci-dir DIR     with --uci: let a program read files and folders inside DIR,
+                    never outside it. Links and hidden files are left out
+  --uci-write       with --uci-dir: let a program create, change, rename and
+                    delete files in DIR too. Use a folder made for it
   --palette NAME    colors of --display, --display-ansi and a .ppm dump
                     (C64_DISPLAY=1 builds): pepto (default, the same for
                     every chip) or chip, from luma levels measured on the
@@ -281,6 +288,26 @@ curl -sS https://example.org/tune.sid | usplayer -o onboard -
 - Timing loops of a program run faster too. Loading from `--drive-1541` needs 1 MHz while KERNAL talks to it: start with `regs` or `bit`. Virtual drive of `--disk` loads at any speed.
 - 64 MHz takes up to a third of a processor core of a desktop PC, on top of sound and picture.
 - A program using Session sets `turbo` in `SessionOptions`, it counts from the following `play()`.
+
+## Ultimate Command Interface
+`--uci` adds the command interface (UCI) of an Ultimate II+ or Ultimate 64 for programs written for one. It is off by default and part of desktop builds only, firmware, web and Android builds have none.
+```bash
+./usplayer --uci program.prg                                  # no access to files
+./usplayer --uci --uci-dir c64files program.prg               # may read files in c64files
+./usplayer --uci --uci-dir c64files --uci-write program.prg   # may write and delete there too
+```
+**File access:** with `--uci-dir` a C64 program reads files on this computer, with `--uci-write` it changes and deletes them without asking. Use a folder made for this, with copies of what a program needs, never a home folder.
+- A program sees that folder as root of its disk and cannot leave it: `..` stops at the top, links, devices and pipes are refused, and names with a drive letter, stream or device name in them too. Names with a dot in front do not show up.
+- Without `--uci-write` every command that writes is refused, most with `WRITE PROTECTED`. With it, a folder with contents cannot be deleted, a file with a second hard link cannot be written, a file grows to 64 MB at most and one run writes 512 MB at most.
+- Clock of the computer can be read, never set.
+
+What a program finds:
+- Registers sit at `$DF1C`-`$DF1F`, together with a REU at `$DF00`-`$DF17`. A SID of the tune at `$DF00` wins, the interface is out of reach then and the player says it.
+- Targets 1 and 2 are Ultimate DOS: files, folders, copy, rename, time, echo, load and save of REU memory with `--reu`. Commands for mounting disks and for RAM disks answer `99,FUNCTION NOT IMPLEMENTED`, use `--disk` for a disk.
+- Target 4 is control: identify, hardware info, load and save of all REU memory by file name. Freeze, reboot and other commands answer `21,UNKNOWN COMMAND`.
+- Network, SoftIEC, HTTP and USBSID targets answer like on an Ultimate without them (`NO TARGET`), nothing goes to a network.
+- File work runs beside emulation: while a slow disk or network share takes its time a program sees a busy interface, sound goes on. A command ends with `I/O TIMEOUT` after 5 seconds.
+- A program using Session sets `uci` in `SessionOptions`, it counts from the following `play()`.
 
 # How to
 

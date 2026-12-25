@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Add the Ultimate Command Interface (UCI, `$DF1C`-`$DF1F`) with DOS and control commands to desktop builds: `--uci`, `--uci-dir DIR`, `--uci-write` and options in Session, off by default, file access inside one chosen folder only
 * Add a CPU turbo of 1 to 64 MHz with the registers of an Ultimate 64 (`$D030`, `$D031`) to desktop builds: `--turbo MODE`, `--turbo-no-badlines` and an option in Session, off by default
 * Add a cycle exact RAM expansion unit (REU, 128 KB to 16 MB) to desktop builds: `--reu SIZE`, `--reu-image FILE` and options in Session, off by default
 * Fix a possible crash with software audio when song or output changes: the closing device could read freed memory

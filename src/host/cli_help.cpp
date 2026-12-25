@@ -119,6 +119,15 @@ const Opt kOpts[] = {
     Gate::Always },
   { "turbobad", "--turbo-no-badlines", nullptr,
     "with --turbo: bad lines and sprites hold I/O accesses only, not the CPU", Gate::Always },
+  { "uci", "--uci", nullptr,
+    "Ultimate Command Interface at $DF1C-$DF1F: DOS and control commands, no network. Off by default, a SID at "
+    "$DF00 hides it. Without --uci-dir a program has no access to files", Gate::Always },
+  { "ucidir", "--uci-dir DIR", nullptr,
+    "with --uci: let a program read files and folders inside DIR, never outside it. Links and hidden files are "
+    "left out", Gate::Always },
+  { "uciwrite", "--uci-write", nullptr,
+    "with --uci-dir: let a program create, change, rename and delete files in DIR too. Use a folder made for "
+    "it", Gate::Always },
   { "noroms", "--no-roms", nullptr,
     "run on the stub KERNAL, without BASIC and character ROM, the way a build without ROMs does",
     Gate::Always },
@@ -332,7 +341,7 @@ struct Section {
 const Section kSections[] = {
   { "player", Gate::Always,
     { "song", "single", "seconds", "info", "nodevice", "pal", "ntsc", "vic", "vspbug", "reu", "reuimage",
-      "turbo", "turbobad", "noroms", "sidcount", "selectsids", "songlengths", "nosonglengths", "mute", "solo", "mutesolo", "scope", "type", "expect",
+      "turbo", "turbobad", "uci", "ucidir", "uciwrite", "noroms", "sidcount", "selectsids", "songlengths", "nosonglengths", "mute", "solo", "mutesolo", "scope", "type", "expect",
       "help", nullptr },
     nullptr },
   { "output", Gate::Always,
@@ -358,12 +367,12 @@ const Section kSections[] = {
   { "display", Gate::Display,
     { "display", "displayfps", "scope", "displaydump", "displayat", "displayansi", "displayascii",
       "displaypixels", "palette", "type", "expect", "midiin", "pal", "ntsc", "vic", "vspbug", "reu",
-      "reuimage", "turbo", "turbobad", "nodevice", "seconds", "help", nullptr },
+      "reuimage", "turbo", "turbobad", "uci", "ucidir", "uciwrite", "nodevice", "seconds", "help", nullptr },
     "keys with --display: Tab toggles player keys and C64 keyboard, g text or picture screen, v "
     "picture mode, i info rows (off at start), o toggle scope, d next disk, Ctrl-C quits" },
   { "disk", Gate::Always,
     { "disk", "d64file", "drive1541", "driverom", "type", "expect", "display", "pal", "ntsc", "vic", "vspbug",
-      "reu", "reuimage", "turbo", "turbobad", "help", nullptr },
+      "reu", "reuimage", "turbo", "turbobad", "uci", "ucidir", "uciwrite", "help", nullptr },
     nullptr },
   { "debug", Gate::Always,
     { "trace", "log-srw", "log-sid", "log-cia", "log-vic", "log-lrw", "log-llrw", "log-pla", "log-ins",

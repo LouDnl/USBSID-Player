@@ -901,6 +901,38 @@ int test_turbo_option(void)
   return 0;
 }
 
+int test_uci_option(void)
+{
+  std::vector<data_t> f = three_song_tune();
+  f.resize(0x7c);
+  f[0x08] = f[0x09] = 0;
+  f[0x0a] = 0x10; f[0x0b] = 0x00;            /* init */
+  f[0x0c] = 0x10; f[0x0d] = 0x06;            /* play */
+  const data_t code[] = {
+    0x00, 0x10,
+    0xad, 0x1d, 0xdf, 0x8d, 0x00, 0xc0,      /* $1000 identification */
+    0x60,                                    /* $1006 play, rts */
+  };
+  f.insert(f.end(), code, code + sizeof(code));
+
+  Session s;
+  GateSink * g = gate(s);
+  SessionOptions o;
+  US_CHECK(!o.uci.on && o.uci.dir.empty() && !o.uci.write, "off by default");
+  o.uci.on = true;
+  s.set_options(o);
+  US_CHECK(s.load(f.data(), f.size()) && s.play() && g->step(1), "plays with it");
+  US_CHECK_EQ_U(g->mem(0), 0xc9u, "identification");
+  o.uci.dir = "no such folder anywhere";
+  s.set_options(o);
+  US_CHECK(!s.play() && strstr(s.status().error, "folder") != nullptr, "wrong folder: %s", s.status().error);
+  o.uci = UciConfig();
+  s.set_options(o);
+  US_CHECK(s.play() && g->step(1), "plays without");
+  s.stop();
+  return 0;
+}
+
 int test_basic_keys(void)
 {
   US_NEEDS_STOCK_ROMS("session BASIC keys");
@@ -1611,6 +1643,7 @@ int us_test_session(void)
   test_vic_chip();
   test_reu_option();
   test_turbo_option();
+  test_uci_option();
   test_basic_keys();
   test_program_pause();
   test_stop_keeps_settings();

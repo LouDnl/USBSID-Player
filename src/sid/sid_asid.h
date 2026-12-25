@@ -92,6 +92,9 @@ class ASIDBackend final : public SidBackend
     /* FM/OPL index/data pairs waiting for an ASID 0x60 message */
     std::vector<unsigned char> fm_pairs;
     unsigned char fm_addr = 0;
+    /* FM/OPL registers of the tune, to go on after hush() */
+    unsigned char fm_regs[256] = {};
+    bool fm_known[256] = {};
 
     bool port_is_open = false;
 
@@ -135,6 +138,11 @@ class ASIDBackend final : public SidBackend
     int asid_flush(void);
     void asid_flush_fm(void);
     void asid_clear(void);
+
+    /** @brief Silence all SIDs of the tune and FM/OPL, for a pause */
+    void hush(void);
+    /** @brief FM/OPL registers back after hush(), SID registers are up to the caller */
+    void restore_fm(void);
     int asid_dump(uint16_t addr, uint8_t byte, int sidno);
 
 };

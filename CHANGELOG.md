@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Fix notes that keep sounding over ASID when the command line player pauses or fast forwards, FM/OPL too
 * Keep muted voices and SIDs muted after a pause or seek on a board, a network device and software audio
 * Add a memory viewer and debugger to Session in desktop builds, for a program that uses it: read and write memory and registers, breakpoints, steps, 6502 disassembler
 * Add the Ultimate Command Interface (UCI, `$DF1C`-`$DF1F`) with DOS and control commands to desktop builds: `--uci`, `--uci-dir DIR`, `--uci-write` and options in Session, off by default, file access inside one chosen folder only

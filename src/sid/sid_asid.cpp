@@ -371,6 +371,8 @@ void ASIDBackend::write(addr_t reg, data_t value, uint16_t cycles)
   if (!port_is_open) return;
   if (reg >= static_cast<addr_t>(kMaxSids * 0x20)) {
     if ((reg & 0x1f) == 0x10) {
+      fm_regs[fm_addr] = (unsigned char)value;
+      fm_known[fm_addr] = true;
       fm_pairs.push_back(fm_addr);
       fm_pairs.push_back((unsigned char)value);
       if (fm_pairs.size() >= (size_t)(ASID_FM_MAX_PAIRS * 2)) asid_flush_fm();
@@ -382,6 +384,41 @@ void ASIDBackend::write(addr_t reg, data_t value, uint16_t cycles)
   const unsigned chip = (unsigned)(reg >> 5);
   if (chip >= ASID_MAXSID) return;
   asid_dump((unsigned short)(reg & 0x1f), (unsigned char)value, (int)chip + 1);
+}
+
+void ASIDBackend::hush(void)
+{
+  if (!port_is_open) return;
+  asid_clear(); /* Drop what was not sent */
+  for (int sid = 1; sid <= nosids && sid <= ASID_MAXSID; sid++) {
+    for (uint16_t r = 0; r <= 0x18; r++) asid_dump(r, 0x00, sid);
+  }
+  const auto send = [this](unsigned r, unsigned value) {
+    if (!fm_known[r]) return;
+    fm_pairs.push_back((unsigned char)r);
+    fm_pairs.push_back((unsigned char)value);
+    if (fm_pairs.size() >= (size_t)(ASID_FM_MAX_PAIRS * 2)) asid_flush_fm();
+  };
+  /* Attenuate operators, then key off */
+  for (unsigned r = 0x40; r <= 0x55; r++) send(r, 0x3f);
+  for (unsigned r = 0xb0; r <= 0xb8; r++) send(r, fm_regs[r] & ~0x20u);
+  send(0xbd, fm_regs[0xbd] & ~0x1fu);
+  asid_flush();
+}
+
+void ASIDBackend::restore_fm(void)
+{
+  if (!port_is_open) return;
+  /* Key on last */
+  const auto send = [this](unsigned r) {
+    if (!fm_known[r]) return;
+    fm_pairs.push_back((unsigned char)r);
+    fm_pairs.push_back(fm_regs[r]);
+    if (fm_pairs.size() >= (size_t)(ASID_FM_MAX_PAIRS * 2)) asid_flush_fm();
+  };
+  for (unsigned r = 0x40; r <= 0x55; r++) send(r);
+  send(0xbd);
+  for (unsigned r = 0xb0; r <= 0xb8; r++) send(r);
 }
 
 void ASIDBackend::wait(uint16_t cycles)

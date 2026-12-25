@@ -283,6 +283,7 @@ void AsidSessionSink::restore(Machine & machine)
     }
     sent_chips_ = static_cast<uint8_t>(sent_chips_ | (1u << c));
   }
+  asid_.flush(); /* SID 1 ahead of FM/OPL: a receiver can wait for it after a long pause */
   /* Settings first, then pitch, key on last */
   const auto send = [this](unsigned r) {
     if (!fm_written_[r]) return;

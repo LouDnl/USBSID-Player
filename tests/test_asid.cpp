@@ -705,6 +705,45 @@ int test_fm_message(void)
   return 0;
 }
 
+int test_hush_and_restore(void)
+{
+  Rig r;
+  r.be.nosids = 2;
+  r.be.write(0x04, 0x41, 0);        /* never sent */
+  fm_write(r.be, 0x40, 0x12);
+  fm_write(r.be, 0xb0, 0x31);
+  fm_write(r.be, 0xbd, 0x3f);
+  r.be.asid_flush_fm();
+  r.clear();
+
+  r.be.hush();
+  US_CHECK_EQ_U(g_sent.size(), 3, "FM and one message per SID of the tune");
+  if (g_sent.size() == 3) {
+    Bytes fm;
+    US_CHECK(fw_decode_fm(g_sent[0], fm) && fm == (Bytes{ 0x40, 0x3f, 0xb0, 0x11, 0xbd, 0x20 }),
+             "operators attenuated, keys off, pitch kept");
+    for (size_t m = 1; m < 3; m++) {
+      const std::vector<std::pair<int, int> > w = fw_decode_sid(g_sent[m]);
+      US_CHECK_EQ_U(w.size(), 25, "all registers of a SID");
+      bool zero = true;
+      for (const std::pair<int, int> & x : w) zero = zero && x.second == 0;
+      US_CHECK(zero, "and all are zero");
+      US_CHECK_EQ_U(g_sent[m][2], m == 1 ? 0x4e : 0x50, "SID address");
+    }
+  }
+  r.clear();
+
+  r.be.restore_fm();
+  r.be.flush();
+  US_CHECK_EQ_U(g_sent.size(), 1, "one FM message");
+  if (g_sent.size() == 1) {
+    Bytes fm;
+    US_CHECK(fw_decode_fm(g_sent[0], fm) && fm == (Bytes{ 0x40, 0x12, 0xbd, 0x3f, 0xb0, 0x31 }),
+             "values of the tune are back, key on last");
+  }
+  return 0;
+}
+
 int test_fm_mask_byte_boundary(void)
 {
   /* 4 pairs = 8 bytes = 2 mask bytes ~ data byte 7 (last) bit 7 set lands in mask byte 1 bit 0 */
@@ -965,6 +1004,7 @@ int us_test_asid(void)
   test_mid_frame_flush_covers_all_chips();
   test_reset_drops_pending();
   test_fm_message();
+  test_hush_and_restore();
   test_fm_mask_byte_boundary();
   test_fm_autoflush_at_16_pairs();
   test_fm_before_sid_in_flush();

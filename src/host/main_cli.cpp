@@ -2290,6 +2290,9 @@ int main(int argc, char ** argv)
     }
 #endif
     if (no_device) return;
+#if US_HAVE_RTMIDI
+    if (output == OutputMode::ASID) { asid.hush(); return; }
+#endif
     /* Board MUTE for the immediate silence, zeroed registers keep it silent after unmute */
     /* physical_reg(): follow -f/-fa to the socket the tune plays on */
     for (data_t r = 0; r <= 0x18; r++) usb.write(machine.sid().physical_reg(r), 0x00, 4);
@@ -2307,6 +2310,22 @@ int main(int argc, char ** argv)
     }
 #endif
     if (no_device) return;
+#if US_HAVE_RTMIDI
+    if (output == OutputMode::ASID) {
+      asid.reset();
+      const uint8_t chips = std::min<uint8_t>(std::max<uint8_t>(sid_config.count, 1), ASID_MAXSID);
+      for (uint8_t c = 0; c < chips; c++) {
+        for (data_t r = 0; r <= 0x18; r++) {
+          const addr_t reg = static_cast<addr_t>(c * 0x20 + r);
+          asid.write(reg, machine.sid().output_value(reg), 0);
+        }
+      }
+      asid.flush(); /* SID 1 ahead of FM/OPL: a receiver can wait for it after a long pause */
+      asid.restore_fm();
+      asid.flush();
+      return;
+    }
+#endif
     /* Unmute first, then restore the registers */
     usb.mute(false);
     for (data_t r = 0; r <= 0x18; r++)

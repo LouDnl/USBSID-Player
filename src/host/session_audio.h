@@ -86,7 +86,7 @@ struct ScopeWindow {
 /**
  * @brief reSIDfp into default audio device, or into a null device when muted
  *
- * Scope, filter and panning calls are safe from any thread while sink lives
+ * Scope, volume, filter and panning calls are safe from any thread while sink lives
  * Settings reach synthesis in prepare(), restore() and frame_done(),
  * none of which run while session is paused, seeking or ended
  */
@@ -156,6 +156,18 @@ class AudioSessionSink final : public SessionSink
     float load(void) const { return load_.percent(); }
 
     /**
+     * @brief Set SID and FM volume, heard after the queued audio, kept over tunes, any thread
+     *
+     * @param sid_percent  0-300
+     * @param fm_percent   0-300
+     */
+    void set_volume(int sid_percent, int fm_percent)
+    {
+      sid_volume_.store(sid_percent);
+      fm_volume_.store(fm_percent);
+    }
+
+    /**
      * @brief Set filter of every chip, kept over tunes, any thread
      *
      * A 6581 curve or range change rebuilds reSIDfp tables on engine thread
@@ -213,6 +225,10 @@ class AudioSessionSink final : public SessionSink
     LoadMeter load_;
     std::chrono::steady_clock::time_point frame_t0_;
     bool frame_timed_ = false;
+
+    /* Volume in percent, read by synthesis */
+    std::atomic<int> sid_volume_{ 100 };
+    std::atomic<int> fm_volume_{ 100 };
 
     /* Filter and panning. ctl_lock_ guards everything down to single_ */
     std::mutex ctl_lock_;

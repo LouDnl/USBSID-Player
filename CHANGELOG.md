@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Add a volume setting that applies while a song plays to the audio session sink
 * Fix a mute or option change getting lost in Session when playback stops or loads before it was taken
 * End playback in Session when the board gets unplugged
 * Fix a paused program breaking after resume in Session: a pause holds the engine and types no RUN/STOP

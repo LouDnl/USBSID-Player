@@ -535,6 +535,76 @@ int test_logical_reg(void)
   return 0;
 }
 
+/** @brief Loudest sample of latest mix, -1 without a full window */
+int mix_peak(const AudioSessionSink & sink)
+{
+  std::vector<int16_t> voices(2048 * 3);
+  std::vector<int16_t> mix(2048 * 2);
+  const ScopeWindow w = sink.read_scope(voices.data(), 2048, voices.size(), nullptr, mix.data());
+  if (w.frames != 2048) return -1;
+  int peak = 0;
+  for (size_t i = 0; i < w.frames * w.channels; i++) peak = std::max(peak, std::abs(static_cast<int>(mix[i])));
+  return peak;
+}
+
+/** @brief Wait until latest mix is above or below a level */
+bool wait_peak(const AudioSessionSink & sink, bool loud)
+{
+  for (int i = 0; i < 1000; i++) {
+    const int peak = mix_peak(sink);
+    if (peak >= 0 && (loud ? peak > 2000 : peak < 200)) return true;
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  printf("  last peak %d\n", mix_peak(sink));
+  return false;
+}
+
+/** @brief Volume and mutes reach a playing software audio output without a new start */
+int test_live_volume_and_mute(void)
+{
+  Session s;
+  AudioSinkOptions options;
+  options.muted = true;
+  AudioSessionSink * sink = new AudioSessionSink(options);
+  sink->set_scope(true);
+  s.set_sink(std::unique_ptr<SessionSink>(sink));
+  SessionOptions o;
+  o.default_song_ms = 0;
+  s.set_options(o);
+
+  std::vector<data_t> f(0x7c, 0);
+  memcpy(f.data(), "PSID", 4);
+  f[0x05] = 2; f[0x07] = 0x7c;
+  f[0x08] = 0x10; f[0x0a] = 0x10; f[0x0c] = 0x10;
+  f[0x0f] = 1; f[0x11] = 1;
+  /* Init holds a sawtooth of voice 1 at full volume, play writes its pitch: a chip
+   * mute takes effect at a write */
+  const data_t code[] = { 0xa9, 0xf0, 0x8d, 0x06, 0xd4, 0xa9, 0x20, 0x8d, 0x01, 0xd4,
+                          0xa9, 0x0f, 0x8d, 0x18, 0xd4, 0xa9, 0x21, 0x8d, 0x04, 0xd4, 0x60,
+                          0xa9, 0x20, 0x8d, 0x01, 0xd4, 0x60 };
+  f[0x0d] = 21;
+  f.insert(f.end(), code, code + sizeof(code));
+  US_CHECK(s.load(f.data(), f.size()) && s.play(), "plays");
+  US_CHECK(wait_peak(*sink, true), "voice is heard");
+
+  const uint64_t frames = s.status().frames;
+  sink->set_volume(0, 100);
+  US_CHECK(wait_peak(*sink, false), "SID volume 0 is silent");
+  sink->set_volume(100, 100);
+  US_CHECK(wait_peak(*sink, true), "and back");
+
+  s.set_mute(1, 1, true);
+  US_CHECK(wait_peak(*sink, false), "muted voice is silent");
+  s.set_mute(1, 1, false);
+  US_CHECK(wait_peak(*sink, true), "unmuted voice is heard");
+  s.set_mute(1, 0, true);
+  US_CHECK(wait_peak(*sink, false), "muted chip is silent");
+  s.set_mute(1, 0, false);
+  US_CHECK(s.status().frames > frames && s.status().playing, "song never started again");
+  s.stop();
+  return 0;
+}
+
 } /* namespace */
 
 int us_test_scope_tee(void)
@@ -550,6 +620,7 @@ int us_test_scope_tee(void)
   test_tee_session();
   test_fan_raw_shadow();
   test_logical_reg();
+  test_live_volume_and_mute();
 
   US_TEST_END("scope_tee");
 }

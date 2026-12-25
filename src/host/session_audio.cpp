@@ -80,6 +80,7 @@ AudioSessionSink::AudioSessionSink(const AudioSinkOptions & options)
   scope_buf_.resize(kChunkFrames * 3u * kMaxSoftSids);
   fm_buf_.resize(kChunkFrames);
   for (std::atomic<SidPan> & p : pans_) p.store(SidPan::Center);
+  set_volume(options_.sid_volume, options_.fm_volume);
 }
 
 AudioSessionSink::~AudioSessionSink(void)
@@ -116,8 +117,6 @@ bool AudioSessionSink::prepare(Machine & machine, const SidFile * tune)
                        options_.quality, model, options_.stereo)) {
     return false;
   }
-  soft_.set_sid_gain(gain(options_.sid_volume));
-  soft_.set_fm_gain(gain(options_.fm_volume));
   {
     std::lock_guard<std::mutex> lk(ctl_lock_);
     tune_layout_ = (tune != nullptr) ? tune->pan_layout : SidPanLayout::Standard;
@@ -311,6 +310,9 @@ void AudioSessionSink::publish_pans_(void)
 
 void AudioSessionSink::apply_controls_(void)
 {
+  soft_.set_sid_gain(gain(sid_volume_.load()));
+  soft_.set_fm_gain(gain(fm_volume_.load()));
+
   const bool scope = scope_want_.load();
   if (scope != soft_.scope()) {
     soft_.set_scope(scope);

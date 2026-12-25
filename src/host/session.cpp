@@ -34,6 +34,13 @@
 
 #include "prgfile.h"
 #include "vic_timing.h"
+#if US_SESSION_DISK
+#include "d64.h"
+#include "vdrive.h"
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#include "drive1541.h"
+#endif
+#endif
 
 namespace usbsid {
 
@@ -61,6 +68,96 @@ bool is_sid_file(const data_t * bytes, size_t len)
   return len >= 4 && (bytes[0] == 'P' || bytes[0] == 'R') &&
          bytes[1] == 'S' && bytes[2] == 'I' && bytes[3] == 'D';
 }
+
+#if US_SESSION_DISK
+/** @brief Read a D64, empty with error for other images */
+std::shared_ptr<D64Image> parse_disk(const data_t * bytes, size_t len, std::string & error)
+{
+  if (bytes == nullptr || len == 0) {
+    error = "no file";
+    return nullptr;
+  }
+  const bool g64 = len >= 8 && memcmp(bytes, "GCR-1541", 8) == 0;
+  const bool d71 = len == 349696 || len == 351062;
+  const bool d81 = len == 819200 || len == 822400;
+  if (g64 || d71 || d81) {
+    error = std::string(g64 ? "G64" : d71 ? "D71" : "D81") + " images are not supported, D64 only";
+    return nullptr;
+  }
+  std::shared_ptr<D64Image> image = std::make_shared<D64Image>();
+  if (!image->parse(bytes, len, error)) return nullptr;
+  return image;
+}
+
+/** @brief True for a directory entry that can be started */
+bool is_program(const VFile & f) { return f.type == 2 && f.size > 2; }
+
+void describe_disk(const D64Image & image, SessionDisk & out)
+{
+  out.name = image.name();
+  out.id = image.id();
+  out.free_blocks = image.free_blocks();
+  out.files.clear();
+  for (const VFile & f : image.files()) {
+    out.files.push_back({ f.name, f.type, f.blocks, is_program(f) });
+  }
+}
+
+/**
+ * @brief True once BASIC reports READY. below the LOADING of a LOAD
+ *
+ * Keys typed during a serial transfer get lost, following line waits for this
+ */
+bool load_done(Ram & ram)
+{
+  /* Screen codes of LOADING and READY. */
+  static const data_t kLoading[] = { 12, 15, 1, 4, 9, 14, 7 };
+  static const data_t kReady[] = { 18, 5, 1, 4, 25, 46 };
+  const auto row_starts = [&ram](unsigned row, const data_t * text, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+      if (ram.dma_read(static_cast<addr_t>(0x0400 + row * 40 + i)) != text[i]) return false;
+    }
+    return true;
+  };
+  bool loading = false;
+  for (unsigned row = 0; row < 25; row++) {
+    if (loading && row_starts(row, kReady, sizeof(kReady))) return true;
+    if (row_starts(row, kLoading, sizeof(kLoading))) loading = true;
+  }
+  return false;
+}
+
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+/** @brief Cycles a 1541 runs alone, its DOS starts up in about a second */
+constexpr uint64_t kDriveWarmUp = 2000000;
+
+/**
+ * @brief Keys that name a file in a LOAD line
+ *
+ * Characters without a key, and those a drive reads as syntax, become a ? wildcard
+ */
+void type_name(const std::string & name, std::deque<KeyPos> & out)
+{
+  for (const char c : name) {
+    const uint8_t u = static_cast<uint8_t>(c);
+    const bool shifted = (u >= 0xc1 && u <= 0xda);
+    const bool plain = u >= 0x20 && u <= 0x5f && strchr("\",:=*?", c) == nullptr;
+    KeyPos key;
+    if (shifted && key_for_char(static_cast<char>(u - 0x80), key)) key.shift = true;
+    else if (!plain || !key_for_char(c, key)) key_for_char('?', key);
+    out.push_back(key);
+  }
+}
+
+void type_line(const std::string & text, std::deque<KeyPos> & out)
+{
+  for (const char c : text) {
+    KeyPos key;
+    if (key_for_char(c, key)) out.push_back(key);
+  }
+}
+#endif
+#endif
 
 } /* namespace */
 
@@ -120,6 +217,7 @@ bool Session::load(const data_t * bytes, size_t len, uint16_t song)
   ended_ = failed_ = false;
   error_[0] = 0;
   lengths_ = SongLengths{};
+  release_disk();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   blank_picture();
 #endif
@@ -150,6 +248,120 @@ bool Session::load(const data_t * bytes, size_t len, uint16_t song)
   update_status();
   return true;
 }
+
+#if US_SESSION_DISK
+bool Session::read_disk(const data_t * bytes, size_t len, SessionDisk & out, std::string & error)
+{
+  const std::shared_ptr<D64Image> image = parse_disk(bytes, len, error);
+  if (!image) return false;
+  describe_disk(*image, out);
+  return true;
+}
+
+bool Session::load_disk(const data_t * bytes, size_t len, const char * name)
+{
+  std::string error;
+  std::shared_ptr<D64Image> image = parse_disk(bytes, len, error);
+  size_t entry = 0;
+  if (image) {
+    const VFile * f = (name != nullptr) ? image->find_program(name) : image->first_program();
+    entry = (f != nullptr) ? static_cast<size_t>(f - image->files().data()) : image->files().size();
+  }
+  return load_disk_program(std::move(image), entry, name == nullptr, error);
+}
+
+bool Session::load_disk_entry(const data_t * bytes, size_t len, size_t entry)
+{
+  std::string error;
+  std::shared_ptr<D64Image> image = parse_disk(bytes, len, error);
+  return load_disk_program(std::move(image), entry, false, error);
+}
+
+/** @brief Take one program of an image as loaded file, empty image fails with error */
+bool Session::load_disk_program(std::shared_ptr<D64Image> image, size_t entry, bool first,
+                                const std::string & error)
+{
+  stop();
+  std::lock_guard<std::mutex> lk(lock_);
+  loaded_ = false;
+  ended_ = failed_ = false;
+  error_[0] = 0;
+  lengths_ = SongLengths{};
+  release_disk();
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  blank_picture();
+#endif
+  if (!image) {
+    fail(error.c_str());
+    update_status();
+    return false;
+  }
+  if (entry >= image->files().size() || !is_program(image->files()[entry])) {
+    fail(first ? "the disk holds no program" : "no such program on the disk");
+    update_status();
+    return false;
+  }
+  const VFile & f = image->files()[entry];
+  bytes_.assign(f.data, f.data + f.size);
+  is_sid_ = false;
+  start_song_ = 0;
+  if (!load_file(0)) {
+    fail("not a valid program");
+    update_status();
+    return false;
+  }
+  boot_disk_ = disk_ = std::move(image);
+  disk_entry_ = entry;
+  disk_first_ = first;
+  ++disk_serial_;
+  loaded_ = true;
+  frame_ = song_frame0_ = 0;
+  anchor_shown(0);
+  update_status();
+  return true;
+}
+
+bool Session::insert_disk(const data_t * bytes, size_t len)
+{
+  std::string error;
+  std::shared_ptr<D64Image> image = parse_disk(bytes, len, error);
+  if (!image) return false;
+  {
+    const std::unique_lock<std::mutex> lk = lock_as_caller();
+    if (!boot_disk_ || !running_) return false;
+  }
+  run_or_queue([this, image](void) {
+    if (!player_.playing()) return;
+    /* Drive lets go of old image before it goes */
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    if (drive1541_) drive1541_->swap(image.get());
+#endif
+    if (vdrive_) {
+      vdrive_->set_disk(image->files().data(), image->files().size(), image->name(), image->id(),
+                        static_cast<int>(image->free_blocks()));
+    }
+    disk_ = image;
+    ++disk_serial_;
+  });
+  return true;
+}
+
+bool Session::disk(SessionDisk & out) const
+{
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
+  if (!disk_) return false;
+  describe_disk(*disk_, out);
+  return true;
+}
+
+void Session::set_drive(SessionDrive drive, const data_t * rom, size_t len)
+{
+  const std::unique_lock<std::mutex> lk = lock_as_caller();
+  drive_choice_ = drive;
+  drive_rom_.clear();
+  if (rom != nullptr && len == kSessionDriveRomSize) drive_rom_.assign(rom, rom + len);
+}
+#endif
 
 bool Session::play(void)
 {
@@ -188,6 +400,7 @@ void Session::stop(void)
     sink_->stopped();
   }
   player_.stop();
+  detach_drive();
   paused_ = false;
   seek_to_ = 0;
   update_status();
@@ -305,7 +518,17 @@ void Session::set_joystick(uint8_t port, uint8_t bits)
 
 void Session::release_input(void)
 {
-  run_or_queue([this](void) { drop_input(); });
+  run_or_queue([this](void) {
+#if US_SESSION_DISK
+    /* Start of a disk program stays in the keyboard queue */
+    if (starting_) {
+      input_.release_all();
+      typing_.clear();
+      return;
+    }
+#endif
+    drop_input();
+  });
 }
 
 void Session::type_text(const std::string & text)
@@ -379,6 +602,9 @@ void Session::engine(void)
     sink_->frame_begin();
     player_.run_frame();
     ++frame_;
+#if US_SESSION_DISK
+    if (vdrive_) vdrive_->refresh();
+#endif
 
     const bool seeking = (seek_to_ != 0);
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
@@ -461,6 +687,10 @@ bool Session::begin(void)
 
   if (!loaded_) { fail("nothing loaded"); return false; }
   if (!sink_) { fail("no output chosen"); return false; }
+  detach_drive();
+#if US_SESSION_DISK
+  if (boot_disk_ && !prepare_disk()) return false;
+#endif
 
   machine_->mmu().roms = custom_roms_ ? rom_store_->roms() : Roms{};
   if (!sink_->attach(*machine_)) { fail("the output is not available"); return false; }
@@ -492,11 +722,21 @@ bool Session::begin(void)
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   update_capture(); /* A program runs its first frames in init_prg() */
 #endif
+#if US_SESSION_DISK
+  /* Simple drive goes in before RUN, a program can load while init_prg() still runs. A 1541
+   * boots beside an idle program and is attached afterwards */
+  const bool hooked = boot_disk_ && drive_choice_ == SessionDrive::Simple;
+  player_.set_booted_hook(hooked ? +[](void * self) { static_cast<Session *>(self)->attach_drive(); }
+                                 : nullptr, this);
+#endif
   const bool started = player_.is_prg() ? player_.init_prg() : player_.init_tune(0);
   if (!started) {
     fail(player_.needs_roms() ? "needs the C64 BASIC and KERNAL ROMs" : "cannot start");
     return false;
   }
+#if US_SESSION_DISK
+  if (boot_disk_ && !hooked) attach_drive();
+#endif
 
   pacer_.start(vic_cycles_per_frame(machine_->video_model()),
                machine_->vic().timing().clock_hz);
@@ -518,6 +758,16 @@ bool Session::load_file(uint16_t song)
 void Session::apply_input(void)
 {
   input_.apply(*machine_);
+#if US_SESSION_DISK
+  while (!start_keys_.empty() && player_.tap_key(start_keys_.front())) start_keys_.pop_front();
+  if (!start_keys_.empty()) return; /* typed text follows */
+  /* A program that starts itself never gets there, its second line stays untyped */
+  if (!loaded_keys_.empty() && !player_.typing() && load_done(machine_->ram())) {
+    start_keys_.swap(loaded_keys_);
+    return;
+  }
+  if (starting_ && !player_.typing()) starting_ = false;
+#endif
   size_t done = 0;
   while (done < typing_.size()) {
     KeyPos key;
@@ -532,8 +782,115 @@ void Session::drop_input(void)
 {
   input_.release_all();
   typing_.clear();
+#if US_SESSION_DISK
+  start_keys_.clear();
+  loaded_keys_.clear();
+  starting_ = false;
+#endif
   machine_->keyboard().reset();
 }
+
+/** @brief Take drive off machine, disk in it is loaded one again (lock held) */
+void Session::detach_drive(void)
+{
+#if US_SESSION_DISK
+  if (vdrive_) {
+    machine_->mmu().attach_io1(nullptr);
+    vdrive_.reset();
+  }
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (drive1541_) {
+    machine_->bus().attach_extra(nullptr);
+    drive1541_.reset();
+  }
+#endif
+  if (disk_ != boot_disk_) {
+    disk_ = boot_disk_;
+    ++disk_serial_;
+  }
+#endif
+}
+
+/** @brief Forget loaded disk (lock held) */
+void Session::release_disk(void)
+{
+  detach_drive();
+#if US_SESSION_DISK
+  if (disk_) ++disk_serial_;
+  boot_disk_.reset();
+  disk_.reset();
+#endif
+}
+
+#if US_SESSION_DISK
+/** @brief Check drive and output, set file bytes of the chosen drive (lock held) */
+bool Session::prepare_disk(void)
+{
+  if (!sink_->takes_disk()) {
+    fail("D64 disks are not served to this output");
+    return false;
+  }
+  const VFile & f = boot_disk_->files()[disk_entry_];
+  if (drive_choice_ == SessionDrive::Simple) {
+    bytes_.assign(f.data, f.data + f.size);
+    return true;
+  }
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (drive_rom_.empty()) {
+    fail("the 1541 needs its 16 KB DOS ROM");
+    return false;
+  }
+  /* Drive loads program: boot to BASIC with an empty one, then type LOAD */
+  static const data_t kIdle[] = { 0x01, 0x08, 0x07, 0x08, 0x0a, 0x00, 0x8f, 0x00, 0x00, 0x00 };
+  bytes_.assign(kIdle, kIdle + sizeof(kIdle));
+  return true;
+#else
+  fail("the 1541 is not part of this build");
+  return false;
+#endif
+}
+
+/** @brief Put chosen drive with loaded disk on a booted machine (lock held) */
+void Session::attach_drive(void)
+{
+  start_keys_.clear();
+  loaded_keys_.clear();
+  starting_ = true;
+  const D64Image & image = *disk_;
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  if (drive_choice_ == SessionDrive::Drive1541) {
+    /* Own 6502 and DOS, wired to CIA2 by the bus clock */
+    drive1541_.reset(new Drive1541(machine_->cia2(), machine_->vic().timing().clock_hz));
+    drive1541_->load_rom(drive_rom_.data(), drive_rom_.size());
+    drive1541_->insert(&image);
+    drive1541_->warm_up(kDriveWarmUp);
+    machine_->bus().attach_extra(drive1541_.get());
+
+    const VFile & f = image.files()[disk_entry_];
+    type_line("load\"", start_keys_);
+    if (disk_first_) type_line("*", start_keys_);
+    else type_name(f.name, start_keys_);
+    type_line("\",8,1\n", start_keys_);
+    PrgFile program;
+    if (prgfile_parse(f.data, f.size, program) && !program.is_basic()) {
+      const unsigned entry = program.has_sys_stub ? program.sys_addr : program.load_addr;
+      type_line("sys" + std::to_string(entry) + "\n", loaded_keys_);
+    } else {
+      type_line("run\n", loaded_keys_);
+    }
+    return;
+  }
+#endif
+  vdrive_.reset(new VirtualDrive(machine_->ram(), machine_->mmu().io1(), image.files().data(),
+                                 image.files().size(), image.name(), image.id()));
+  vdrive_->set_disk(image.files().data(), image.files().size(), image.name(), image.id(),
+                    static_cast<int>(image.free_blocks()));
+  machine_->mmu().attach_io1(vdrive_.get());
+  /* KERNAL has booted: vectors are set. Programs read device they came from in $ba */
+  vdrive_->install();
+  machine_->ram().dma_write(0x00ba, 8);
+}
+#endif
 
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
 /**
@@ -705,6 +1062,18 @@ void Session::update_status(void)
   s.resyncs = pacer_.resyncs();
   s.underruns = sink_ ? sink_->underruns() : 0;
   s.clipped = sink_ ? sink_->clipped() : 0;
+#if US_SESSION_DISK
+  s.disk = static_cast<bool>(boot_disk_);
+  bool drive_1541 = false;
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  drive_1541 = static_cast<bool>(drive1541_);
+#endif
+  s.drive_1541 = drive_1541;
+  s.disk_serial = disk_serial_;
+  s.file_calls = vdrive_ ? vdrive_->calls() : 0;
+  s.disk_files = disk_ ? static_cast<uint16_t>(disk_->files().size()) : 0;
+  snprintf(s.disk_name, sizeof(s.disk_name), "%s", disk_ ? disk_->name() : "");
+#endif
   snprintf(s.sink, sizeof(s.sink), "%s", sink_ ? sink_->name() : "");
   snprintf(s.error, sizeof(s.error), "%s", error_);
 }

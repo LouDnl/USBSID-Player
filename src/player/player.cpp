@@ -286,6 +286,8 @@ bool Player::init_prg(void)
     ram.dma_write(0x030e, index);
   }
 
+  if (booted_ != nullptr) booted_(booted_ctx_);
+
   Keyboard & keys = machine_.keyboard();
   keys.reset();
 

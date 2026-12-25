@@ -161,6 +161,7 @@ class OnboardSessionSink final : public SessionSink
     void paused(bool paused) override;
     void mute(uint8_t chip, uint8_t voice, bool muted) override;
     bool can_seek(void) const override { return false; }
+    bool takes_disk(void) const override { return false; }
 
   private:
     using Clock = std::chrono::steady_clock;

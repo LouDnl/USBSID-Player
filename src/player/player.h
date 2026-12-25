@@ -57,6 +57,18 @@ class Player
 
     /** @brief Boot a machine, load the program and start it by typing RUN or SYS at the prompt */
     bool init_prg(void);
+
+    /**
+     * @brief Call fn after KERNAL boot of init_prg(), before program is started
+     *
+     * KERNAL vectors are set at that point, attach a device that hooks them from fn.
+     * Not called without ROMs, nullptr for none
+     */
+    void set_booted_hook(void (*fn)(void *), void * ctx)
+    {
+      booted_ = fn;
+      booted_ctx_ = ctx;
+    }
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
     /**
      * @brief Load another program into running machine and start it with RUN
@@ -148,6 +160,8 @@ class Player
     bool is_prg_ = false;
     bool keep_video_ = false;
     bool basic_tune_ = false; /* set by load_sid for an RSID BASIC tune */
+    void (*booted_)(void *) = nullptr;
+    void * booted_ctx_ = nullptr;
     uint16_t song_ = 1;
     addr_t reloc_addr_ = 0;
     bool loaded_ = false;

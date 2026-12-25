@@ -54,11 +54,44 @@
 #include "songlengths.h"
 #include "types.h"
 #include "vic_timing.h"
+/* D64 disks, needs d64.cpp and vdrive.cpp of the build, drive1541.cpp with US_C64_DISPLAY */
+#ifndef US_SESSION_DISK
+#define US_SESSION_DISK 0
+#endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
 #include "vic_render.h"
 #endif
 
 namespace usbsid {
+
+class D64Image;
+class Drive1541;
+class VirtualDrive;
+
+/** @brief Size of a 1541 DOS ROM */
+constexpr size_t kSessionDriveRomSize = 16384;
+
+/** @brief Drive a D64 is served by */
+enum class SessionDrive : uint8_t {
+  Simple,     /* KERNAL level, loads at once, fastloaders do not work */
+  Drive1541,  /* emulated 1541 with its DOS ROM, needs US_C64_DISPLAY */
+};
+
+/** @brief One directory entry of a disk */
+struct SessionDiskFile {
+  std::string name;      /* PETSCII */
+  uint8_t type = 2;      /* 1 SEQ, 2 PRG, 3 USR */
+  uint16_t blocks = 0;
+  bool program = false;  /* can be started */
+};
+
+/** @brief Directory of a disk */
+struct SessionDisk {
+  std::string name;  /* PETSCII */
+  std::string id;    /* PETSCII */
+  unsigned free_blocks = 0;
+  std::vector<SessionDiskFile> files;  /* in directory order */
+};
 
 /** @brief Play time of a song with unknown length, 0 for no limit */
 constexpr uint32_t kSessionDefaultSongMs = 5u * 60u * 1000u;
@@ -171,6 +204,9 @@ class SessionSink
 
     /** @brief False when output cannot jump ahead in song */
     virtual bool can_seek(void) const { return true; }
+
+    /** @brief False when output cannot play a program with a disk */
+    virtual bool takes_disk(void) const { return true; }
 };
 
 /** @brief Discards everything, unpaced or wall clock paced */
@@ -270,6 +306,12 @@ struct SessionStatus {
   uint32_t resyncs = 0;
   uint64_t underruns = 0;
   uint64_t clipped = 0;
+  bool disk = false;           /* A D64 is loaded */
+  bool drive_1541 = false;     /* Served by emulated 1541 */
+  uint32_t disk_serial = 0;    /* Advances when disk in drive changes */
+  uint32_t file_calls = 0;     /* KERNAL calls served by simple drive */
+  uint16_t disk_files = 0;     /* Directory entries of disk in drive */
+  char disk_name[24] = { 0 };  /* PETSCII */
   char sink[16] = { 0 };
   char error[96] = { 0 };
 };
@@ -328,6 +370,58 @@ class Session
      * @param song   1 based subtune, 0 for the file default
      */
     bool load(const data_t * bytes, size_t len, uint16_t song = 0);
+
+#if US_SESSION_DISK
+    /**
+     * @brief Read directory of a disk image, false with error for anything but a D64
+     *
+     * @param bytes  file contents
+     * @param len    length
+     * @param out    directory
+     * @param error  why false is returned
+     */
+    static bool read_disk(const data_t * bytes, size_t len, SessionDisk & out,
+                          std::string & error);
+
+    /**
+     * @brief Copy a D64 and choose one of its programs, stops playback first
+     *
+     * play() starts it with the disk in drive 8. Disk is read only
+     *
+     * @param bytes  file contents
+     * @param len    length
+     * @param name   PETSCII, wildcards as on a drive, nullptr for first program
+     * @return false for a bad image or without such a program (see status().error)
+     */
+    bool load_disk(const data_t * bytes, size_t len, const char * name = nullptr);
+
+    /** @brief Like load_disk(), program chosen by its place in SessionDisk::files */
+    bool load_disk_entry(const data_t * bytes, size_t len, size_t entry);
+
+    /**
+     * @brief Swap disk of a playing program, no reset
+     *
+     * Following play() starts again with disk of load_disk()
+     *
+     * @return false for a bad image or without a playing disk program
+     */
+    bool insert_disk(const data_t * bytes, size_t len);
+
+    /** @brief Directory of disk in drive, false without a loaded D64 */
+    bool disk(SessionDisk & out) const;
+
+    /**
+     * @brief Choose drive of a D64, applied at following play(), kept until changed
+     *
+     * play() fails when 1541 is chosen without a ROM or is not part of build, it
+     * never falls back to simple drive
+     *
+     * @param drive  drive
+     * @param rom    1541 DOS ROM, copied, nullptr for none
+     * @param len    kSessionDriveRomSize
+     */
+    void set_drive(SessionDrive drive, const data_t * rom = nullptr, size_t len = 0);
+#endif
 
     /**
      * @brief Start the loaded file and the engine thread
@@ -467,6 +561,14 @@ class Session
     uint32_t song_length_ms(void) const;
     void fail(const char * message);
     void update_status(void);
+#if US_SESSION_DISK
+    bool load_disk_program(std::shared_ptr<D64Image> image, size_t entry, bool first,
+                           const std::string & error);
+    bool prepare_disk(void);
+    void attach_drive(void);
+#endif
+    void detach_drive(void);
+    void release_disk(void);
     uint64_t shown_frames(void) const;
     void anchor_shown(uint64_t shown);
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
@@ -489,6 +591,24 @@ class Session
     bool loaded_ = false;
     bool is_sid_ = false;
     uint16_t start_song_ = 0;
+
+#if US_SESSION_DISK
+    /* Images outlive drives that point into them */
+    std::shared_ptr<D64Image> boot_disk_;  /* of load_disk(), empty without one */
+    std::shared_ptr<D64Image> disk_;       /* in drive */
+    size_t disk_entry_ = 0;                /* program of boot_disk_ */
+    bool disk_first_ = false;              /* that program was not named */
+    uint32_t disk_serial_ = 0;
+    SessionDrive drive_choice_ = SessionDrive::Simple;
+    std::vector<data_t> drive_rom_;
+    std::unique_ptr<VirtualDrive> vdrive_;
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+    std::unique_ptr<Drive1541> drive1541_;
+#endif
+    std::deque<KeyPos> start_keys_;        /* LOAD line of 1541, waits for queue */
+    std::deque<KeyPos> loaded_keys_;       /* RUN or SYS line of 1541, waits for end of load */
+    bool starting_ = false;                /* start of a disk program is being typed */
+#endif
 
     Pacer pacer_;
     uint64_t frame_ = 0;

@@ -151,6 +151,7 @@ class ScopeTeeSink final : public SessionSink
     void detach(Machine & machine) override;
     uint64_t underruns(void) const override { return real_->underruns(); }
     uint64_t clipped(void) const override { return real_->clipped(); }
+    bool takes_disk(void) const override { return real_->takes_disk(); }
     void set_file(const data_t * bytes, size_t len, bool is_sid) override
     {
       real_->set_file(bytes, len, is_sid);

@@ -436,6 +436,13 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/session.cpp)
   list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/host/session_onboard.cpp)
   list(APPEND US_CORE_INCLUDE_DIRS ${CMAKE_CURRENT_LIST_DIR}/src/host)
+  ### D64 disks of the session and the command line player, US_SESSION_DISK below
+  list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp)
+  list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp)
+  if(US_C64_DISPLAY)
+    list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/drive/via6522.cpp)
+    list(APPEND US_CORE_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp)
+  endif()
 endif()
 
 ### Add screen grab sources, shared by SIDEmu firmware update and C64 screen view
@@ -464,6 +471,8 @@ endif()
 add_library(usbsidcore STATIC ${US_CORE_SOURCES})
 target_include_directories(usbsidcore PUBLIC ${US_CORE_INCLUDE_DIRS})
 if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
+  target_include_directories(usbsidcore PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart)
+  target_compile_definitions(usbsidcore PUBLIC US_SESSION_DISK=1)
   find_package(Threads REQUIRED)
   target_link_libraries(usbsidcore PUBLIC Threads::Threads)
   ### kitty picture shared memory (vic_render.cpp): shm_open sits in librt before glibc 2.34
@@ -701,14 +710,18 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
     endif()
   endif()
 
+  ### main_cli.cpp names the 1541 in every build, usbsidcore carries it with C64_DISPLAY only
+  set(US_CLI_DRIVE_SOURCES "")
+  if(NOT US_C64_DISPLAY)
+    set(US_CLI_DRIVE_SOURCES
+      ${CMAKE_CURRENT_LIST_DIR}/src/drive/via6522.cpp
+      ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp)
+  endif()
   add_executable(${EXECUTABLE}
     ${CMAKE_CURRENT_LIST_DIR}/src/host/main_cli.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/host/cli_help.cpp
     ${CMAKE_CURRENT_LIST_DIR}/src/host/onboard_cli.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/src/drive/via6522.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp
+    ${US_CLI_DRIVE_SOURCES}
     ${US_HOST_SOURCES}
     ${US_RTMIDI_SOURCES}
   )
@@ -881,13 +894,20 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
     add_test(NAME ${t} COMMAND test_${t})
   endforeach()
 
-  ### The virtual drive is embedded-only and not in usbsidcore
-  target_sources(test_vdrive PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp)
+  ### Drives: usbsidcore has d64 and the virtual drive, the 1541 with C64_DISPLAY only
+  set(US_TEST_DRIVE_SOURCES "")
+  if(NOT US_C64_DISPLAY)
+    set(US_TEST_DRIVE_SOURCES
+      ${CMAKE_CURRENT_LIST_DIR}/src/drive/via6522.cpp
+      ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp)
+  endif()
   target_include_directories(test_vdrive PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart)
-  target_sources(test_d64 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp)
-  target_include_directories(test_d64 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart ${CMAKE_CURRENT_LIST_DIR}/src/file)
-  target_sources(test_drive1541 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp ${CMAKE_CURRENT_LIST_DIR}/src/drive/via6522.cpp ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp)
-  target_include_directories(test_drive1541 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart ${CMAKE_CURRENT_LIST_DIR}/src/file ${CMAKE_CURRENT_LIST_DIR}/src/drive)
+  target_include_directories(test_d64 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart)
+  target_include_directories(test_session PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart)
+  if(US_TEST_DRIVE_SOURCES)
+    target_sources(test_drive1541 PRIVATE ${US_TEST_DRIVE_SOURCES})
+  endif()
+  target_include_directories(test_drive1541 PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart)
 
   ### The command line help is CLI-only and not in usbsidcore, gates follow the CLI build
   target_sources(test_cli_help PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/host/cli_help.cpp)
@@ -953,9 +973,10 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
   target_sources(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_netdevice.cpp)
   target_sources(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/host/cli_help.cpp)
   target_include_directories(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/host)
-  target_sources(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart/vdrive.cpp ${CMAKE_CURRENT_LIST_DIR}/src/file/d64.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/src/drive/via6522.cpp ${CMAKE_CURRENT_LIST_DIR}/src/drive/drive1541.cpp)
-  target_include_directories(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart ${CMAKE_CURRENT_LIST_DIR}/src/file)
+  if(US_TEST_DRIVE_SOURCES)
+    target_sources(usplayer-test PRIVATE ${US_TEST_DRIVE_SOURCES})
+  endif()
+  target_include_directories(usplayer-test PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/cart)
   if(US_HAVE_RTMIDI)
     target_sources(usplayer-test PRIVATE
       ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_asid.cpp

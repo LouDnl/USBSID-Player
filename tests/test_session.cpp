@@ -1211,6 +1211,299 @@ int test_pause_during_seek(void)
   return 0;
 }
 
+#if US_SESSION_DISK
+/** @brief Remembers which volume values were written to the first SID */
+class MarkBackend final : public SidBackend
+{
+  public:
+    void write(addr_t reg, data_t value, uint16_t cycles) override
+    {
+      (void)cycles;
+      if (reg == 0x18) seen.fetch_or(1u << (value & 0x0f));
+    }
+    std::atomic<uint32_t> seen{ 0 };
+};
+
+class MarkSink final : public SessionSink
+{
+  public:
+    explicit MarkSink(bool disks = true) : disks_(disks) {}
+    const char * name(void) const override { return "mark"; }
+    SidBackend & backend(void) override { return marks; }
+    bool attach(Machine & machine) override { machine.set_sid_backend(marks); return true; }
+    bool prepare(Machine & machine, const SidFile * tune) override
+    {
+      (void)machine; (void)tune;
+      return true;
+    }
+    bool frame_done(const std::atomic<bool> & stopping) override
+    {
+      (void)stopping;
+      sleep_ms(1);
+      return true;
+    }
+    bool wall_clock(void) const override { return false; }
+    bool takes_disk(void) const override { return disks_; }
+
+    bool marked(uint8_t value) const { return (marks.seen.load() >> value) & 1u; }
+
+    MarkBackend marks;
+
+  private:
+    bool disks_;
+};
+
+struct DiskEntry {
+  const char * name;
+  std::vector<data_t> data;  /* load address first, at most one sector */
+};
+
+/** @brief 35 track D64, one sector per file on track 1 and following */
+std::vector<data_t> make_disk(const char * title, const std::vector<DiskEntry> & files)
+{
+  std::vector<data_t> img(174848, 0);
+  const auto at = [](int track, int sec) {
+    int n = 0;
+    for (int t = 1; t < track; t++) n += t < 18 ? 21 : (t < 25 ? 19 : (t < 31 ? 18 : 17));
+    return static_cast<size_t>(n + sec) * 256;
+  };
+  const auto put_name = [&img](size_t where, const char * name, size_t len) {
+    memset(&img[where], 0xa0, len);
+    memcpy(&img[where], name, std::min(len, strlen(name)));
+  };
+  const size_t bam = at(18, 0);
+  img[bam] = 18; img[bam + 1] = 1;
+  for (int t = 1; t <= 35; t++) img[bam + 4 * static_cast<size_t>(t)] = (t == 18) ? 0 : 17;
+  put_name(bam + 0x90, title, 16);
+  img[bam + 0xa2] = 'T'; img[bam + 0xa3] = '1';
+  img[at(18, 1) + 1] = 0xff;
+  for (size_t i = 0; i < files.size() && i < 8; i++) {
+    const size_t e = at(18, 1) + i * 32;
+    const int track = static_cast<int>(i) + 1;
+    img[e + 2] = 0x82;
+    img[e + 3] = static_cast<data_t>(track);
+    put_name(e + 5, files[i].name, 16);
+    img[e + 30] = 1;
+    const size_t s = at(track, 0);
+    img[s + 1] = static_cast<data_t>(files[i].data.size() + 1);
+    std::copy(files[i].data.begin(), files[i].data.end(), img.begin() + static_cast<long>(s + 2));
+  }
+  return img;
+}
+
+/** @brief Program at $c000 (or page): write mark to $d418, then loop */
+std::vector<data_t> mark_program(uint8_t page, uint8_t mark, bool returns = false)
+{
+  std::vector<data_t> p = { 0x00, page, 0xa9, mark, 0x8d, 0x18, 0xd4 };
+  if (returns) p.push_back(0x60);
+  else p.insert(p.end(), { 0x4c, 0x05, page });  /* jmp to itself */
+  return p;
+}
+
+/**
+ * @brief Program at $c000: mark 1, LOAD name,8,1 until it works, JSR target, loop
+ */
+std::vector<data_t> loader_program(const char * name, uint8_t page)
+{
+  const data_t len = static_cast<data_t>(strlen(name));
+  std::vector<data_t> p = {
+    0x00, 0xc0,
+    0xa9, 0x01, 0x8d, 0x18, 0xd4,                    /* c000 lda #1, sta $d418 */
+    0xa9, 0x01, 0xa2, 0x08, 0xa0, 0x01,              /* c005 lda #1, ldx #8, ldy #1 */
+    0x20, 0xba, 0xff,                                /* c00b jsr setlfs */
+    0xa9, len, 0xa2, 0x22, 0xa0, 0xc0,               /* c00e name at $c022 */
+    0x20, 0xbd, 0xff,                                /* c014 jsr setnam */
+    0xa9, 0x00, 0x20, 0xd5, 0xff,                    /* c017 lda #0, jsr load */
+    0xb0, 0xe7,                                      /* c01c bcs $c005 */
+    0x20, 0x00, page,                                /* c01e jsr page */
+    0x60,                                            /* c021 rts */
+  };
+  p.insert(p.end(), name, name + len);
+  return p;
+}
+
+std::vector<data_t> first_disk(void)
+{
+  return make_disk("FIRST DISK", { { "MAIN", loader_program("SECOND", 0xc1) },
+                                   { "SECOND", mark_program(0xc1, 2, true) },
+                                   { "THIRD", mark_program(0xc2, 3) },
+                                   { "WAIT", loader_program("LATER", 0xc3) } });
+}
+
+std::vector<data_t> other_disk(void)
+{
+  return make_disk("OTHER DISK", { { "LATER", mark_program(0xc3, 4, true) } });
+}
+
+int test_disk_refusals(void)
+{
+  SessionDisk dir;
+  std::string error;
+  const std::vector<data_t> disk = first_disk();
+  US_CHECK(Session::read_disk(disk.data(), disk.size(), dir, error), "a D64 reads");
+  US_CHECK_EQ_STR(dir.name.c_str(), "FIRST DISK", "disk name");
+  US_CHECK_EQ_U(dir.files.size(), 4u, "directory entries");
+  US_CHECK(!Session::read_disk(disk.data(), disk.size() - 1, dir, error) && !error.empty(),
+           "a truncated image is refused");
+  const std::vector<data_t> g64 = { 'G', 'C', 'R', '-', '1', '5', '4', '1', 0, 0 };
+  US_CHECK(!Session::read_disk(g64.data(), g64.size(), dir, error) && error.find("G64") == 0,
+           "G64 is named: %s", error.c_str());
+  const std::vector<data_t> d81(819200, 0);
+  US_CHECK(!Session::read_disk(d81.data(), d81.size(), dir, error) && error.find("D81") == 0,
+           "D81 is named: %s", error.c_str());
+
+  Session s;
+  US_CHECK(!s.load_disk(disk.data(), 100), "a broken image does not load");
+  US_CHECK(s.status().failed && s.status().error[0] != 0 && !s.status().disk, "with an error");
+  US_CHECK(!s.load_disk(disk.data(), disk.size(), "NOPE"), "a missing program is refused");
+  US_CHECK(!s.load_disk_entry(disk.data(), disk.size(), 9), "an entry out of range is refused");
+  const std::vector<data_t> empty = make_disk("EMPTY", {});
+  US_CHECK(!s.load_disk(empty.data(), empty.size()), "an empty disk does not load");
+  US_CHECK_EQ_STR(s.status().error, "the disk holds no program", "and says why");
+  US_CHECK(!s.insert_disk(disk.data(), disk.size()), "nothing to swap without a disk program");
+  US_CHECK(!s.disk(dir), "no directory without a disk");
+  return 0;
+}
+
+int test_disk_output_and_drive(void)
+{
+  const std::vector<data_t> disk = first_disk();
+  Session s;
+  s.set_sink(std::unique_ptr<SessionSink>(new MarkSink(false)));
+  US_CHECK(s.load_disk(disk.data(), disk.size()), "loads");
+  US_CHECK(!s.play(), "an output without disks refuses");
+  US_CHECK(strstr(s.status().error, "D64") != nullptr, "and says why: %s", s.status().error);
+
+  s.set_sink(std::unique_ptr<SessionSink>(new MarkSink()));
+  s.set_drive(SessionDrive::Drive1541);
+  US_CHECK(!s.play(), "a 1541 without ROM does not play");
+  US_CHECK(strstr(s.status().error, "1541") != nullptr, "and says why: %s", s.status().error);
+  const std::vector<data_t> short_rom(100, 0xea);
+  s.set_drive(SessionDrive::Drive1541, short_rom.data(), short_rom.size());
+  US_CHECK(!s.play(), "a ROM of a wrong size is none");
+  return 0;
+}
+
+/** @brief Only with a ROM of user, named by US_TEST_1541_ROM */
+int test_disk_1541(void)
+{
+  US_NEEDS_STOCK_ROMS("test_disk_1541");
+  const char * path = getenv("US_TEST_1541_ROM");
+  if (path == nullptr) {
+    printf("  skipped: test_disk_1541, set US_TEST_1541_ROM to a 16 KB 1541 ROM\n");
+    return 0;
+  }
+  std::vector<data_t> rom(kSessionDriveRomSize);
+  FILE * f = fopen(path, "rb");
+  const bool read = f != nullptr && fread(rom.data(), 1, rom.size(), f) == rom.size();
+  if (f != nullptr) fclose(f);
+  US_CHECK(read, "reads %s", path);
+
+  const std::vector<data_t> disk = first_disk();
+  const std::vector<data_t> other = other_disk();
+  Session s;
+  MarkSink * sink = new MarkSink();
+  s.set_sink(std::unique_ptr<SessionSink>(sink));
+  s.set_drive(SessionDrive::Drive1541, rom.data(), rom.size());
+
+  /* LOAD"*",8,1, SYS, then program loads a second file from drive */
+  US_CHECK(s.load_disk(disk.data(), disk.size()) && s.play(), "plays on 1541: %s", s.status().error);
+  s.release_input();
+  US_CHECK(s.status().drive_1541, "status shows drive");
+  US_CHECK(wait_for(s, [sink](const SessionStatus &) { return sink->marked(2); }, 120000),
+           "both files loaded and ran");
+  US_CHECK_EQ_U(s.status().file_calls, 0u, "no calls of simple drive");
+
+  /* Swap while program waits for a file of the other disk */
+  sink->marks.seen.store(0);
+  US_CHECK(s.load_disk(disk.data(), disk.size(), "WAIT") && s.play(), "plays a named program");
+  US_CHECK(wait_for(s, [sink](const SessionStatus &) { return sink->marked(1); }, 120000), "it started");
+  US_CHECK(s.insert_disk(other.data(), other.size()), "disk inserted");
+  US_CHECK(wait_for(s, [sink](const SessionStatus &) { return sink->marked(4); }, 120000),
+           "file of the inserted disk loaded without a reset");
+  return 0;
+}
+
+int test_disk_load_and_swap(void)
+{
+  US_NEEDS_STOCK_ROMS("test_disk_load_and_swap");
+  const std::vector<data_t> disk = first_disk();
+  const std::vector<data_t> other = other_disk();
+  Session s;
+  MarkSink * sink = new MarkSink();
+  s.set_sink(std::unique_ptr<SessionSink>(sink));
+
+  /* First program loads a second one, input release must not lose typed start */
+  US_CHECK(s.load_disk(disk.data(), disk.size()) && s.play(), "plays first program");
+  s.release_input();
+  US_CHECK(wait_for(s, [sink](const SessionStatus &) { return sink->marked(2); }),
+           "second file loaded and ran");
+  SessionStatus st = s.status();
+  US_CHECK(st.disk && !st.drive_1541 && st.is_prg, "status shows a disk program");
+  US_CHECK(st.file_calls >= 1, "file calls counted");
+  US_CHECK_EQ_STR(st.disk_name, "FIRST DISK", "status disk name");
+  US_CHECK_EQ_U(st.disk_files, 4u, "status disk files");
+
+  /* A BASIC program that loads at once: drive is there before RUN */
+  const std::vector<data_t> chain = make_disk("CHAIN", {
+    /* 10 load"next",8 */
+    { "BOOT", { 0x01, 0x08, 0x0f, 0x08, 0x0a, 0x00, 0x93, '"', 'N', 'E', 'X', 'T', '"', ',', '8', 0x00,
+                0x00, 0x00 } },
+    /* 10 poke54296,5 */
+    { "NEXT", { 0x01, 0x08, 0x0f, 0x08, 0x0a, 0x00, 0x97, '5', '4', '2', '9', '6', ',', '5', 0x00,
+                0x00, 0x00 } } });
+  sink->marks.seen.store(0);
+  US_CHECK(s.load_disk(chain.data(), chain.size()) && s.play(), "plays a BASIC loader");
+  US_CHECK(wait_for(s, [sink](const SessionStatus &) { return sink->marked(5); }),
+           "it loaded and ran second program");
+
+  /* A program by name, then a swap while it asks for a file of the other disk */
+  sink->marks.seen.store(0);
+  US_CHECK(s.load_disk(disk.data(), disk.size(), "WAIT") && s.play(), "plays a named program");
+  US_CHECK(wait_for(s, [](const SessionStatus & x) { return x.file_calls >= 3; }), "it keeps asking");
+  US_CHECK(!sink->marked(4), "the file is not on this disk");
+  const uint32_t serial = s.status().disk_serial;
+  s.pause(true);
+  US_CHECK(!s.insert_disk(other.data(), 100), "a broken image is not inserted");
+  US_CHECK(s.insert_disk(other.data(), other.size()), "disk inserted while paused");
+  US_CHECK(wait_for(s, [serial](const SessionStatus & x) { return x.disk_serial != serial; }),
+           "status follows");
+  SessionDisk dir;
+  US_CHECK(s.disk(dir) && dir.name == "OTHER DISK", "directory is of inserted disk");
+  s.pause(false);
+  US_CHECK(wait_for(s, [sink](const SessionStatus &) { return sink->marked(4); }),
+           "file of the inserted disk loaded without a reset");
+
+  s.stop();
+  US_CHECK(s.disk(dir) && dir.name == "FIRST DISK", "a stopped session holds its loaded disk");
+  US_CHECK(!s.insert_disk(other.data(), other.size()), "no swap while stopped");
+
+  /* Chosen by directory place, played twice */
+  for (int round = 0; round < 2; round++) {
+    sink->marks.seen.store(0);
+    US_CHECK(s.load_disk_entry(disk.data(), disk.size(), 2) && s.play(), "plays third entry");
+    US_CHECK(wait_for(s, [sink](const SessionStatus &) { return sink->marked(3); }), "third ran");
+  }
+
+  /* Swaps against a running engine, disks come and go */
+  US_CHECK(s.load_disk(disk.data(), disk.size(), "WAIT") && s.play(), "plays");
+  for (int i = 0; i < 200; i++) {
+    const std::vector<data_t> & next = (i & 1) ? disk : other;
+    s.insert_disk(next.data(), next.size());
+    (void)s.disk(dir);
+    (void)s.status();
+  }
+
+  /* Another file while a disk is in */
+  const std::vector<data_t> tune = three_song_tune();
+  US_CHECK(s.load(tune.data(), tune.size()) && s.play(), "a tune loads over a disk program");
+  st = s.status();
+  US_CHECK(!st.disk && st.file_calls == 0 && st.disk_files == 0 && !st.is_prg, "disk is gone");
+  US_CHECK(!s.disk(dir), "and its directory");
+  return 0;
+}
+#endif
+
 int us_test_session(void)
 {
   US_TEST_BEGIN("session");
@@ -1237,6 +1530,14 @@ int us_test_session(void)
   test_xrgb();
 #endif
   test_frontend_thread();
+#if US_SESSION_DISK
+  test_disk_refusals();
+  test_disk_output_and_drive();
+  test_disk_load_and_swap();
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+  test_disk_1541();
+#endif
+#endif
 
   US_TEST_END("session");
 }

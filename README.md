@@ -246,6 +246,35 @@ While tune plays and stdin is terminal, single key presses work without Enter (l
 
 Keys m and x are listed at start only when they apply. Other output modes (audio, wav, nsd, asid) have normal player keys without m and x.
 
+## C64 screen and voice scope
+`--display` shows a live C64 text screen in your terminal, in color, for SID tunes and programs. `--scope` draws a wave per voice, FM/OPL and volume. Both work with every output except `--output=onboard`, `--scope` needs an output and refuses `-n`.
+```shell
+usplayer --display program.prg              # C64 screen
+usplayer --scope tune.sid                   # scope beside normal output, from 126 columns
+usplayer --display --scope tune.sid         # both, scope beside or below screen
+usplayer --display --type 'LIST 20\n' program.prg
+```
+
+`--display --scope` with a tune for four SIDs, rows are chip and voice:
+
+![C64 screen with voice scope of a four SID tune](assets/images/usplayer-display-scope.gif)
+
+`--display` with a BASIC program, info rows switched on with `i`:
+
+![C64 screen of a BASIC program with info rows](assets/images/usplayer-display.png)
+
+`--scope` without `--display`:
+
+![Voice scope beside normal output](assets/images/usplayer-scope.png)
+
+| Key | Action |
+|---|---|
+| Tab | give keyboard to C64 or back to player, `--display` only |
+| i | show or hide info rows, `--display` only |
+| o | show or hide scope |
+
+Characters of a C64 become text and block symbols, bitmap graphics and sprites are not shown. All options: `usplayer -h display`.
+
 ## Onboard player
 `--output=onboard` does not emulate anything on the host. It uploads the tune to the player that runs on the board itself (firmware built with `ONBOARD_EMULATOR=1`, the `_em` builds) and follows it: the play time is polled from the board, the same keys work (pause, subtune, restart, fast forward, voice mute) and the song ends by the Songlengths database like the normal player. `--detach` sends, starts and exits, the tune keeps playing. The `--board-stop`, `--board-pause`, `--board-next` and `--board-prev` options need no file. `-` as the file reads the tune from stdin. `-s`, `-1`, `-t`, `-f`, `-m`, `-b` (exactly one board, serial or index from `--list-boards`), `-sl` and `-nsl` apply, `-T -S -ms -ss -fa -w` are refused.
 ```shell

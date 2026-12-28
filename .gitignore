@@ -35,6 +35,8 @@
 !assets
 !assets/cia6526_example
 !assets/cia6526_example/**
+!assets/images
+!assets/images/**
 !assets/tests
 !assets/tests/**
 !cmake

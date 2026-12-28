@@ -32,6 +32,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Keep muted voices and SIDs muted after a pause or seek on a board, a network device and software audio
 * Vendor RtMidi 6.0.0 for ASID output that I forgot for 1.5.0
 * Update the netdevice tests for the single request profile
+* Document `--display` and `--scope` with pictures in README
 * Document the Network SID Device request profile and --overhead
 * Swap sockets with -f and add live mono/stereo and swap keys
 * Fix `-rr` to open the board unthreaded, reads work for in-band config of `usbsidcfg.prg`

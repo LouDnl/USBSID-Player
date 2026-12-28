@@ -91,7 +91,7 @@ std::string narrow(const wchar_t * wide)
   return text;
 }
 
-/** @brief Where an open object really is, as \\?\ path: no name in it is parsed again */
+/** @brief Real location of an open object, as \\?\ path: no name in it is parsed again */
 std::wstring final_path(HANDLE h)
 {
   const DWORD n = GetFinalPathNameByHandleW(h, nullptr, 0, FILE_NAME_NORMALIZED | VOLUME_NAME_DOS);

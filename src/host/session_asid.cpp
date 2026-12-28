@@ -236,7 +236,7 @@ void AsidSessionSink::send_fm_(uint8_t index, data_t value)
   asid_.write(kFmData, value, 0);
 }
 
-/** @brief Zero every SID written so far, attenuate and release all FM/OPL voices */
+/** @brief Zero every SID written to, attenuate and release all FM/OPL voices */
 void AsidSessionSink::hush_(void)
 {
   asid_.reset(); /* Drop what was not sent */

@@ -2,10 +2,11 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
-* Fix build of the tests with clang (macOS) without `C64_DISPLAY`
+* Fix wording of source comments
 * Fix UCI file names on a case insensitive disk (macOS): a program gets the name as the disk has it, not as it was typed
 * Add `--display`, `--type`, `--expect`, `--display-dump` and `--midi-in` to every download of `usplayer`: C64 text screen on Linux, macOS and Windows (`C64_DISPLAY`, on by default)
 * Add CMake option `KITTY` for the VIC picture of `--display` through kitty graphics, off by default: Linux only, builds `uspdisplay`
+* Fix build of the tests with clang (macOS) without `C64_DISPLAY`
 * Remove half block and braille picture modes of `--display` in the command line player: picture needs kitty graphics, key `v` and `--display-pixels` are gone
 * Fix notes that keep sounding over ASID when the command line player pauses or fast forwards, FM/OPL too
 * Keep muted voices and SIDs muted after a pause or seek on a board, a network device and software audio
@@ -13,13 +14,13 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Add the Ultimate Command Interface (UCI, `$DF1C`-`$DF1F`) with DOS and control commands to desktop builds: `--uci`, `--uci-dir DIR`, `--uci-write` and options in Session, off by default, file access inside one chosen folder only
 * Add a CPU turbo of 1 to 64 MHz with the registers of an Ultimate 64 (`$D030`, `$D031`) to desktop builds: `--turbo MODE`, `--turbo-no-badlines` and an option in Session, off by default
 * Add a cycle exact RAM expansion unit (REU, 128 KB to 16 MB) to desktop builds: `--reu SIZE`, `--reu-image FILE` and options in Session, off by default
-* Fix a possible crash with software audio when song or output changes: the closing device could read freed memory
 * Render reSIDfp on several processor cores for tunes with 3 or more SIDs in desktop builds, same output (`US_SOFTSID_THREADS`)
+* Fix a possible crash with software audio when song or output changes: the closing device could read freed memory
 * Add a switch to the scope tee that keeps a tap from starting its synthesis, for a program that shows a scope and records other sound
 * Add CMake library `usplayerhost` (Session with every desktop output) for a player in another project
+* Add missing license texts to release downloads: Nuked OPL3, USB driver, on Windows libusb and winpthread
 * Add a tap to Session for every emulated frame and software audio sample, for a recorder
 * Fix sound of the scope copy beside board and network output running idle time twice
-* Add missing license texts to release downloads: Nuked OPL3, USB driver, on Windows libusb and winpthread
 * Fix a program playing on the SID layout of the tune before it in web and embedded player
 * Fix start mode of an RSID holding a BASIC program, reported as started by the driver
 * Add D64 disks to Session: named or first program, KERNAL level or emulated 1541 drive, insert while playing, for a player with a window

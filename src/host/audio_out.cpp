@@ -167,7 +167,7 @@ void AudioOut::close(void)
     held->closed.store(true, std::memory_order_release);
     /* ma_device_uninit() can block forever on PipeWire/PulseAudio (corked stream
      * on a suspended sink), detached thread, leaked if it never finishes
-     * Its callback runs until then, so the thread keeps the stream alive */
+     * Its callback runs until then: the thread keeps the stream alive */
     std::thread([dev, held] {
       ma_device_uninit(dev);
       delete dev;

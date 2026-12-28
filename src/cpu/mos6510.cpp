@@ -463,7 +463,7 @@ bool Mos6510::next_access(addr_t & addr, data_t & value, bool & write) const
   addr = static_cast<addr_t>(kBaseAddrStack | sp_);
   switch (state_) {
     case State::WriteOperand: {
-      Mos6510 copy(*this); /* TAS sets SP here */
+      Mos6510 copy(*this); /* TAS sets SP in this copy */
       value = copy.write_value();
       addr = addr_;
       if (is_unstable_store(op_) && page_crossed_) addr = static_cast<addr_t>((value << 8) | (addr_ & 0x00ff));

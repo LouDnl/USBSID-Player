@@ -388,7 +388,7 @@ void Session::stop(void)
     join();
   }
   std::lock_guard<std::mutex> lk(lock_);
-  /* Under lock: a concurrent call queues behind the waiting commands until here */
+  /* Under lock: a concurrent call queues behind the waiting commands */
   running_ = false;
   for (const Command & command : commands_) {
     if (command.keep) command.run();

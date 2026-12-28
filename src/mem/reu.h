@@ -146,7 +146,7 @@ class Reu
     ReuImage image_;
     uint32_t size_ = 0;       /* Bytes fitted */
     uint32_t span_ = 0;       /* Bytes decoded, above size_ no chip answers (256 KB unit) */
-    uint32_t wrap_ = 0;       /* Address counter goes back to 0 here, bank bits above it stay */
+    uint32_t wrap_ = 0;       /* Address counter goes back to 0 at this value, bank bits above it stay */
 
     /* Registers. A write takes the other half from the value written last, autoload goes back to it */
     struct Address {

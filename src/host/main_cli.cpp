@@ -1155,6 +1155,10 @@ int main(int argc, char ** argv)
   }
 #endif
 #if defined(US_SCOPE) && US_SCOPE
+  if (scope_on && onboard_out) {
+    printf("-o onboard cannot be used with --scope: the board plays by itself, use -o usbsid\n");
+    return 2;
+  }
   if (scope_on && !display_live && !ScopeOverlay::terminal_ok()) {
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
     printf("--scope needs --display or a terminal on stdin and stdout\n");

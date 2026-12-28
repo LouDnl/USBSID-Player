@@ -35,6 +35,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Document `--display` and `--scope` with pictures in README
 * Document the Network SID Device request profile and --overhead
 * Swap sockets with -f and add live mono/stereo and swap keys
+* Fix `--scope` being ignored without a message with `-o onboard`
 * Fix `-rr` to open the board unthreaded, reads work for in-band config of `usbsidcfg.prg`
 * Fix `m` key to report a locked audio switch only when the lock flag is set
 * Fix `usplayer` crash of `-lm`, `--midi-in` and `--output asid` on Linux without a MIDI system

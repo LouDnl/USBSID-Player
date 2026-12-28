@@ -48,12 +48,12 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Fix VIC bad line and display state logic for DMA delay, FLD, line crunch and display enable edges
 * Fix VIC sprite collisions needing the picture view in the command line player
 * Fix VIC raster compare writes, read only and unused register bits, sprite priority and invalid modes
+* Fix onboard Session test failing on coarse Windows sleep timing
+* Add Session output that plays on the USBSID-Pico onboard player
+* Add SID count of a PRG/P00 to the embedded player API
 * Add `i` key to show info rows in `--display`, hidden at start
 * Draw the picture by default with `--display` on kitty graphics terminals
-* Add Session output that plays on the USBSID-Pico onboard player
-* Fix onboard Session test failing on coarse Windows sleep timing
 * Android: PRG/P00 SID count, addresses and clock options in Session
-* Add SID count of a PRG/P00 to the embedded player API
 * Add shared memory transfer of the kitty picture in `--display-pixels=kitty`, inline base64 over SSH or with `USBSID_KITTY_SHM=0`
 * Fix black VIC picture in demos that keep top and bottom border open over every frame
 * Fix the scope staying flat with `-f`, `-fa` and the `x` key
@@ -64,23 +64,23 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Add D64 disk images to the command line player
 * Add a VIC picture renderer to the command line player
 * Add `--scope` voice scope to the command line player, with or without `--display`
-* Add SID SYNTH as second embedded C64 Midi application
-* Add packet size and batch ceiling options to netdevice backend
-* Add `--mirror` to copy socket one writes to socket two
-* Add SID model choice to audio session sink
-* Add uploaded program support to the embedded C64 app runner
-* Add C64 screen view and host MIDI input to the command line player
-* Add C64_DISPLAY build option for the command line player
 * Add `--sid-count` to set the SID count of a PRG or P00 in the command line player
+* Add C64_DISPLAY build option for the command line player
+* Add C64 screen view and host MIDI input to the command line player
+* Add uploaded program support to the embedded C64 app runner
+* Add SID model choice to audio session sink
+* Fix use after free when session output changes
+* Fix stale source comments
+* Fix embedding text in player docs
+* Vendor RtMidi 6.0.0 for ASID output that I forgot for 1.5.0
+* Add `--mirror` to copy socket one writes to socket two
 * Fix netdevice option issues and document server limits
 * Swap sockets with -f and add live mono/stereo and swap keys
+* Add packet size and batch ceiling options to netdevice backend
 * Use one request profile for every Network SID Device server 
 * Update the netdevice tests for the single request profile
 * Document the Network SID Device request profile and --overhead
-* Vendor RtMidi 6.0.0 for ASID output that I forgot for 1.5.0
-* Fix stale source comments
-* Fix embedding text in player docs
-* Fix use after free when session output changes
+* Add SID SYNTH as second embedded C64 Midi application
 
 #### Version: 1.5.0
 * Rename CLI player binary usbsid to usplayer

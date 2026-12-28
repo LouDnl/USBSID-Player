@@ -2138,9 +2138,11 @@ int main(int argc, char ** argv)
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   live_view.set_ascii(display_ascii);
+#if defined(US_KITTY) && US_KITTY
   /* Start with picture on kitty graphics terminals, text screen elsewhere */
   live_view.set_kitty(vic_kitty_terminal());
   live_view.set_pixels(!display_ascii && live_view.kitty());
+#endif
   /* Tune info under the logo that SID files show, song changes with n, p and r */
   const auto logo_info = [&]() {
     if (!display_live || !is_sid) return;
@@ -2245,8 +2247,11 @@ int main(int argc, char ** argv)
   const char * scope_key_help = "";
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-  const char * pixel_key_help = display_live ? "             g text or picture screen,\n"
-                                              "             i show or hide info rows,\n" : "";
+  const char * pixel_key_help = display_live ?
+#if defined(US_KITTY) && US_KITTY
+                                "             g text or picture screen,\n"
+#endif
+                                "             i show or hide info rows,\n" : "";
 #else
   const char * pixel_key_help = "";
 #endif
@@ -2696,6 +2701,7 @@ int main(int argc, char ** argv)
           break;
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
+#if defined(US_KITTY) && US_KITTY
         case 'g':
           if (live_view.active()) {
             const bool picture = live_view.toggle_pixels();
@@ -2705,6 +2711,7 @@ int main(int argc, char ** argv)
                                    : "picture needs more columns, text shown");
           }
           break;
+#endif
         case 'i':
           if (live_view.active()) live_view.toggle_footer();
           break;

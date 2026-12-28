@@ -29,7 +29,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-### Target is ${EXECUTABLE} (default usbsid), output file is usplayer, usdisplay with C64_DISPLAY (see OUTPUT_NAME below)
+### Target is ${EXECUTABLE} (default usbsid), output file is usplayer, uspdisplay with KITTY (see OUTPUT_NAME below)
 set(PROJECT_NAME usbsid)
 set(EXECUTABLE ${PROJECT_NAME} CACHE STRING "EXECUTABLE")
 
@@ -94,13 +94,26 @@ endif()
 ### the C64 screen view always carries it
 set(SCOPE 1 CACHE STRING "Build --scope (CLI only)")
 
-### C64 screen view (--display-*, --type, --expect), command line player only
-set(C64_DISPLAY 0 CACHE STRING "Build C64 screen view (CLI only)")
+### C64 screen view (--display-*, --type, --expect), command line player only. On by default there
+if(WEB EQUAL 1 OR EMBEDDED EQUAL 1 OR DESKTOP EQUAL 0 OR ANDROID OR CMAKE_SYSTEM_NAME STREQUAL "Android")
+  set(US_C64_DISPLAY_DEFAULT 0)
+else()
+  set(US_C64_DISPLAY_DEFAULT 1)
+endif()
+set(C64_DISPLAY ${US_C64_DISPLAY_DEFAULT} CACHE STRING "Build C64 screen view (CLI only)")
 ### Accept 1 or ON, pass 0 or 1 to compiler
 if(C64_DISPLAY)
   set(US_C64_DISPLAY 1)
 else()
   set(US_C64_DISPLAY 0)
+endif()
+
+### VIC picture in the C64 screen view through kitty graphics, Linux only. Names the program uspdisplay
+set(KITTY 0 CACHE STRING "Build kitty graphics picture for --display (Linux CLI only)")
+if(KITTY)
+  set(US_KITTY 1)
+else()
+  set(US_KITTY 0)
 endif()
 
 if(${WEB} EQUAL 1)
@@ -147,6 +160,11 @@ endif()
 
 project(${PROJECT_NAME} C CXX ASM)
 
+### CMAKE_SYSTEM_NAME exists from project() on
+if(US_KITTY AND NOT (US_C64_DISPLAY AND CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+  message(FATAL_ERROR "KITTY=1 needs C64_DISPLAY=1 and Linux! Exiting...")
+endif()
+
 ### EMSCRIPTEN only exists after the toolchain file ran in project()
 if(${WEB} EQUAL 1 AND NOT EMSCRIPTEN)
   message(FATAL_ERROR
@@ -173,6 +191,7 @@ set(US_COMPILE_DEFS
   US_EMBED_ROMS=${EMBED_ROMS}
   US_SIDEMU_UPDATE=${US_SIDEMU_UPDATE}
   US_C64_DISPLAY=${US_C64_DISPLAY}
+  US_KITTY=${US_KITTY}
 )
 ### usbsidcore passes these on (PUBLIC) to every target including sid_residfp.h, one class layout everywhere
 ### RESIDFP_NOISE_CURSOR switches on patches/residfp/0003-noise-cursor.patch
@@ -501,7 +520,7 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   find_package(Threads REQUIRED)
   target_link_libraries(usbsidcore PUBLIC Threads::Threads)
   ### kitty picture shared memory (vic_render.cpp): shm_open sits in librt before glibc 2.34
-  if(US_C64_DISPLAY AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  if(US_KITTY)
     find_library(US_RT_LIB rt)
     if(US_RT_LIB)
       target_link_libraries(usbsidcore PUBLIC ${US_RT_LIB})
@@ -766,11 +785,11 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
     us_setup_rtmidi(${EXECUTABLE})
   endif()
   us_setup_player_target(${EXECUTABLE} PRIVATE)
-  ### Only the file name is usplayer (usplayer.exe) or usdisplay, the target stays ${EXECUTABLE}
+  ### Only the file name is usplayer (usplayer.exe) or uspdisplay, the target stays ${EXECUTABLE}
   ### A custom -DEXECUTABLE (ymfm build) keeps its name
   if(EXECUTABLE STREQUAL PROJECT_NAME)
-    if(US_C64_DISPLAY)
-      set_target_properties(${EXECUTABLE} PROPERTIES OUTPUT_NAME usdisplay)
+    if(US_KITTY)
+      set_target_properties(${EXECUTABLE} PROPERTIES OUTPUT_NAME uspdisplay)
     else()
       set_target_properties(${EXECUTABLE} PROPERTIES OUTPUT_NAME usplayer)
     endif()
@@ -965,7 +984,7 @@ if(${DESKTOP} EQUAL 1 AND ${BUILD_TESTS} EQUAL 1)
   target_include_directories(test_cli_help PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/host)
   target_compile_definitions(test_cli_help PRIVATE
     US_PLAYER_VERSION="test" US_HAVE_RTMIDI=${US_HAVE_RTMIDI} US_HAVE_NETDEVICE=${US_HAVE_NETDEVICE}
-    US_C64_DISPLAY=${US_C64_DISPLAY} US_SCOPE=${US_SCOPE})
+    US_C64_DISPLAY=${US_C64_DISPLAY} US_SCOPE=${US_SCOPE} US_KITTY=${US_KITTY})
 
   ### The network backend is CLI-only and not in usbsidcore
   target_sources(test_netdevice PRIVATE ${CMAKE_CURRENT_LIST_DIR}/src/sid/sid_netdevice.cpp)

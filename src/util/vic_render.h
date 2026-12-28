@@ -86,6 +86,7 @@ std::vector<uint8_t> vic_render(Machine & machine);
  */
 std::string vic_frame_ppm(const std::vector<uint8_t> & frame);
 
+#if defined(US_KITTY) && US_KITTY
 /** @brief Columns the picture may span, smallest and largest */
 constexpr int kPictureMinCols = 48;
 constexpr int kPictureMaxCols = kVicDisplayW;
@@ -96,7 +97,7 @@ constexpr int kPictureMaxCols = kVicDisplayW;
  * The first row starts with the image (RGB at scale times 320 x 200, replaces image 1
  * in place, cursor stays), every row holds cols spaces. Cells are cols x cols * 5 / 16.
  * Pixels go through a POSIX shared memory object (t=s, the terminal unlinks it) and fall
- * back to inline base64 chunks when shm fails, under SSH, with USBSID_KITTY_SHM=0 or off POSIX
+ * back to inline base64 chunks when shm fails, under SSH, or with USBSID_KITTY_SHM=0
  *
  * @param frame  color indices from vic_render()
  * @param cols   columns wide, 16 to 320
@@ -110,6 +111,7 @@ std::string vic_kitty_clear(void);
 
 /** @brief Does the terminal speak kitty graphics (Kitty, Ghostty, WezTerm), from environment */
 bool vic_kitty_terminal(void);
+#endif /* US_KITTY */
 
 } /* namespace usbsid */
 

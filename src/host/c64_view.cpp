@@ -407,17 +407,15 @@ bool term_size(unsigned & cols, unsigned & rows)
 #endif
 }
 
+#if defined(US_KITTY) && US_KITTY
 /* Pixels one character cell is wide, 0 when terminal does not say */
 unsigned cell_pixel_width(void)
 {
-#if defined(_WIN32)
-  return 0;
-#else
   struct winsize ws;
   if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) != 0 || ws.ws_col == 0) return 0;
   return ws.ws_xpixel / ws.ws_col;
-#endif
 }
+#endif
 
 } /* namespace */
 
@@ -454,11 +452,13 @@ bool LiveView::open(void)
 void LiveView::close(void)
 {
   if (g_live_active) {
+#if defined(US_KITTY) && US_KITTY
     if (kitty_shown_) {
       const std::string clear = vic_kitty_clear();
       write_all(clear.data(), clear.size(), false);
       kitty_shown_ = false;
     }
+#endif
     g_live_active = 0;
     write_all(kLeaveSeq, sizeof(kLeaveSeq) - 1, false);
   }
@@ -476,6 +476,7 @@ bool LiveView::active(void) const
   return g_live_active != 0;
 }
 
+#if defined(US_KITTY) && US_KITTY
 int picture_width(unsigned cols, unsigned rows, size_t footer_rows)
 {
   unsigned width = std::min(cols, static_cast<unsigned>(kPictureMaxCols));
@@ -490,6 +491,7 @@ bool LiveView::picture_fits(void) const
   term_size(cols, rows);
   return kitty_ && picture_width(cols, rows, footer_height()) >= kPictureMinCols;
 }
+#endif
 
 bool LiveView::draw(Machine & machine, const ViewInfo & info)
 {
@@ -503,17 +505,18 @@ bool LiveView::draw(Machine & machine, const ViewInfo & info)
   unsigned cols = 0, term_rows = 0;
   term_size(cols, term_rows);
 
-  /* Picture: up to 320 columns in steps of 16, narrower than 48 falls back to text.
-   * Beside a scope it leaves room for it when 48 columns remain */
   std::vector<std::string> next;
   unsigned screen_cols = kScreenViewCols;
   bool pixels = false;
+  std::string bytes;
+#if defined(US_KITTY) && US_KITTY
+  /* Picture: up to 320 columns in steps of 16, narrower than 48 falls back to text.
+   * Beside a scope it leaves room for it when 48 columns remain */
   int width = 0;
   if (pixels_ && kitty_) {
     if (scope_shown() && cols >= kScopeRowCols + kScopeGapCols) width = picture_width(cols - kScopeRowCols - kScopeGapCols, term_rows, footer_height());
     if (width < kPictureMinCols) width = picture_width(cols, term_rows, footer_height());
   }
-  std::string kitty_clear;
   if (width >= kPictureMinCols) {
     const std::vector<uint8_t> frame = vic_render(machine);
     /* Send close to cell pixel size, whole multiples of 320 x 200 stay sharp */
@@ -523,7 +526,9 @@ bool LiveView::draw(Machine & machine, const ViewInfo & info)
     kitty_shown_ = true;
     screen_cols = static_cast<unsigned>(width);
     pixels = true;
-  } else {
+  }
+#endif
+  if (!pixels) {
     /* SID files draw no screen under player driver, show logo until something is drawn or typed */
     const bool forced = logo_forced_ && strcmp(info.keys, "c64") != 0;
     next = split_lines((forced || screen_idle(machine)) ? screen_logo(machine, logo_info_)
@@ -561,13 +566,15 @@ bool LiveView::draw(Machine & machine, const ViewInfo & info)
     }
   }
 
+#if defined(US_KITTY) && US_KITTY
   /* Image is a layer over text: remove it once the picture is gone */
   if (kitty_shown_ && !pixels) {
-    kitty_clear = vic_kitty_clear();
+    bytes = vic_kitty_clear();
     kitty_shown_ = false;
     shown_.clear();
   }
-  const std::string bytes = kitty_clear + frame_diff(shown_, next);
+#endif
+  bytes += frame_diff(shown_, next);
   if (bytes.empty()) return false;
   const bool ok = write_all(bytes.data(), bytes.size(), true);
   /* Partial write: force full redraw next time */

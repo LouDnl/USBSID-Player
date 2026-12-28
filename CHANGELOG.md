@@ -3,7 +3,8 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 
 #### Version: Unreleased
 * Fix build of the tests with clang (macOS) without `C64_DISPLAY`
-* Name the command line player with C64 screen view `usdisplay`, in download `usbsid-linux-x86_64-display` too
+* Add `--display`, `--type`, `--expect`, `--display-dump` and `--midi-in` to every download of `usplayer`: C64 text screen on Linux, macOS and Windows (`C64_DISPLAY`, on by default)
+* Add CMake option `KITTY` for the VIC picture of `--display` through kitty graphics, off by default: Linux only, builds `uspdisplay`
 * Remove half block and braille picture modes of `--display` in the command line player: picture needs kitty graphics, key `v` and `--display-pixels` are gone
 * Fix notes that keep sounding over ASID when the command line player pauses or fast forwards, FM/OPL too
 * Keep muted voices and SIDs muted after a pause or seek on a board, a network device and software audio
@@ -18,7 +19,6 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Add a tap to Session for every emulated frame and software audio sample, for a recorder
 * Fix sound of the scope copy beside board and network output running idle time twice
 * Add missing license texts to release downloads: Nuked OPL3, USB driver, on Windows libusb and winpthread
-* Add a CI download of the command line player with C64 screen view for Linux
 * Fix a program playing on the SID layout of the tune before it in web and embedded player
 * Fix start mode of an RSID holding a BASIC program, reported as started by the driver
 * Add D64 disks to Session: named or first program, KERNAL level or emulated 1541 drive, insert while playing, for a player with a window

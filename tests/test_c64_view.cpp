@@ -259,6 +259,7 @@ void check_keys(const KeyCase & c)
   US_CHECK(same, "keys: %s (got %zu events, want %zu)", c.name, got.size(), c.want.size());
 }
 
+#if defined(US_KITTY) && US_KITTY
 void test_picture_width(void)
 {
   US_CHECK_EQ_U(static_cast<unsigned>(picture_width(500, 0)), 320u, "wide terminal caps at 320");
@@ -274,6 +275,7 @@ void test_picture_width(void)
   US_CHECK_EQ_U(static_cast<unsigned>(kPictureMinCols), 48u, "smallest picture");
   US_CHECK_EQ_U(static_cast<unsigned>(kPictureMaxCols), 320u, "largest picture");
 }
+#endif
 
 void test_key_decoder(void)
 {
@@ -549,7 +551,7 @@ void check_collisions(Machine & m, const char * when)
   m.vic().io_write(0x19, 0x0f);
 }
 
-/* View only reads: text screen and g leave capture and collisions alone */
+/* View only reads: text screen and picture leave capture and collisions alone */
 void test_view_keeps_collisions(void)
 {
   Machine m;
@@ -568,9 +570,6 @@ void test_view_keeps_collisions(void)
   for (const auto & r : regs) m.vic().io_write(r[0], r[1]);
   vic_line_capture(m, true); /* as main does before the program runs */
 
-  /* Inline pixels: shared memory objects would stay behind without a terminal to unlink them */
-  setenv("USBSID_KITTY_SHM", "0", 1);
-  const char * image = "\x1b_Ga=T";
   LiveView view;
   const ViewInfo info{};
   on_terminal([&]() { view.open(); view.draw(m, info); });
@@ -578,6 +577,10 @@ void test_view_keeps_collisions(void)
   vic_frames(m, 3);
   check_collisions(m, "text screen");
 
+#if defined(US_KITTY) && US_KITTY
+  /* Inline pixels: shared memory objects would stay behind without a terminal to unlink them */
+  setenv("USBSID_KITTY_SHM", "0", 1);
+  const char * image = "\x1b_Ga=T";
   /* Without kitty graphics g and a picture start keep text */
   US_CHECK(!view.toggle_pixels(), "g keeps text without kitty graphics");
   view.set_pixels(true);
@@ -604,8 +607,9 @@ void test_view_keeps_collisions(void)
   bool sprite = false;
   for (uint8_t c : frame) sprite = sprite || (c == 7);
   US_CHECK(sprite, "sprite in the picture");
-  on_terminal([&]() { view.close(); });
   unsetenv("USBSID_KITTY_SHM");
+#endif
+  on_terminal([&]() { view.close(); });
 }
 #endif
 
@@ -622,7 +626,9 @@ int us_test_c64_view(void)
   test_redraw_gate();
   test_pacer_decision();
   test_footer();
+#if defined(US_KITTY) && US_KITTY
   test_picture_width();
+#endif
   test_key_decoder();
   test_key_backlog();
 #if !defined(_WIN32)

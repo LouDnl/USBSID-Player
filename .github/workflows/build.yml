@@ -155,10 +155,10 @@ jobs:
             repo/build/${{ matrix.executable }}.exe
           if-no-files-found: error
 
-  ### The command line player with the C64 screen view and its kitty graphics
-  ### output (C64_DISPLAY=1), --scope included. Linux only.
-  display:
-    name: Build display
+  ### uspdisplay: the command line player with kitty graphics (KITTY=1). Linux only,
+  ### a check of build and tests without a download.
+  kitty:
+    name: Build kitty
     if: ${{ ! startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     steps:
@@ -179,12 +179,12 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 update
           sudo apt-get -o Acquire::Retries=5 install -y pkg-config cmake build-essential libusb-1.0-0 libusb-1.0-0-dev libudev1 libudev-dev libasound2-dev
 
-      - name: Configure and build usdisplay
+      - name: Configure and build uspdisplay
         run: |
           pushd repo
           JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
           cmake -S . -B build \
-            -DDESKTOP=1 -DEMBEDDED=0 -DWEB=0 -DC64_DISPLAY=1 \
+            -DDESKTOP=1 -DEMBEDDED=0 -DWEB=0 -DKITTY=1 \
             -DBUILD_TESTS=1 -DPROFILE=0 -DSTRICT=1 -DREQUIRE_AUDIO=1
           cmake --build build -j "$JOBS"
           popd
@@ -199,13 +199,6 @@ jobs:
           fi
           "./$BIN"
           popd
-
-      - name: Upload
-        uses: actions/upload-artifact@v6
-        with:
-          name: usbsid-ubuntu-latest-display
-          path: repo/build/usdisplay
-          if-no-files-found: error
 
   ### The browser player. It had no CI at all, which is how a web only change
   ### could break the wasm build without anything noticing until a release.

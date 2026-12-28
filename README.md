@@ -23,8 +23,7 @@ You can also find the latest release version from my [CSDB](https://csdb.dk/scen
 
 | Download | Platforms | Holds |
 |---|---|---|
-| `usbsid-<platform>` | `linux-x86_64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64` | command line player `usplayer`, with `--scope` |
-| `usbsid-linux-x86_64-display` | Linux x86_64 | `usdisplay`, command line player with C64 screen view (`--display`, kitty graphics) and `--scope` |
+| `usbsid-<platform>` | `linux-x86_64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64` | command line player `usplayer`, with C64 text screen (`--display`) and `--scope` |
 | `usbsid-web` | browser | WebAssembly player and its JavaScript |
 
 - **Linux**: built on Ubuntu 24.04, needs glibc 2.38 or newer, `libusb-1.0` and `libasound2`.
@@ -160,10 +159,11 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
                     never outside it. Links and hidden files are left out
   --uci-write       with --uci-dir: let a program create, change, rename and
                     delete files in DIR too. Use a folder made for it
-  --palette NAME    colors of --display, --display-ansi and a .ppm dump
-                    (C64_DISPLAY=1 builds): pepto (default, the same for
-                    every chip) or chip, from luma levels measured on the
-                    VIC chip in use
+  --display         live C64 text screen, Tab gives the keyboard to the C64.
+                    All its options: -h display
+  --palette NAME    colors of --display, --display-ansi and a .ppm dump:
+                    pepto (default, the same for every chip) or chip, from
+                    luma levels measured on the VIC chip in use
 
   hardware:
   -rr               read the SID back from the chip, not the mirror

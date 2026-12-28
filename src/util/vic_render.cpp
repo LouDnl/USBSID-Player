@@ -32,15 +32,12 @@
 #include <cstdlib>
 #include <cstring>
 
-/* Shared memory pictures for kitty graphics need POSIX shm, other platforms send inline */
-#if (defined(__unix__) || defined(__APPLE__)) && !defined(__EMSCRIPTEN__)
+/* Shared memory pictures for kitty graphics */
+#if defined(US_KITTY) && US_KITTY
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#define USBSID_KITTY_SHM_OK 1
-#else
-#define USBSID_KITTY_SHM_OK 0
 #endif
 
 #include "screen_text.h"
@@ -278,6 +275,7 @@ std::string vic_frame_ppm(const std::vector<uint8_t> & frame)
   return out;
 }
 
+#if defined(US_KITTY) && US_KITTY
 namespace {
 
 uint8_t frame_at(const std::vector<uint8_t> & frame, int x, int y)
@@ -324,7 +322,6 @@ static std::string kitty_base64(const uint8_t * data, size_t len)
   return b64;
 }
 
-#if USBSID_KITTY_SHM_OK
 /* Shared memory transfer of the pixels: one object per frame, the terminal reads and unlinks it.
  * Returns the APC to send, empty when any step fails (the object is unlinked again) */
 static std::string kitty_shm_image(const std::vector<uint8_t> & frame, int cols, int text_rows, int scale)
@@ -363,7 +360,6 @@ static std::string kitty_shm_image(const std::vector<uint8_t> & frame, int cols,
            w, h, bytes, cols, text_rows);
   return std::string(head) + b64 + "\x1b\\";
 }
-#endif
 
 std::vector<std::string> vic_kitty(const std::vector<uint8_t> & frame, int cols, int scale)
 {
@@ -374,10 +370,7 @@ std::vector<std::string> vic_kitty(const std::vector<uint8_t> & frame, int cols,
   const int w = kVicDisplayW * scale;
   const int h = kVicDisplayH * scale;
 
-  std::string image;
-#if USBSID_KITTY_SHM_OK
-  image = kitty_shm_image(frame, cols, text_rows, scale);
-#endif
+  std::string image = kitty_shm_image(frame, cols, text_rows, scale);
   if (image.empty()) {
     std::vector<uint8_t> rgb(static_cast<size_t>(w) * h * 3);
     kitty_fill_rgb(rgb.data(), frame, scale);
@@ -422,5 +415,6 @@ bool vic_kitty_terminal(void)
          is("TERM", "kitty") || is("TERM", "ghostty") || is("TERM_PROGRAM", "ghostty") ||
          is("TERM_PROGRAM", "WezTerm");
 }
+#endif /* US_KITTY */
 
 } /* namespace usbsid */

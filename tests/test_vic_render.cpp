@@ -33,12 +33,11 @@
 #include <string>
 #include <vector>
 
-#if defined(__unix__) || defined(__APPLE__)
+#if defined(US_KITTY) && US_KITTY
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#define TEST_KITTY_SHM 1
 #endif
 
 #include "machine.h"
@@ -323,6 +322,7 @@ void test_output(void)
            static_cast<uint8_t>(ppm[head.size() + 2]) == border[2], "PPM first pixel is border color");
 }
 
+#if defined(US_KITTY) && US_KITTY
 void test_kitty(void)
 {
   Machine m;
@@ -333,9 +333,7 @@ void test_kitty(void)
   const std::vector<uint8_t> f = vic_render(m);
 
   /* Kitty: image on the first row, spaces on all (inline form, shared memory is tested below) */
-#ifdef TEST_KITTY_SHM
   setenv("USBSID_KITTY_SHM", "0", 1);
-#endif
   std::vector<std::string> rows = vic_kitty(f, 160, 2);
   US_CHECK_EQ_U(rows.size(), 50u, "kitty rows");
   US_CHECK(starts(rows[0], "\x1b_Ga=T,f=24,s=640,v=400,i=1,p=1,c=160,r=50,C=1,q=2,m=1;"), "kitty header");
@@ -343,7 +341,6 @@ void test_kitty(void)
   US_CHECK(rows[0].compare(rows[0].size() - 160, 160, std::string(160, ' ')) == 0, "kitty row holds spaces");
   US_CHECK(rows[1] == std::string(160, ' '), "other rows are spaces");
   US_CHECK_EQ_U(vic_kitty(f, 160, 0).size(), 0u, "kitty scale 0 gives nothing");
-#ifdef TEST_KITTY_SHM
   unsetenv("USBSID_KITTY_SHM");
   {
     /* Shared memory form: one APC with t=s, S=bytes and the base64 object name, no pixel data inline */
@@ -370,8 +367,7 @@ void test_kitty(void)
       US_CHECK(fd >= 0, "kitty shm object exists");
       if (fd >= 0) {
         struct stat st;
-        /* macOS reports the size rounded up to whole pages */
-        US_CHECK(fstat(fd, &st) == 0 && st.st_size >= 192000, "kitty shm object size");
+        US_CHECK(fstat(fd, &st) == 0 && st.st_size == 192000, "kitty shm object size");
         void * map = mmap(nullptr, 192000, PROT_READ, MAP_SHARED, fd, 0);
         US_CHECK(map != MAP_FAILED, "kitty shm map");
         if (map != MAP_FAILED) {
@@ -392,9 +388,9 @@ void test_kitty(void)
     US_CHECK(!rows.empty() && rows[0].find("t=s") == std::string::npos && rows[0].find(",m=") != std::string::npos, "kitty ssh sends inline");
     unsetenv("SSH_CONNECTION");
   }
-#endif
   US_CHECK(vic_kitty_clear().find("a=d") != std::string::npos, "kitty clear");
 }
+#endif
 
 
 /* ---- per raster line capture ---- */
@@ -1477,7 +1473,9 @@ int us_test_vic_render(void)
   test_sprites();
   test_scroll_and_windows();
   test_output();
+#if defined(US_KITTY) && US_KITTY
   test_kitty();
+#endif
   test_lines_equal_snapshot();
   test_raster_bars();
   test_fli();

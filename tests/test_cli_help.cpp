@@ -148,6 +148,12 @@ void test_vsp_and_palette(void)
   }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   US_CHECK(has(cli_help_text("display"), "--palette NAME"), "display help has --palette");
+#if defined(US_KITTY) && US_KITTY
+  US_CHECK(has(cli_help_text("display"), "picture screen"), "display help has the picture key");
+#else
+  US_CHECK(!has(cli_help_text("display"), "Kitty") && !has(cli_help_text("display"), "picture screen"),
+           "no kitty picture in display help without KITTY");
+#endif
 #else
   US_CHECK(!has(cli_help_text("all"), "--palette"), "no --palette without display");
 #endif

@@ -277,9 +277,12 @@ const Opt kOpts[] = {
 
   /* C64 screen */
   { "display", "--display", nullptr,
-    "live C64 screen with debug footer, needs terminal on stdin and stdout. VIC picture (48 to 320 "
-    "columns) in Kitty, Ghostty and WezTerm, key g switches to text; text screen in other terminals and "
-    "with --display-ascii. With -n or -o wav runs in real time. Tab toggles player keys and C64 keyboard, Ctrl-C quits in both",
+    "live C64 screen with debug footer, needs terminal on stdin and stdout. "
+#if defined(US_KITTY) && US_KITTY
+    "VIC picture (48 to 320 columns) in Kitty, Ghostty and WezTerm, key g switches to text; text screen "
+    "in other terminals and with --display-ascii. "
+#endif
+    "With -n or -o wav runs in real time. Tab toggles player keys and C64 keyboard, Ctrl-C quits in both",
     Gate::Display },
   { "displayfps", "--display-fps N", nullptr, "redraw limit of --display, default 20", Gate::Display },
   { "scope", "--scope", nullptr,
@@ -361,7 +364,10 @@ const Section kSections[] = {
     { "display", "displayfps", "scope", "displaydump", "displayat", "displayansi", "displayascii",
       "palette", "type", "expect", "midiin", "pal", "ntsc", "vic", "vspbug", "reu",
       "reuimage", "turbo", "turbobad", "uci", "ucidir", "uciwrite", "nodevice", "seconds", "help", nullptr },
-    "keys with --display: Tab toggles player keys and C64 keyboard, g text or picture screen, "
+    "keys with --display: Tab toggles player keys and C64 keyboard, "
+#if defined(US_KITTY) && US_KITTY
+    "g text or picture screen, "
+#endif
     "i info rows (off at start), o toggle scope, d next disk, Ctrl-C quits" },
   { "disk", Gate::Always,
     { "disk", "d64file", "drive1541", "driverom", "type", "expect", "display", "pal", "ntsc", "vic", "vspbug",

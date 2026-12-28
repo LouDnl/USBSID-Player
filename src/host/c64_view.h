@@ -101,6 +101,7 @@ bool screen_contains(Machine & machine, const std::string & text);
 /** @brief Rows view_footer() fills, fixed height keeps rows below in place */
 constexpr size_t kFooterRows = 4;
 
+#if defined(US_KITTY) && US_KITTY
 /**
  * @brief Columns of picture that fit a terminal: steps of 16, at most 320
  *
@@ -112,6 +113,7 @@ constexpr size_t kFooterRows = 4;
  * @param footer_rows  rows kept free below the picture
  */
 int picture_width(unsigned cols, unsigned rows = 0, size_t footer_rows = kFooterRows);
+#endif
 
 /** @brief Is path a picture file: ends in ".ppm", any case */
 bool display_dump_is_ppm(const char * path);
@@ -352,6 +354,7 @@ class LiveView
     /** @brief Footer message, shown from next redraw on */
     void set_message(const std::string & message) { message_ = message; gate_.force(); }
 
+#if defined(US_KITTY) && US_KITTY
     /**
      * @brief Draw the rendered picture (kitty graphics) instead of text screen
      *
@@ -367,14 +370,6 @@ class LiveView
     /** @brief Does terminal have kitty graphics and the columns picture needs */
     bool picture_fits(void) const;
 
-    /**
-     * @brief Show the logo on the text screen whatever the C64 screen holds
-     *
-     * For PSID files: they draw no screen, and their data may sit in screen RAM and
-     * show as noise. Not while the C64 keyboard has focus
-     */
-    void set_logo_forced(bool on) { logo_forced_ = on; gate_.force(); }
-
     /** @brief Switch between picture and text screen, true when picture; text stays without kitty graphics */
     bool toggle_pixels(void)
     {
@@ -382,6 +377,15 @@ class LiveView
       gate_.force();
       return pixels_;
     }
+#endif
+
+    /**
+     * @brief Show the logo on the text screen whatever the C64 screen holds
+     *
+     * For PSID files: they draw no screen, and their data may sit in screen RAM and
+     * show as noise. Not while the C64 keyboard has focus
+     */
+    void set_logo_forced(bool on) { logo_forced_ = on; gate_.force(); }
 
     /** @brief Draw graphics as ASCII, for terminals without the Unicode glyphs */
     void set_ascii(bool ascii) { ascii_ = ascii; gate_.force(); }
@@ -445,9 +449,11 @@ class LiveView
     std::vector<std::string> shown_;
     std::string message_;
     bool ascii_ = false;
+#if defined(US_KITTY) && US_KITTY
     bool pixels_ = false;
     bool kitty_ = false;       /* terminal takes kitty graphics */
     bool kitty_shown_ = false; /* image 1 is on screen */
+#endif
     bool logo_forced_ = false;
     std::vector<std::string> logo_info_;
     const ScopeSet * scope_ = nullptr;

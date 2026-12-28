@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Name the command line player with C64 screen view `usdisplay`, in download `usbsid-linux-x86_64-display` too
 * Remove half block and braille picture modes of `--display` in the command line player: picture needs kitty graphics, key `v` and `--display-pixels` are gone
 * Fix notes that keep sounding over ASID when the command line player pauses or fast forwards, FM/OPL too
 * Keep muted voices and SIDs muted after a pause or seek on a board, a network device and software audio

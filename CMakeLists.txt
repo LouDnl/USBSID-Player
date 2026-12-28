@@ -29,7 +29,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-### Target is ${EXECUTABLE} (default usbsid), output file is usplayer (see OUTPUT_NAME below)
+### Target is ${EXECUTABLE} (default usbsid), output file is usplayer, usdisplay with C64_DISPLAY (see OUTPUT_NAME below)
 set(PROJECT_NAME usbsid)
 set(EXECUTABLE ${PROJECT_NAME} CACHE STRING "EXECUTABLE")
 
@@ -766,10 +766,14 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
     us_setup_rtmidi(${EXECUTABLE})
   endif()
   us_setup_player_target(${EXECUTABLE} PRIVATE)
-  ### Only the file name is usplayer (usplayer.exe), the target stays ${EXECUTABLE}
+  ### Only the file name is usplayer (usplayer.exe) or usdisplay, the target stays ${EXECUTABLE}
   ### A custom -DEXECUTABLE (ymfm build) keeps its name
   if(EXECUTABLE STREQUAL PROJECT_NAME)
-    set_target_properties(${EXECUTABLE} PROPERTIES OUTPUT_NAME usplayer)
+    if(US_C64_DISPLAY)
+      set_target_properties(${EXECUTABLE} PROPERTIES OUTPUT_NAME usdisplay)
+    else()
+      set_target_properties(${EXECUTABLE} PROPERTIES OUTPUT_NAME usplayer)
+    endif()
   endif()
 
   ### Session with every desktop output (board, network, software audio, ASID) for a player in another project:

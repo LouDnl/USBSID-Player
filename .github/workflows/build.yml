@@ -179,7 +179,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=5 update
           sudo apt-get -o Acquire::Retries=5 install -y pkg-config cmake build-essential libusb-1.0-0 libusb-1.0-0-dev libudev1 libudev-dev libasound2-dev
 
-      - name: Configure and build usplayer with C64_DISPLAY
+      - name: Configure and build usdisplay
         run: |
           pushd repo
           JOBS=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
@@ -204,7 +204,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: usbsid-ubuntu-latest-display
-          path: repo/build/usplayer
+          path: repo/build/usdisplay
           if-no-files-found: error
 
   ### The browser player. It had no CI at all, which is how a web only change

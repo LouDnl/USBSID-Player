@@ -1630,6 +1630,8 @@ int main(int argc, char ** argv)
         machine.sid().backend().get_backend_type_string(),
         asid.curr_port(),
         asid.curr_device().c_str());
+      if (is_sid && info.is_rsid)
+        printf("  warning  : RSID tune, samples can be too much for ASID: may sound wrong or stay silent\n");
       active_backend = &asid;
     } else {
       /* Fallback is announced, silence looks like a broken tune */
@@ -1975,7 +1977,7 @@ int main(int argc, char ** argv)
 #if US_HAVE_RTMIDI
     if (output == OutputMode::ASID) {
       asid.sendSIDEnvironment(vic_is_pal(machine.video_model()), 1);
-      asid.sendSIDType(info.sid_model == SidModel::Mos6581);
+      asid.send_sid_types(info);
     }
 #endif
 #if US_HAVE_NETDEVICE

@@ -27,6 +27,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Add `--vsp-bug` to the command line player: a VSP may corrupt RAM at addresses ending in 7 or f, off by default
 * Render reSIDfp on several processor cores for tunes with 3 or more SIDs in desktop builds, same output (`US_SOFTSID_THREADS`)
 * Draw VIC sprite register changes inside a line: colors, priority, expansion, multicolor, X position; hold collision registers clear after a read
+* Send a SID type message per chip over ASID, with models of chips 2 and 3 from v3 and v4 files
 * Split the command line help into a short default view and one section per item
 * Use one request profile for every Network SID Device server 
 * Keep muted voices and SIDs muted after a pause or seek on a board, a network device and software audio
@@ -36,6 +37,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Ignore HTML files other than pages of the web player
 * Document `--display` and `--scope` with pictures in README
 * Document the Network SID Device request profile and --overhead
+* Warn in command line player when an RSID is played over ASID, samples can be too much for it
 * Swap sockets with -f and add live mono/stereo and swap keys
 * Fix `--scope` being ignored without a message with `-o onboard`
 * Fix `-rr` to open the board unthreaded, reads work for in-band config of `usbsidcfg.prg`

@@ -154,6 +154,28 @@ struct SidFile {
 };
 
 /**
+ * @brief SID model a tune asks for, per chip
+ *
+ * v3 and v4 hold a model for chip 2 in flags bits 6-7, v4 one for chip 3 in bits 8-9.
+ * Unknown means as chip 1, so does every chip without bits of its own
+ *
+ * @param file parsed file
+ * @param chip chip number, from 0
+ */
+inline SidModel sid_model_of(const SidFile & file, uint8_t chip)
+{
+  uint8_t bits = 0;
+  if (chip == 1 && (file.version == 3 || file.version == 4)) bits = (file.flags >> 6) & 0x03;
+  if (chip == 2 && file.version == 4) bits = (file.flags >> 8) & 0x03;
+  switch (bits) {
+    case 0x01: return SidModel::Mos6581;
+    case 0x02: return SidModel::Mos8580;
+    case 0x03: return SidModel::Any;
+    default:   return file.sid_model;
+  }
+}
+
+/**
  * @brief Parse a SID file
  *
  * @param bytes Whole file

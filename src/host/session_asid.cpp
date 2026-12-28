@@ -176,7 +176,7 @@ bool AsidSessionSink::prepare(Machine & machine, const SidFile * tune)
     }
   } else {
     asid_.sendSIDEnvironment(vic_is_pal(machine.video_model()), multiplier_);
-    asid_.sendSIDType(tune->sid_model == SidModel::Mos6581);
+    asid_.send_sid_types(*tune);
   }
   return asid_.is_connected();
 }

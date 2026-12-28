@@ -133,7 +133,10 @@ class ASIDBackend final : public SidBackend
 
     /* multiplier: play calls per frame, clamped to 1..16 */
     void sendSIDEnvironment(bool isPAL, int multiplier = 1);
-    void sendSIDType(bool is6581);
+    /* chip: from 0, one message per chip */
+    void sendSIDType(bool is6581, uint8_t chip = 0);
+    /** @brief SID type of every chip of a tune, up to ASID_MAXSID */
+    void send_sid_types(const SidFile & tune);
 
     int asid_flush(void);
     void asid_flush_fm(void);

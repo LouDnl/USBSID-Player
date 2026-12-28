@@ -118,14 +118,21 @@ export function sidModel(bytes) {
  * header older than v2 (no flags word) are not a 6581, as the command line player
  * (info.sid_model == SidModel::Mos6581). Differs from sidModel(), which falls back to a 6581.
  *
+ * v3 and v4 hold a model for chip 2 in bits 6-7, v4 one for chip 3 in bits 8-9, 0 means as
+ * chip 1. sid_model_of() in sidfile.h does the same.
+ *
  * @param {Uint8Array} bytes
+ * @param {number} chip  chip number, from 0
  */
-export function headerIs6581(bytes) {
+export function headerIs6581(bytes, chip = 0) {
   if (!bytes || bytes.length < 0x78) return false;
   const version = (bytes[0x04] << 8) | bytes[0x05];
   if (version < 2) return false;
   const flags = (bytes[0x76] << 8) | bytes[0x77];
-  return ((flags >> 4) & 0x03) === 1;
+  let model = 0;
+  if (chip === 1 && (version === 3 || version === 4)) model = (flags >> 6) & 0x03;
+  if (chip === 2 && version === 4) model = (flags >> 8) & 0x03;
+  return (model || ((flags >> 4) & 0x03)) === 1;
 }
 
 /** Discards everything, the default for a player without a device */
@@ -156,7 +163,7 @@ export class USBSIDPlayerWeb {
     this._rafId = 0;
     this._audio = null;      // { ctx, node } while the AudioWorklet clock runs
     this._tunePtr = 0;
-    this._asidTune = null;   // { is6581 } of the loaded SID tune, null for a program
+    this._asidTune = null;   // { is6581: per chip } of the loaded SID tune, null for a program
     this._lastFlush = 0;
     this._lastReset = 0;
     this._hz = 50.125;       // frames a second, replaced on load
@@ -285,7 +292,9 @@ export class USBSIDPlayerWeb {
     const ok = (song > 0 && this._loadSidtuneSong)
       ? this._loadSidtuneSong(ptr, bytes.length, song)
       : this._loadSidtune(ptr, bytes.length, subtune);
-    this._asidTune = ok ? { is6581: headerIs6581(bytes) } : null;
+    this._asidTune = ok ? {
+      is6581: Array.from({ length: Math.min(4, countSids(bytes)) }, (_, chip) => headerIs6581(bytes, chip)),
+    } : null;
     if (ok) {
       this._initSidplayer();
       this._start();
@@ -515,7 +524,7 @@ export class USBSIDPlayerWeb {
     if (typeof t.sendEnvironment !== 'function' || typeof t.sendSidType !== 'function') return;
     const pal = this._isPal ? !!this._isPal() : this._clockHz() < 1000000;
     t.sendEnvironment(pal, 1);
-    t.sendSidType(this._asidTune.is6581);
+    this._asidTune.is6581.forEach((is6581, chip) => t.sendSidType(is6581, chip));
   }
 
   _startRafClock() {

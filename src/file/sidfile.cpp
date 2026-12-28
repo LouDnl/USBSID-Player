@@ -345,7 +345,7 @@ bool sidfile_parse(const data_t * bytes, size_t len, SidFile & out)
   out.is_mus_player = (out.flags & 0x01) != 0;
 
   /* v5 flags bits 6-7 panning layout, 8-9 panning mode, 10 embedded song lengths, 11 FM OPL.
-   * v3 and v4 use bits 6-9 for the SID model of chips 2 and 3, not read */
+   * v3 and v4 use bits 6-9 for the SID model of chips 2 and 3, see sid_model_of() */
   if (v5) {
     out.pan_layout = static_cast<SidPanLayout>((out.flags >> 6) & 0x03);
     out.pan_mode   = static_cast<SidPanMode>((out.flags >> 8) & 0x03);

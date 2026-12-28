@@ -197,7 +197,7 @@ void ASIDBackend::sendSIDEnvironment(bool isPAL, int multiplier)
   midiout->sendMessage(ASidOutBuffer, index);
 }
 
-void ASIDBackend::sendSIDType(bool is6581)
+void ASIDBackend::sendSIDType(bool is6581, uint8_t chip)
 {
   if (!midiout || !port_is_open) return;
 
@@ -211,7 +211,7 @@ void ASIDBackend::sendSIDType(bool is6581)
   ASidOutBuffer[index++] = 0x32; // SID type
 
   // Payload
-  ASidOutBuffer[index++] = 0; // Chip index, only one chip
+  ASidOutBuffer[index++] = chip & 0x7f; // Chip index
   ASidOutBuffer[index++] = is6581? 0x00 : 0x01; // bits 7-1 reserved
 
   // Sysex end marker
@@ -219,6 +219,12 @@ void ASIDBackend::sendSIDType(bool is6581)
 
   // Send to physical MIDI port
   midiout->sendMessage(ASidOutBuffer, index);
+}
+
+void ASIDBackend::send_sid_types(const SidFile & tune)
+{
+  for (uint8_t chip = 0; chip < tune.sid_count && chip < ASID_MAXSID; chip++)
+    sendSIDType(sid_model_of(tune, chip) == SidModel::Mos6581, chip);
 }
 
 /**

@@ -436,6 +436,35 @@ int test_type_message(void)
   return 0;
 }
 
+int test_type_per_chip(void)
+{
+  Rig r;
+  const auto types = [&r](uint16_t version, uint16_t bits, uint8_t count) {
+    SidFile tune;
+    tune.version = version;
+    tune.flags = static_cast<uint16_t>(bits);
+    tune.sid_model = SidModel::Mos8580;
+    tune.sid_count = count;
+    g_sent.clear();
+    r.be.send_sid_types(tune);
+    std::string text;
+    for (const Bytes & m : g_sent) {
+      US_CHECK(m.size() == 6 && m[2] == 0x32, "SID type message");
+      US_CHECK_EQ_U(m[3], text.size(), "chip numbers count up from 0");
+      text += (m[4] == 0) ? '6' : '8';
+    }
+    return text;
+  };
+  /* Bits 4-5 chip 1, 6-7 chip 2, 8-9 chip 3: 1 is a 6581, 2 an 8580, 0 as chip 1 */
+  US_CHECK(types(2, 0x0020, 1) == "8", "one message for one chip");
+  US_CHECK(types(3, 0x0060, 2) == "86", "v3 model of chip 2");
+  US_CHECK(types(3, 0x0020, 2) == "88", "chip 2 without a model is as chip 1");
+  US_CHECK(types(4, 0x01a0, 3) == "886", "v4 model of chip 3");
+  US_CHECK(types(5, 0x0160, 4) == "8888", "v5 has panning in these bits");
+  US_CHECK(types(5, 0x0020, 15) == "8888", "four chips at most");
+  return 0;
+}
+
 int test_single_register_bytes(void)
 {
   Rig r;
@@ -994,6 +1023,7 @@ int us_test_asid(void)
   test_environment_message();
   test_speed_multiplier();
   test_type_message();
+  test_type_per_chip();
   test_single_register_bytes();
   test_msb_packing();
   test_register_order_vs_firmware();

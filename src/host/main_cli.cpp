@@ -767,8 +767,6 @@ int main(int argc, char ** argv)
   long long display_at = 0;                 /* --display-at N, 0: dump at exit */
   bool display_ansi = false;                /* --display-ansi */
   bool display_ascii = false;               /* --display-ascii */
-  bool display_pixels = false;              /* --display-pixels */
-  PixelMode display_pixel_mode = PixelMode::Auto; /* --display-pixels=MODE */
   const char * type_text = nullptr;         /* --type TEXT */
   const char * expect_text = nullptr;       /* --expect TEXT */
   bool display_live = false;                /* --display */
@@ -886,14 +884,6 @@ int main(int argc, char ** argv)
       }
     }
     else if (!strcmp(a, "--display-ascii")) display_ascii = true;
-    else if (!strcmp(a, "--display-pixels")) display_pixels = true;
-    else if (!strncmp(a, "--display-pixels=", 17)) {
-      display_pixels = true;
-      if (!pixel_mode_parse(a + 17, display_pixel_mode)) {
-        printf("--display-pixels MODE is auto, half, braille or kitty, not %s\n", a + 17);
-        return 2;
-      }
-    }
     else if (!strcmp(a, "--type") && i + 1 < argc) type_text = argv[++i];
     else if (!strcmp(a, "--expect") && i + 1 < argc) expect_text = argv[++i];
     else if (!strcmp(a, "--display")) display_live = true;
@@ -1083,10 +1073,6 @@ int main(int argc, char ** argv)
   /* Require playback loop machine for screen options */
   if ((display_at > 0 || display_ansi) && display_dump_path == nullptr) {
     printf("--display-at and --display-ansi need --display-dump\n");
-    return 2;
-  }
-  if (display_pixels && !display_live) {
-    printf("--display-pixels needs --display\n");
     return 2;
   }
   if (display_dump_path != nullptr && display_dump_is_ppm(display_dump_path) &&
@@ -2153,8 +2139,8 @@ int main(int argc, char ** argv)
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   live_view.set_ascii(display_ascii);
   /* Start with picture on kitty graphics terminals, text screen elsewhere */
-  live_view.set_pixels(display_pixels || (!display_ascii && vic_kitty_terminal()));
-  live_view.set_pixel_mode(display_pixel_mode);
+  live_view.set_kitty(vic_kitty_terminal());
+  live_view.set_pixels(!display_ascii && live_view.kitty());
   /* Tune info under the logo that SID files show, song changes with n, p and r */
   const auto logo_info = [&]() {
     if (!display_live || !is_sid) return;
@@ -2259,7 +2245,7 @@ int main(int argc, char ** argv)
   const char * scope_key_help = "";
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-  const char * pixel_key_help = display_live ? "             g text or picture screen, v picture mode,\n"
+  const char * pixel_key_help = display_live ? "             g text or picture screen,\n"
                                               "             i show or hide info rows,\n" : "";
 #else
   const char * pixel_key_help = "";
@@ -2713,15 +2699,10 @@ int main(int argc, char ** argv)
         case 'g':
           if (live_view.active()) {
             const bool picture = live_view.toggle_pixels();
-            view_message("screen", !picture ? "text"
+            view_message("screen", !live_view.kitty() ? "picture needs a kitty graphics terminal, text shown"
+                                   : !picture ? "text"
                                    : live_view.picture_fits() ? "picture"
                                    : "picture needs more columns, text shown");
-          }
-          break;
-        case 'v':
-          if (live_view.active()) {
-            const PixelMode mode = live_view.cycle_pixel_mode();
-            view_message("picture", pixel_mode_name(mode));
           }
           break;
         case 'i':

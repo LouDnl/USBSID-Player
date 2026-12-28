@@ -277,8 +277,9 @@ const Opt kOpts[] = {
 
   /* C64 screen */
   { "display", "--display", nullptr,
-    "live C64 text screen with debug footer, needs terminal on stdin and stdout; with -n or -o wav "
-    "runs in real time. Tab toggles player keys and C64 keyboard, Ctrl-C quits in both",
+    "live C64 screen with debug footer, needs terminal on stdin and stdout. VIC picture (48 to 320 "
+    "columns) in Kitty, Ghostty and WezTerm, key g switches to text; text screen in other terminals and "
+    "with --display-ascii. With -n or -o wav runs in real time. Tab toggles player keys and C64 keyboard, Ctrl-C quits in both",
     Gate::Display },
   { "displayfps", "--display-fps N", nullptr, "redraw limit of --display, default 20", Gate::Display },
   { "scope", "--scope", nullptr,
@@ -288,20 +289,12 @@ const Opt kOpts[] = {
     "output read reSIDfp, a board, network or asid output gets a muted reSIDfp copy",
     Gate::Scope },
   { "displaydump", "--display-dump FILE", nullptr,
-    "write C64 text screen to FILE at exit, - for stdout", Gate::Display },
+    "write C64 text screen to FILE at exit, - for stdout; a name ending in .ppm gets the VIC picture", Gate::Display },
   { "displayat", "--display-at N", nullptr, "write it at frame N instead of at exit", Gate::Display },
   { "displayansi", "--display-ansi", nullptr,
     "dump with 24-bit colors and border (default plain)", Gate::Display },
   { "displayascii", "--display-ascii", nullptr,
     "graphics as ASCII in --display and --display-ansi", Gate::Display },
-  { "displaypixels", "--display-pixels[=MODE]", nullptr,
-    "--display draws the VIC picture, key g switches to text. Default on in Kitty, Ghostty and "
-    "WezTerm, without --display-ascii. MODE: auto (default), half (1x2 pixels "
-    "per character, 80 to 320 columns), braille (2x4 pixels, 48 to 160 columns, sharper in small "
-    "windows) or kitty (real pixels in Kitty, Ghostty, WezTerm). Auto picks kitty there, else braille "
-    "under 320 columns. Key v cycles the mode. A --display-dump file ending in .ppm writes the "
-    "picture as PPM",
-    Gate::Display },
   { "palette", "--palette NAME", nullptr,
     "colors of --display, --display-ansi and a .ppm dump: pepto (default, the same for every chip) or "
     "chip, from luma levels measured on the VIC chip in use, see --vic: 5 on 6569r1 and 6567r56a, 9 on "
@@ -366,10 +359,10 @@ const Section kSections[] = {
     { "output", "listmidi", "asid", "midiin", "help", nullptr }, nullptr },
   { "display", Gate::Display,
     { "display", "displayfps", "scope", "displaydump", "displayat", "displayansi", "displayascii",
-      "displaypixels", "palette", "type", "expect", "midiin", "pal", "ntsc", "vic", "vspbug", "reu",
+      "palette", "type", "expect", "midiin", "pal", "ntsc", "vic", "vspbug", "reu",
       "reuimage", "turbo", "turbobad", "uci", "ucidir", "uciwrite", "nodevice", "seconds", "help", nullptr },
-    "keys with --display: Tab toggles player keys and C64 keyboard, g text or picture screen, v "
-    "picture mode, i info rows (off at start), o toggle scope, d next disk, Ctrl-C quits" },
+    "keys with --display: Tab toggles player keys and C64 keyboard, g text or picture screen, "
+    "i info rows (off at start), o toggle scope, d next disk, Ctrl-C quits" },
   { "disk", Gate::Always,
     { "disk", "d64file", "drive1541", "driverom", "type", "expect", "display", "pal", "ntsc", "vic", "vspbug",
       "reu", "reuimage", "turbo", "turbobad", "uci", "ucidir", "uciwrite", "help", nullptr },

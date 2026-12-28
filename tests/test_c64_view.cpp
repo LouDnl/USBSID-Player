@@ -27,13 +27,19 @@
  */
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
 
 #if !defined(_WIN32)
 #include <fcntl.h>
+#include <stdlib.h>
+#include <sys/ioctl.h>
+#include <termios.h>
 #include <unistd.h>
+
+#include <thread>
 #endif
 
 #include "c64_view.h"
@@ -263,12 +269,10 @@ void test_picture_width(void)
   US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 103)), 304u, "one row short");
   US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 54)), 160u, "50 rows give half size");
   US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 3)), 0u, "no room under the footer");
-  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 100, PixelMode::Half, 0)), 320u, "hidden footer frees rows");
-  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 50, PixelMode::Half, 0)), 160u, "50 rows without footer");
-  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 0, PixelMode::Braille)), 160u, "braille caps at 160");
-  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 54, PixelMode::Braille)), 160u, "braille 50 rows fits full picture");
-  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 0, PixelMode::Kitty)), 320u, "kitty caps at 320");
-  US_CHECK_EQ_U(static_cast<unsigned>(LiveView::resolve_pixel_mode(PixelMode::Half, 100)), static_cast<unsigned>(PixelMode::Half), "chosen mode stays");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 100, 0)), 320u, "hidden footer frees rows");
+  US_CHECK_EQ_U(static_cast<unsigned>(picture_width(400, 50, 0)), 160u, "50 rows without footer");
+  US_CHECK_EQ_U(static_cast<unsigned>(kPictureMinCols), 48u, "smallest picture");
+  US_CHECK_EQ_U(static_cast<unsigned>(kPictureMaxCols), 320u, "largest picture");
 }
 
 void test_key_decoder(void)
@@ -493,17 +497,40 @@ void test_basic_expect_and_type(void)
 #endif
 
 #if !defined(_WIN32)
-/* Run call with stdout on /dev/null, keeps escape codes of view out of test output */
-template <typename F> void quiet(F call)
+/* Run call with stdout on a pseudo terminal of 100 x 40, returns bytes it got */
+template <typename F> std::string on_terminal(F call)
 {
+  std::string out;
+  const int master = posix_openpt(O_RDWR | O_NOCTTY);
+  const bool ready = master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0;
+  const int slave = ready ? open(ptsname(master), O_RDWR | O_NOCTTY) : -1;
+  US_CHECK(slave >= 0, "pseudo terminal opens");
+  if (slave < 0) {
+    if (master >= 0) close(master);
+    return out;
+  }
+  struct winsize ws = {};
+  ws.ws_col = 100;
+  ws.ws_row = 40;
+  US_CHECK(ioctl(slave, TIOCSWINSZ, &ws) == 0, "terminal size set");
   fflush(stdout);
   const int keep = dup(STDOUT_FILENO);
-  const int null = open("/dev/null", O_WRONLY);
-  dup2(null, STDOUT_FILENO);
+  dup2(slave, STDOUT_FILENO);
+  close(slave);
+  /* Drain while call writes, a picture is larger than the terminal buffer */
+  std::thread drain([&]() {
+    char buf[4096];
+    ssize_t n;
+    while ((n = read(master, buf, sizeof(buf))) > 0) out.append(buf, static_cast<size_t>(n));
+  });
   call();
-  dup2(keep, STDOUT_FILENO);
-  close(null);
+  fflush(stdout);
+  tcdrain(STDOUT_FILENO);
+  dup2(keep, STDOUT_FILENO); /* last user of terminal side gone, read ends */
+  drain.join();
   close(keep);
+  close(master);
+  return out;
 }
 
 void vic_frames(Machine & m, unsigned count)
@@ -522,7 +549,7 @@ void check_collisions(Machine & m, const char * when)
   m.vic().io_write(0x19, 0x0f);
 }
 
-/* View only reads: text screen, g and v leave capture and collisions alone */
+/* View only reads: text screen and g leave capture and collisions alone */
 void test_view_keeps_collisions(void)
 {
   Machine m;
@@ -541,17 +568,28 @@ void test_view_keeps_collisions(void)
   for (const auto & r : regs) m.vic().io_write(r[0], r[1]);
   vic_line_capture(m, true); /* as main does before the program runs */
 
+  /* Inline pixels: shared memory objects would stay behind without a terminal to unlink them */
+  setenv("USBSID_KITTY_SHM", "0", 1);
+  const char * image = "\x1b_Ga=T";
   LiveView view;
   const ViewInfo info{};
-  quiet([&]() { view.open(); view.draw(m, info); });
+  on_terminal([&]() { view.open(); view.draw(m, info); });
   US_CHECK(view.active(), "view opens");
   vic_frames(m, 3);
   check_collisions(m, "text screen");
 
+  /* Without kitty graphics g and a picture start keep text */
+  US_CHECK(!view.toggle_pixels(), "g keeps text without kitty graphics");
+  view.set_pixels(true);
+  std::string out = on_terminal([&]() { view.draw(m, info); });
+  US_CHECK(out.find(image) == std::string::npos, "no image without kitty graphics");
+  view.set_pixels(false);
+  view.set_kitty(true);
+
   for (int round = 0; round < 2; round++) {
     const bool picture = view.toggle_pixels();
-    view.cycle_pixel_mode();
-    quiet([&]() { view.draw(m, info); });
+    out = on_terminal([&]() { view.draw(m, info); });
+    US_CHECK((out.find(image) != std::string::npos) == picture, "image with the picture only");
     US_CHECK(m.vic().line_capture(), "capture stays on");
     vic_frames(m, 1);
     check_collisions(m, picture ? "picture" : "text again");
@@ -559,13 +597,15 @@ void test_view_keeps_collisions(void)
 
   /* Picture is there as soon as g shows it again */
   view.toggle_pixels();
-  quiet([&]() { view.draw(m, info); });
+  out = on_terminal([&]() { view.draw(m, info); });
+  US_CHECK(out.find(image) != std::string::npos, "image shows again");
   const std::vector<uint8_t> frame = vic_render(m);
   US_CHECK(m.vic().line_frame() != nullptr, "a captured frame exists");
   bool sprite = false;
   for (uint8_t c : frame) sprite = sprite || (c == 7);
   US_CHECK(sprite, "sprite in the picture");
-  quiet([&]() { view.close(); });
+  on_terminal([&]() { view.close(); });
+  unsetenv("USBSID_KITTY_SHM");
 }
 #endif
 

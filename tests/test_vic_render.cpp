@@ -321,38 +321,9 @@ void test_output(void)
   US_CHECK(static_cast<uint8_t>(ppm[head.size()]) == border[0] &&
            static_cast<uint8_t>(ppm[head.size() + 1]) == border[1] &&
            static_cast<uint8_t>(ppm[head.size() + 2]) == border[2], "PPM first pixel is border color");
-
-  /* Half blocks: one pixel per column, then halved */
-  std::vector<std::string> rows = vic_halfblock(f, 320, 6);
-  US_CHECK_EQ_U(rows.size(), 100u, "320 columns rows");
-  US_CHECK(rows[0].find("\xe2\x96\x80") != std::string::npos, "upper half block");
-  US_CHECK(rows[0].compare(rows[0].size() - 4, 4, "\x1b[0m") == 0, "row ends with a reset");
-  /* Pixel (0,0) white over pixel (0,1) background */
-  US_CHECK(starts(rows[0], "\x1b[38;2;255;255;255m\x1b[48;2;53;40;121m"), "320 columns colors");
-  rows = vic_halfblock(f, 160, 6);
-  US_CHECK_EQ_U(rows.size(), 50u, "160 columns rows");
-  /* One white pixel in a 2x2 block is a quarter: it still shows */
-  US_CHECK(starts(rows[0], "\x1b[38;2;255;255;255m\x1b[48;2;53;40;121m"), "single pixel survives at half size");
-  /* Two white pixels in the block: white wins */
-  m.ram().dma_write(0x2008, 0x80);
-  m.ram().dma_write(0x2009, 0x80);
-  rows = vic_halfblock(vic_render(m), 160, 6);
-  US_CHECK(starts(rows[0], "\x1b[38;2;255;255;255m\x1b[48;2;53;40;121m"), "line of two pixels survives");
-  rows = vic_halfblock(f, 80, 6);
-  US_CHECK_EQ_U(rows.size(), 25u, "80 columns rows");
-  size_t blocks = 0;
-  for (size_t at = rows[0].find("\xe2\x96\x80"); at != std::string::npos; at = rows[0].find("\xe2\x96\x80", at + 1)) blocks++;
-  US_CHECK_EQ_U(blocks, 80u, "80 columns");
-  /* One pixel in a 4x4 box is under a quarter: background wins */
-  rows = vic_halfblock(f, 80, 6);
-  US_CHECK(starts(rows[0], "\x1b[38;2;53;40;121m\x1b[48;2;53;40;121m"), "single pixel is lost at quarter size");
-  rows = vic_halfblock(f, 144, 6);
-  US_CHECK_EQ_U(rows.size(), 45u, "any width keeps the shape");
-  US_CHECK_EQ_U(vic_halfblock(f, 8, 6).size(), 0u, "too narrow gives nothing");
-  US_CHECK_EQ_U(vic_halfblock(f, 400, 6).size(), 0u, "too wide gives nothing");
 }
 
-void test_braille_kitty(void)
+void test_kitty(void)
 {
   Machine m;
   setup(m);
@@ -361,24 +332,11 @@ void test_braille_kitty(void)
   m.ram().write_color(0, 1);
   const std::vector<uint8_t> f = vic_render(m);
 
-  /* 160 columns show every pixel: white dot 1 over blue, U+2801 */
-  std::vector<std::string> rows = vic_braille(f, 160, 6);
-  US_CHECK_EQ_U(rows.size(), 50u, "braille 160 columns rows");
-  US_CHECK(starts(rows[0], "\x1b[48;2;53;40;121m\x1b[38;2;255;255;255m\xe2\xa0\x81"), "single pixel is dot 1");
-  US_CHECK(rows[0].compare(rows[0].size() - 4, 4, "\x1b[0m") == 0, "braille row ends with a reset");
-  /* Pixel (1,3) sets the last dot of the first character: U+2881 */
-  m.ram().dma_write(0x200b, 0x40);
-  rows = vic_braille(vic_render(m), 160, 6);
-  US_CHECK(rows[0].find("\xe2\xa2\x81") != std::string::npos, "pixel (1,3) adds dot 8");
-  US_CHECK_EQ_U(vic_braille(f, 48, 6).size(), 15u, "braille 48 columns rows");
-  US_CHECK_EQ_U(vic_braille(f, 8, 6).size(), 0u, "braille too narrow gives nothing");
-  US_CHECK_EQ_U(vic_braille(f, 161, 6).size(), 0u, "braille too wide gives nothing");
-
   /* Kitty: image on the first row, spaces on all (inline form, shared memory is tested below) */
 #ifdef TEST_KITTY_SHM
   setenv("USBSID_KITTY_SHM", "0", 1);
 #endif
-  rows = vic_kitty(f, 160, 2);
+  std::vector<std::string> rows = vic_kitty(f, 160, 2);
   US_CHECK_EQ_U(rows.size(), 50u, "kitty rows");
   US_CHECK(starts(rows[0], "\x1b_Ga=T,f=24,s=640,v=400,i=1,p=1,c=160,r=50,C=1,q=2,m=1;"), "kitty header");
   US_CHECK(rows[0].find("\x1b\\") != std::string::npos, "kitty terminator");
@@ -436,11 +394,6 @@ void test_braille_kitty(void)
   }
 #endif
   US_CHECK(vic_kitty_clear().find("a=d") != std::string::npos, "kitty clear");
-
-  PixelMode mode = PixelMode::Auto;
-  US_CHECK(pixel_mode_parse("braille", mode) && mode == PixelMode::Braille, "parse braille");
-  US_CHECK(!pixel_mode_parse("sixel", mode), "unknown mode refused");
-  US_CHECK_EQ_U(static_cast<unsigned>(picture_max_cols(PixelMode::Braille)), 160u, "braille cap");
 }
 
 
@@ -1524,7 +1477,7 @@ int us_test_vic_render(void)
   test_sprites();
   test_scroll_and_windows();
   test_output();
-  test_braille_kitty();
+  test_kitty();
   test_lines_equal_snapshot();
   test_raster_bars();
   test_fli();

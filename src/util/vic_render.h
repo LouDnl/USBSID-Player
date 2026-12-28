@@ -86,53 +86,9 @@ std::vector<uint8_t> vic_render(Machine & machine);
  */
 std::string vic_frame_ppm(const std::vector<uint8_t> & frame);
 
-/**
- * @brief Display window of a frame as half block rows with 24-bit colors
- *
- * Every character holds two vertical pixels (upper half block, foreground over
- * background). The 320x200 window keeps its shape: cols columns and cols * 5 / 16
- * rows, so 320 columns give 100 rows, 160 give 50 and 80 give 25. Each half takes the
- * commonest color of the pixels behind it, but a non-background color when it covers
- * a quarter of them, so 1 pixel lines and text stay readable
- *
- * @param frame       color indices from vic_render()
- * @param cols        columns wide, 16 to 320
- * @param background  color index of $d021, loses ties
- * @return rows without newline, each ending with a reset, empty for cols out of range
- */
-std::vector<std::string> vic_halfblock(const std::vector<uint8_t> & frame, int cols, int background);
-
-/** @brief How the picture is drawn in a terminal */
-enum class PixelMode {
-  Auto,    /* kitty graphics where the terminal has them, else half or braille by size */
-  Half,    /* half blocks: 1 x 2 pixels per character */
-  Braille, /* braille dots: 2 x 4 pixels per character, 2 colors per character */
-  Kitty,   /* kitty graphics protocol: real pixels */
-};
-
-/** @brief Name for messages and options: auto, half, braille, kitty */
-const char * pixel_mode_name(PixelMode mode);
-
-/** @brief Parse a name from pixel_mode_name(), false when unknown */
-bool pixel_mode_parse(const std::string & name, PixelMode & mode);
-
-/** @brief Columns the picture may span: smallest and largest width for mode */
-int picture_min_cols(PixelMode mode);
-int picture_max_cols(PixelMode mode);
-
-/**
- * @brief Display window as braille rows with 24-bit colors
- *
- * Every character holds 2 x 4 pixels: the commonest color of the 8 is the background,
- * the next one makes the dots, others take the nearer of both. cols columns and
- * cols * 5 / 16 rows like vic_halfblock(), so 160 columns give the full 320 x 200
- *
- * @param frame       color indices from vic_render()
- * @param cols        columns wide, 16 to 160
- * @param background  color index of $d021, preferred as background color of a character
- * @return rows without newline, each ending with a reset, empty for cols out of range
- */
-std::vector<std::string> vic_braille(const std::vector<uint8_t> & frame, int cols, int background);
+/** @brief Columns the picture may span, smallest and largest */
+constexpr int kPictureMinCols = 48;
+constexpr int kPictureMaxCols = kVicDisplayW;
 
 /**
  * @brief Display window as kitty graphics rows

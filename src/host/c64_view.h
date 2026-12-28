@@ -102,18 +102,16 @@ bool screen_contains(Machine & machine, const std::string & text);
 constexpr size_t kFooterRows = 4;
 
 /**
- * @brief Columns of picture that fit a terminal: steps of 16, at most 320 (braille 160)
+ * @brief Columns of picture that fit a terminal: steps of 16, at most 320
  *
  * Picture has 5 rows per 16 columns and footer_rows are kept free below it,
  * so a short terminal shrinks it too
  *
  * @param cols         terminal columns, columns the picture may use
  * @param rows         terminal rows, 0 when unknown
- * @param mode         picture mode, sets largest width
  * @param footer_rows  rows kept free below the picture
  */
-int picture_width(unsigned cols, unsigned rows = 0, PixelMode mode = PixelMode::Half,
-                  size_t footer_rows = kFooterRows);
+int picture_width(unsigned cols, unsigned rows = 0, size_t footer_rows = kFooterRows);
 
 /** @brief Is path a picture file: ends in ".ppm", any case */
 bool display_dump_is_ppm(const char * path);
@@ -355,30 +353,19 @@ class LiveView
     void set_message(const std::string & message) { message_ = message; gate_.force(); }
 
     /**
-     * @brief Draw the rendered picture (half blocks) instead of text screen
+     * @brief Draw the rendered picture (kitty graphics) instead of text screen
      *
-     * Width follows terminal size in steps of 16 and leaves room for a scope. Too narrow for the pixel mode keeps text screen
+     * Width follows terminal size in steps of 16 and leaves room for a scope. Too narrow keeps text screen,
+     * as does a terminal without kitty graphics, see set_kitty()
      */
     void set_pixels(bool on) { pixels_ = on; gate_.force(); }
 
-    /** @brief Does terminal have the columns picture needs in this mode */
+    /** @brief Terminal takes kitty graphics, see vic_kitty_terminal() */
+    void set_kitty(bool on) { kitty_ = on; gate_.force(); }
+    bool kitty(void) const { return kitty_; }
+
+    /** @brief Does terminal have kitty graphics and the columns picture needs */
     bool picture_fits(void) const;
-
-    /** @brief Draw the picture as half blocks, braille or kitty graphics, auto picks by terminal */
-    void set_pixel_mode(PixelMode mode) { pixel_mode_ = mode; gate_.force(); }
-
-    /** @brief Next mode in auto, half, braille, kitty, returns it */
-    PixelMode cycle_pixel_mode(void)
-    {
-      pixel_mode_ = static_cast<PixelMode>((static_cast<int>(pixel_mode_) + 1) % 4);
-      gate_.force();
-      return pixel_mode_;
-    }
-
-    PixelMode pixel_mode(void) const { return pixel_mode_; }
-
-    /** @brief Mode auto resolves to for a terminal this wide, others stay */
-    static PixelMode resolve_pixel_mode(PixelMode mode, unsigned cols);
 
     /**
      * @brief Show the logo on the text screen whatever the C64 screen holds
@@ -388,10 +375,10 @@ class LiveView
      */
     void set_logo_forced(bool on) { logo_forced_ = on; gate_.force(); }
 
-    /** @brief Switch between picture and text screen, true when picture */
+    /** @brief Switch between picture and text screen, true when picture; text stays without kitty graphics */
     bool toggle_pixels(void)
     {
-      pixels_ = !pixels_;
+      pixels_ = kitty_ && !pixels_;
       gate_.force();
       return pixels_;
     }
@@ -459,7 +446,7 @@ class LiveView
     std::string message_;
     bool ascii_ = false;
     bool pixels_ = false;
-    PixelMode pixel_mode_ = PixelMode::Auto;
+    bool kitty_ = false;       /* terminal takes kitty graphics */
     bool kitty_shown_ = false; /* image 1 is on screen */
     bool logo_forced_ = false;
     std::vector<std::string> logo_info_;

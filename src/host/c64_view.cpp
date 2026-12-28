@@ -476,28 +476,19 @@ bool LiveView::active(void) const
   return g_live_active != 0;
 }
 
-int picture_width(unsigned cols, unsigned rows, PixelMode mode, size_t footer_rows)
+int picture_width(unsigned cols, unsigned rows, size_t footer_rows)
 {
-  unsigned width = std::min(cols, static_cast<unsigned>(picture_max_cols(mode)));
+  unsigned width = std::min(cols, static_cast<unsigned>(kPictureMaxCols));
   if (rows > footer_rows) width = std::min(width, (rows - static_cast<unsigned>(footer_rows)) * 16u / 5u);
   else if (rows > 0) width = 0;
   return static_cast<int>(width / 16u * 16u);
-}
-
-PixelMode LiveView::resolve_pixel_mode(PixelMode mode, unsigned cols)
-{
-  if (mode != PixelMode::Auto) return mode;
-  if (vic_kitty_terminal()) return PixelMode::Kitty;
-  /* Half blocks are solid but need 320 columns for every pixel, braille needs 160 */
-  return cols >= static_cast<unsigned>(kVicDisplayW) ? PixelMode::Half : PixelMode::Braille;
 }
 
 bool LiveView::picture_fits(void) const
 {
   unsigned cols = 0, rows = 0;
   term_size(cols, rows);
-  const PixelMode mode = resolve_pixel_mode(pixel_mode_, cols);
-  return picture_width(cols, rows, mode, footer_height()) >= picture_min_cols(mode);
+  return kitty_ && picture_width(cols, rows, footer_height()) >= kPictureMinCols;
 }
 
 bool LiveView::draw(Machine & machine, const ViewInfo & info)
@@ -512,32 +503,24 @@ bool LiveView::draw(Machine & machine, const ViewInfo & info)
   unsigned cols = 0, term_rows = 0;
   term_size(cols, term_rows);
 
-  /* Picture: up to 320 columns in steps of 16, narrower than 80 falls back to text.
-   * Beside a scope it leaves room for it when 80 columns remain */
+  /* Picture: up to 320 columns in steps of 16, narrower than 48 falls back to text.
+   * Beside a scope it leaves room for it when 48 columns remain */
   std::vector<std::string> next;
   unsigned screen_cols = kScreenViewCols;
   bool pixels = false;
   int width = 0;
-  const PixelMode mode = resolve_pixel_mode(pixel_mode_, cols);
-  const int min_width = picture_min_cols(mode);
-  if (pixels_) {
-    if (scope_shown() && cols >= kScopeRowCols + kScopeGapCols) width = picture_width(cols - kScopeRowCols - kScopeGapCols, term_rows, mode, footer_height());
-    if (width < min_width) width = picture_width(cols, term_rows, mode, footer_height());
+  if (pixels_ && kitty_) {
+    if (scope_shown() && cols >= kScopeRowCols + kScopeGapCols) width = picture_width(cols - kScopeRowCols - kScopeGapCols, term_rows, footer_height());
+    if (width < kPictureMinCols) width = picture_width(cols, term_rows, footer_height());
   }
   std::string kitty_clear;
-  if (width >= min_width) {
+  if (width >= kPictureMinCols) {
     const std::vector<uint8_t> frame = vic_render(machine);
-    if (mode == PixelMode::Kitty) {
-      /* Send close to cell pixel size, whole multiples of 320 x 200 stay sharp */
-      const unsigned cell_px = cell_pixel_width();
-      const int scale = cell_px == 0 ? 1 : std::max(1, std::min(3, static_cast<int>((cell_px * static_cast<unsigned>(width) + 160u) / 320u)));
-      next = vic_kitty(frame, width, scale);
-      kitty_shown_ = true;
-    } else if (mode == PixelMode::Braille) {
-      next = vic_braille(frame, width, machine.vic().peek(0x21) & 0x0f);
-    } else {
-      next = vic_halfblock(frame, width, machine.vic().peek(0x21) & 0x0f);
-    }
+    /* Send close to cell pixel size, whole multiples of 320 x 200 stay sharp */
+    const unsigned cell_px = cell_pixel_width();
+    const int scale = cell_px == 0 ? 1 : std::max(1, std::min(3, static_cast<int>((cell_px * static_cast<unsigned>(width) + 160u) / 320u)));
+    next = vic_kitty(frame, width, scale);
+    kitty_shown_ = true;
     screen_cols = static_cast<unsigned>(width);
     pixels = true;
   } else {
@@ -578,8 +561,8 @@ bool LiveView::draw(Machine & machine, const ViewInfo & info)
     }
   }
 
-  /* Image is a layer over text: remove it once the picture is gone or drawn another way */
-  if (kitty_shown_ && !(pixels && mode == PixelMode::Kitty)) {
+  /* Image is a layer over text: remove it once the picture is gone */
+  if (kitty_shown_ && !pixels) {
     kitty_clear = vic_kitty_clear();
     kitty_shown_ = false;
     shown_.clear();

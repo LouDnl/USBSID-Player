@@ -113,6 +113,8 @@ web/usbsid.wasm
 web/README.md
 web/bench.html
 web/usbsid-diag.html
+# Written beside README.md by a Markdown preview
+/README.html
 
 ## Ignore previously tracked files
 src/driver/psiddrv.o65

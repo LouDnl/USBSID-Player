@@ -497,6 +497,28 @@ void Session::seek(uint32_t ms)
   });
 }
 
+void Session::set_fast_forward(bool on)
+{
+  run_or_queue([this, on](void) {
+    const bool active = seek_to_ != 0 && fast_forward_;
+    if (on == active) return;
+    if (!on) {
+      seek_to_ = frame_ + 1;
+      return;
+    }
+    if (!player_.playing() || ended_ || failed_ || !sink_->can_seek()) return;
+#if US_SESSION_DISK
+    if (seek_to_ != 0 && fast_load_) return;
+#endif
+    const uint32_t length = song_length_ms();
+    const uint64_t end = (length == 0) ? UINT64_MAX
+      : song_frame0_ + static_cast<uint64_t>(static_cast<double>(length) * pacer_.frame_rate() / 1000.0);
+    if (end <= frame_) return;
+    start_seek(end);
+    fast_forward_ = true;
+  });
+}
+
 /** @brief Run silent and without pacing up to a frame (lock held) */
 void Session::start_seek(uint64_t target)
 {
@@ -506,6 +528,7 @@ void Session::start_seek(uint64_t target)
     machine_->set_sid_backend(quiet != nullptr ? *quiet : seek_backend());
   }
   seek_to_ = target;
+  fast_forward_ = false;
 #if US_SESSION_DISK
   fast_load_ = false;
 #endif
@@ -901,8 +924,8 @@ void Session::engine(void)
     constexpr bool fast_load = false;
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-    /* A seek shows its last frame only, a start load all of them */
-    if (picture_on_ && (!seeking || fast_load || frame_ >= seek_to_)) publish_picture();
+    /* A seek shows its last frame only, a start load and fast forward all of them */
+    if (picture_on_ && (!seeking || fast_load || fast_forward_ || frame_ >= seek_to_)) publish_picture();
     if (tap && !seeking && !quiet) {
       const VideoModel model = machine_->video_model();
       tap->frame({ machine_->vic().line_frame(), machine_->vic().timing().clock_hz,
@@ -1252,7 +1275,7 @@ bool Session::fast_load_over(void)
  */
 void Session::update_capture(void)
 {
-  const bool skipping = seek_to_ > frame_ + kSeekPictureFrames && !player_.is_prg();
+  const bool skipping = seek_to_ > frame_ + kSeekPictureFrames && !fast_forward_ && !player_.is_prg();
   const bool want = (picture_on_ || tap_) && !skipping;
   if (machine_->vic().line_capture() != want) vic_line_capture(*machine_, want);
 }
@@ -1413,6 +1436,7 @@ void Session::update_status(void)
   s.playing = running_ && player_.playing() && !ended_ && !failed_;
   s.paused = paused_;
   s.seeking = (seek_to_ != 0);
+  s.fast_forward = s.seeking && fast_forward_;
 #if US_SESSION_DISK
   s.fast_loading = s.seeking && fast_load_;
 #endif

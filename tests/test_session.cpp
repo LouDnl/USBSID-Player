@@ -176,6 +176,25 @@ int test_paced_controls(void)
              return !x.seeking && x.elapsed_ms >= 10000; }, 2000),
            "a ten second seek takes well under real time");
 
+  const uint32_t before = s.status().elapsed_ms;
+  s.set_fast_forward(true);
+  US_CHECK(wait_for(s, [before](const SessionStatus & x) {
+             return x.fast_forward && x.seeking && x.elapsed_ms > before + 5000; }, 2000), "fast forward runs ahead");
+  s.pause(true);
+  s.set_fast_forward(false);
+  sleep_ms(100);
+  US_CHECK(s.status().paused, "switched off while paused, stays paused");
+  s.pause(false);
+  US_CHECK(wait_for(s, [](const SessionStatus & x) { return !x.seeking && !x.fast_forward; }, 1000), "and ends");
+  const uint32_t after = s.status().elapsed_ms;
+  sleep_ms(200);
+  US_CHECK(s.status().elapsed_ms < after + 1500, "real speed again");
+  s.set_fast_forward(true);
+  US_CHECK(wait_for(s, [](const SessionStatus & x) { return x.fast_forward; }, 1000), "on again");
+  s.select_song(1);
+  US_CHECK(wait_for(s, [](const SessionStatus & x) { return !x.fast_forward && !x.seeking; }, 1000),
+           "a song change ends it");
+
   s.set_mute(1, 2, true);
   s.set_mute(2, 0, true);
   US_CHECK(wait_for(s, [](const SessionStatus & x) {

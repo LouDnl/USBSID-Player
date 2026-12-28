@@ -346,6 +346,7 @@ struct SessionStatus {
   bool playing = false;        /* Engine running a tune, paused or not */
   bool paused = false;
   bool seeking = false;
+  bool fast_forward = false;   /* set_fast_forward() is at work, seeking is set too */
   bool fast_loading = false;   /* start load of a 1541 runs at full speed, seeking is set too */
   bool ended = false;          /* Last song played out */
   bool failed = false;         /* Output failed, see error */
@@ -522,6 +523,14 @@ class Session
      * @param ms  position to jump to, behind the current one does nothing
      */
     void seek(uint32_t ms);
+
+    /**
+     * @brief Run on silent and unpaced until switched off, picture goes on
+     *
+     * Ends by itself at the end of a song with a known length, at a song change and
+     * with seek(). Does nothing while a start load runs or the output cannot seek
+     */
+    void set_fast_forward(bool on);
 
     /**
      * @brief Mute one voice or a whole chip, kept across subtunes
@@ -767,6 +776,7 @@ class Session
     uint64_t frame_ = 0;
     uint64_t song_frame0_ = 0;
     uint64_t seek_to_ = 0;       /* frame a seek ends on, 0 for none */
+    bool fast_forward_ = false;  /* that seek is a fast forward */
     bool paused_ = false;
     bool ended_ = false;
     bool failed_ = false;

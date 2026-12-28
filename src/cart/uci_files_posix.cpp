@@ -174,12 +174,8 @@ void UciDir::swap(UciDir & other) { std::swap(handle_, other.handle_); }
 UciDir::Kind UciDir::find(const std::string & name, UciEntry & entry) const
 {
   const int dir = fd_of(handle_);
-  bool ascii = true;
-  for (const char c : name) ascii &= static_cast<unsigned char>(c) < 0x80;
-
-  /* Others count only as the folder lists them, a host may take several spellings for one name */
+  /* Only the folder has the real name: a case insensitive disk (macOS) takes any spelling */
   struct stat st;
-  if (ascii && fstatat(dir, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0) return describe(st, name.c_str(), entry);
   std::string best;
   each_name(dir, [&](const char * n) {
     if (name == n) { best = n; return false; }

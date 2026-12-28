@@ -3,6 +3,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 
 #### Version: Unreleased
 * Fix build of the tests with clang (macOS) without `C64_DISPLAY`
+* Fix UCI file names on a case insensitive disk (macOS): a program gets the name as the disk has it, not as it was typed
 * Add `--display`, `--type`, `--expect`, `--display-dump` and `--midi-in` to every download of `usplayer`: C64 text screen on Linux, macOS and Windows (`C64_DISPLAY`, on by default)
 * Add CMake option `KITTY` for the VIC picture of `--display` through kitty graphics, off by default: Linux only, builds `uspdisplay`
 * Remove half block and braille picture modes of `--display` in the command line player: picture needs kitty graphics, key `v` and `--display-pixels` are gone

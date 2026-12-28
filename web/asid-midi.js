@@ -149,9 +149,9 @@ export class ASIDMIDITransport {
   sendEnvironment(pal, multiplier = 1) {
     if (!this._out) return;
     const mult = Math.min(16, Math.max(1, multiplier | 0));
-    const frameDeltaUs = pal
+    const frameDeltaUs = Math.floor((pal
       ? Math.floor(1000000 * 63 * 312 / CYCLES_PAL)
-      : Math.floor(1000000 * 65 * 263 / CYCLES_NTSC);
+      : Math.floor(1000000 * 65 * 263 / CYCLES_NTSC)) / mult);
     this._send([
       0xF0, ASID_MFR, ASID_ENV,
       (((mult - 1) & 0x0f) << 1) | (pal ? 0 : 1),

@@ -436,6 +436,23 @@ int test_type_message(void)
   return 0;
 }
 
+int test_environment_play_time(void)
+{
+  /* Receivers play one message per frame time: frame time of the video standard over the speed */
+  const auto time_of = [](bool pal, int multiplier) {
+    Rig r(1);
+    r.be.sendSIDEnvironment(pal, multiplier);
+    if (g_sent.size() != 1) return 0u;
+    const Bytes & m = g_sent[0];
+    return static_cast<unsigned>((m[4] & 0x7f) | ((m[5] & 0x7f) << 7) | ((m[6] & 0x03) << 14));
+  };
+  US_CHECK_EQ_U(time_of(true, 1), 19950, "PAL 1x");
+  US_CHECK_EQ_U(time_of(true, 7), 2850, "PAL 7x");
+  US_CHECK_EQ_U(time_of(false, 2), 8357, "NTSC 2x");
+  US_CHECK_EQ_U(time_of(true, 40), 1246, "more than 16x is sent as 16x");
+  return 0;
+}
+
 int test_type_per_chip(void)
 {
   Rig r;
@@ -1024,6 +1041,7 @@ int us_test_asid(void)
   test_speed_multiplier();
   test_type_message();
   test_type_per_chip();
+  test_environment_play_time();
   test_single_register_bytes();
   test_msb_packing();
   test_register_order_vs_firmware();

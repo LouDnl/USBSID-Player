@@ -152,11 +152,11 @@ void ASIDBackend::sendSIDEnvironment(bool isPAL, int multiplier)
   if (multiplier > 16) multiplier = 16;
   const int speedMultiplier = multiplier - 1;
 
-  // Time between two frames
+  // Time between two play calls, receivers play one message in this time
   /* int64_t, long is 32 bit on Windows (LLP64) and 1000000*63*312 overflows it */
-  const int frameDeltaUs = isPAL
+  const int frameDeltaUs = (isPAL
     ? (int)((int64_t)1000000*63*312/EMULATION_CYCLES_PER_SECOND_PAL)
-    : (int)((int64_t)1000000*65*263/EMULATION_CYCLES_PER_SECOND_NTSC);
+    : (int)((int64_t)1000000*65*263/EMULATION_CYCLES_PER_SECOND_NTSC)) / multiplier;
 
   // Sysex start data for an ASID message
   ASidOutBuffer[index++] = 0xf0;

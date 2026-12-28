@@ -53,6 +53,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Fix embedding text in player docs
 * Fix key notes of `m`, `x`, `o` and `d` adding a line under `--scope`
 * Fix netdevice option issues and document server limits
+* Fix multispeed tunes playing too slow over ASID: send time between play calls, not that of a whole frame
 * Fix notes that keep sounding over ASID when the command line player pauses or fast forwards, FM/OPL too
 * Fix reads of open I/O addresses and color RAM bits 4-7: give the byte VIC fetches in that cycle, embedded builds keep an approximation
 * Fix sound of the scope copy beside board and network output running idle time twice

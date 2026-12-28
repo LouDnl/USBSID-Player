@@ -103,6 +103,15 @@ void describe_disk(const D64Image & image, SessionDisk & out)
   }
 }
 
+/** @brief Entry of a disk without a chosen program */
+constexpr size_t kNoProgram = static_cast<size_t>(-1);
+
+/** @brief 10 REM, ends at BASIC with a drive attached */
+constexpr data_t kIdleProgram[] = { 0x01, 0x08, 0x07, 0x08, 0x0a, 0x00, 0x8f, 0x00, 0x00, 0x00 };
+
+/** @brief Longest start load at full speed, 5 minutes of PAL frames: 64 KB takes under 3 */
+constexpr uint64_t kFastLoadFrames = 15000;
+
 /**
  * @brief True once BASIC reports READY. below the LOADING of a LOAD
  *
@@ -277,7 +286,14 @@ bool Session::load_disk_entry(const data_t * bytes, size_t len, size_t entry)
   return load_disk_program(std::move(image), entry, false, error);
 }
 
-/** @brief Take one program of an image as loaded file, empty image fails with error */
+bool Session::load_disk_idle(const data_t * bytes, size_t len)
+{
+  std::string error;
+  std::shared_ptr<D64Image> image = parse_disk(bytes, len, error);
+  return load_disk_program(std::move(image), kNoProgram, false, error);
+}
+
+/** @brief Take one program of an image as loaded file, or none, empty image fails with error */
 bool Session::load_disk_program(std::shared_ptr<D64Image> image, size_t entry, bool first,
                                 const std::string & error)
 {
@@ -296,13 +312,18 @@ bool Session::load_disk_program(std::shared_ptr<D64Image> image, size_t entry, b
     update_status();
     return false;
   }
-  if (entry >= image->files().size() || !is_program(image->files()[entry])) {
+  const bool idle = (entry == kNoProgram);
+  if (!idle && (entry >= image->files().size() || !is_program(image->files()[entry]))) {
     fail(first ? "the disk holds no program" : "no such program on the disk");
     update_status();
     return false;
   }
-  const VFile & f = image->files()[entry];
-  bytes_.assign(f.data, f.data + f.size);
+  if (idle) {
+    bytes_.assign(kIdleProgram, kIdleProgram + sizeof(kIdleProgram));
+  } else {
+    const VFile & f = image->files()[entry];
+    bytes_.assign(f.data, f.data + f.size);
+  }
   is_sid_ = false;
   start_song_ = 0;
   if (!load_file(0)) {
@@ -313,6 +334,7 @@ bool Session::load_disk_program(std::shared_ptr<D64Image> image, size_t entry, b
   boot_disk_ = disk_ = std::move(image);
   disk_entry_ = entry;
   disk_first_ = first;
+  disk_idle_ = idle;
   ++disk_serial_;
   loaded_ = true;
   frame_ = song_frame0_ = 0;
@@ -471,13 +493,22 @@ void Session::seek(uint32_t ms)
     const uint64_t target = song_frame0_ +
       static_cast<uint64_t>(static_cast<double>(ms) * pacer_.frame_rate() / 1000.0);
     if (target <= frame_) return;
-    if (seek_to_ == 0) {
-      sink_->silence(*machine_);
-      SidBackend * quiet = sink_->seek_backend();
-      machine_->set_sid_backend(quiet != nullptr ? *quiet : seek_backend());
-    }
-    seek_to_ = target;
+    start_seek(target);
   });
+}
+
+/** @brief Run silent and without pacing up to a frame (lock held) */
+void Session::start_seek(uint64_t target)
+{
+  if (seek_to_ == 0) {
+    sink_->silence(*machine_);
+    SidBackend * quiet = sink_->seek_backend();
+    machine_->set_sid_backend(quiet != nullptr ? *quiet : seek_backend());
+  }
+  seek_to_ = target;
+#if US_SESSION_DISK
+  fast_load_ = false;
+#endif
 }
 
 void Session::set_mute(uint8_t chip, uint8_t voice, bool muted)
@@ -863,9 +894,15 @@ void Session::engine(void)
 #endif
 
     const bool seeking = (seek_to_ != 0);
+#if US_SESSION_DISK
+    const bool fast_load = seeking && fast_load_;
+    if (fast_load && fast_load_over()) seek_to_ = frame_;
+#else
+    constexpr bool fast_load = false;
+#endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
-    /* A seek shows its last frame only */
-    if (picture_on_ && (!seeking || frame_ >= seek_to_)) publish_picture();
+    /* A seek shows its last frame only, a start load all of them */
+    if (picture_on_ && (!seeking || fast_load || frame_ >= seek_to_)) publish_picture();
     if (tap && !seeking && !quiet) {
       const VideoModel model = machine_->video_model();
       tap->frame({ machine_->vic().line_frame(), machine_->vic().timing().clock_hz,
@@ -1030,6 +1067,9 @@ bool Session::begin(void)
   pacer_.start(vic_cycles_per_frame(machine_->video_model()),
                machine_->vic().timing().clock_hz);
   after_song_start();
+#if US_SESSION_DISK
+  begin_fast_load();
+#endif
   return true;
 }
 
@@ -1119,9 +1159,13 @@ bool Session::prepare_disk(void)
     fail("D64 disks are not served to this output");
     return false;
   }
-  const VFile & f = boot_disk_->files()[disk_entry_];
   if (drive_choice_ == SessionDrive::Simple) {
-    bytes_.assign(f.data, f.data + f.size);
+    if (disk_idle_) {
+      bytes_.assign(kIdleProgram, kIdleProgram + sizeof(kIdleProgram));
+    } else {
+      const VFile & f = boot_disk_->files()[disk_entry_];
+      bytes_.assign(f.data, f.data + f.size);
+    }
     return true;
   }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
@@ -1130,8 +1174,7 @@ bool Session::prepare_disk(void)
     return false;
   }
   /* Drive loads program: boot to BASIC with an empty one, then type LOAD */
-  static const data_t kIdle[] = { 0x01, 0x08, 0x07, 0x08, 0x0a, 0x00, 0x8f, 0x00, 0x00, 0x00 };
-  bytes_.assign(kIdle, kIdle + sizeof(kIdle));
+  bytes_.assign(kIdleProgram, kIdleProgram + sizeof(kIdleProgram));
   return true;
 #else
   fail("the 1541 is not part of this build");
@@ -1144,7 +1187,7 @@ void Session::attach_drive(void)
 {
   start_keys_.clear();
   loaded_keys_.clear();
-  starting_ = true;
+  starting_ = !disk_idle_;
   const D64Image & image = *disk_;
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   if (drive_choice_ == SessionDrive::Drive1541) {
@@ -1155,6 +1198,7 @@ void Session::attach_drive(void)
     drive1541_->warm_up(kDriveWarmUp);
     machine_->bus().attach_extra(drive1541_.get());
 
+    if (disk_idle_) return;
     const VFile & f = image.files()[disk_entry_];
     type_line("load\"", start_keys_);
     if (disk_first_) type_line("*", start_keys_);
@@ -1178,6 +1222,24 @@ void Session::attach_drive(void)
   /* KERNAL has booted: vectors are set. Programs read device they came from in $ba */
   vdrive_->install();
   machine_->ram().dma_write(0x00ba, 8);
+}
+
+/** @brief Run typed LOAD of a 1541 at full speed, a 1541 loads about 400 bytes a second (lock held) */
+void Session::begin_fast_load(void)
+{
+  if (!options_.disk_fast_load || loaded_keys_.empty() || !sink_->can_seek()) return;
+  start_seek(frame_ + kFastLoadFrames);
+  fast_load_ = true;
+}
+
+/** @brief True once program is in memory, runs by itself or its start was dropped (lock held) */
+bool Session::fast_load_over(void)
+{
+  if (loaded_keys_.empty()) return true;
+  /* Self starting program: runs from RAM or takes over the KERNAL interrupt */
+  const addr_t pc = machine_->cpu().pc();
+  if ((pc >= 0x0100 && pc < 0xa000) || (pc >= 0xc000 && pc < 0xe000)) return true;
+  return machine_->ram().dma_read(0x0314) != 0x31 || machine_->ram().dma_read(0x0315) != 0xea;
 }
 #endif
 
@@ -1273,6 +1335,11 @@ void Session::apply_mutes(void)
 void Session::finish_seek(void)
 {
   seek_to_ = 0;
+#if US_SESSION_DISK
+  /* Clock starts with the program */
+  if (fast_load_) song_frame0_ = frame_;
+  fast_load_ = false;
+#endif
   machine_->set_sid_backend(sink_->backend());
 #if US_DEBUGGER
   if (!debug_quiet_)
@@ -1346,6 +1413,9 @@ void Session::update_status(void)
   s.playing = running_ && player_.playing() && !ended_ && !failed_;
   s.paused = paused_;
   s.seeking = (seek_to_ != 0);
+#if US_SESSION_DISK
+  s.fast_loading = s.seeking && fast_load_;
+#endif
   s.ended = ended_;
   s.failed = failed_;
   s.is_prg = player_.is_prg();

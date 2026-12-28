@@ -1544,6 +1544,43 @@ int test_disk_1541(void)
   US_CHECK(s.insert_disk(other.data(), other.size()), "disk inserted");
   US_CHECK(wait_for(s, [sink](const SessionStatus &) { return sink->marked(4); }, 120000),
            "file of the inserted disk loaded without a reset");
+
+  /* Same start at full speed: silent while it loads, clock from zero with the program */
+  sink->marks.seen.store(0);
+  SessionOptions fast;
+  fast.disk_fast_load = true;
+  s.set_options(fast);
+  US_CHECK(s.load_disk(disk.data(), disk.size()) && s.play(), "plays with a fast start load");
+  US_CHECK(s.status().fast_loading, "status shows it");
+  US_CHECK(wait_for(s, [](const SessionStatus & st) { return !st.fast_loading; }, 60000), "it ends");
+  US_CHECK(!s.status().seeking && s.status().elapsed_ms < 5000, "clock starts with the program");
+  US_CHECK(wait_for(s, [sink](const SessionStatus &) { return sink->marked(2); }, 120000), "both files ran");
+
+  /* Without a program: BASIC with disk in drive, typed LOAD works */
+  sink->marks.seen.store(0);
+  US_CHECK(s.load_disk_idle(disk.data(), disk.size()) && s.play(), "waits at BASIC");
+  US_CHECK(!s.status().fast_loading && s.status().drive_1541, "nothing loads");
+  s.type_text("LOAD\"SECOND\",8,1\n");
+  US_CHECK(!wait_for(s, [sink](const SessionStatus &) { return (sink->marks.seen.load() & 0x1e) != 0; }, 1500), "nothing ran");
+  return 0;
+}
+
+/** @brief Disk in simple drive without a program, then one typed by hand */
+int test_disk_idle(void)
+{
+  US_NEEDS_STOCK_ROMS("test_disk_idle");
+  const std::vector<data_t> disk = first_disk();
+  Session s;
+  MarkSink * sink = new MarkSink();
+  s.set_sink(std::unique_ptr<SessionSink>(sink));
+  US_CHECK(s.load_disk_idle(disk.data(), disk.size()) && s.play(), "plays: %s", s.status().error);
+  US_CHECK(!wait_for(s, [sink](const SessionStatus &) { return (sink->marks.seen.load() & 0x1e) != 0; }, 500), "no program ran");
+  US_CHECK(s.status().disk && s.status().playing, "disk is in");
+  s.type_text("LOAD\"MAIN\",8,1\nSYS49152\n");
+  US_CHECK(wait_for(s, [sink](const SessionStatus &) { return sink->marked(2); }, 20000), "typed LOAD runs it");
+  const std::vector<data_t> empty = make_disk("EMPTY", {});
+  US_CHECK(s.load_disk_idle(empty.data(), empty.size()) && s.play(), "a disk without programs goes in too");
+  US_CHECK(!s.load_disk_idle(disk.data(), 100), "a broken image does not");
   return 0;
 }
 
@@ -1659,6 +1696,7 @@ int us_test_session(void)
 #if US_SESSION_DISK
   test_disk_refusals();
   test_disk_output_and_drive();
+  test_disk_idle();
   test_disk_load_and_swap();
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   test_disk_1541();

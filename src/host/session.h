@@ -317,6 +317,7 @@ struct SessionOptions {
   /** Command interface of an Ultimate, off by default. A program reads files below uci.dir only, see UciConfig */
   UciConfig uci;
 #endif
+  bool disk_fast_load = false;       /* start load of a 1541 silent and at full speed */
 };
 
 /** @brief Default SID base of chip n, $D400 + n * $20 */
@@ -345,6 +346,7 @@ struct SessionStatus {
   bool playing = false;        /* Engine running a tune, paused or not */
   bool paused = false;
   bool seeking = false;
+  bool fast_loading = false;   /* start load of a 1541 runs at full speed, seeking is set too */
   bool ended = false;          /* Last song played out */
   bool failed = false;         /* Output failed, see error */
   bool is_prg = false;
@@ -460,6 +462,9 @@ class Session
 
     /** @brief Like load_disk(), program chosen by its place in SessionDisk::files */
     bool load_disk_entry(const data_t * bytes, size_t len, size_t entry);
+
+    /** @brief Copy a D64 without choosing a program: play() ends at BASIC, disk in drive 8 */
+    bool load_disk_idle(const data_t * bytes, size_t len);
 
     /**
      * @brief Swap disk of a playing program, no reset
@@ -693,11 +698,14 @@ class Session
     void after_song_start(void);
     void apply_mutes(void);
     void finish_seek(void);
+    void start_seek(uint64_t target);
     bool has_following_song(void) const;
     uint32_t song_length_ms(void) const;
     void fail(const char * message);
     void update_status(void);
 #if US_SESSION_DISK
+    void begin_fast_load(void);
+    bool fast_load_over(void);
     bool load_disk_program(std::shared_ptr<D64Image> image, size_t entry, bool first,
                            const std::string & error);
     bool prepare_disk(void);
@@ -751,6 +759,8 @@ class Session
     std::deque<KeyPos> start_keys_;        /* LOAD line of 1541, waits for queue */
     std::deque<KeyPos> loaded_keys_;       /* RUN or SYS line of 1541, waits for end of load */
     bool starting_ = false;                /* start of a disk program is being typed */
+    bool disk_idle_ = false;               /* no program chosen, wait at BASIC */
+    bool fast_load_ = false;               /* seek that ends with start load of 1541 */
 #endif
 
     Pacer pacer_;

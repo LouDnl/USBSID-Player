@@ -25,8 +25,9 @@ jobs:
     name: Publish tagged build
     runs-on: ubuntu-latest
     needs: build
-    # job will only start if there is a new d tag
-    if: startsWith(github.ref, 'refs/tags/d')
+    # Only for a new d tag. Runs with failed builds too, a release then holds
+    # what was built. Re-run failed jobs adds missing downloads later
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/d') }}
     steps:
       - name: 📇 Checkout project
         uses: actions/checkout@v5
@@ -41,8 +42,16 @@ jobs:
       - name: Generate release notes
         env:
           SOURCE_TAG: ${{ steps.vars.outputs.tag }}
+          BUILD_RESULT: ${{ needs.build.result }}
         run: |
-          echo "**Commits in this tagged build:**" > release_notes.md
+          : > release_notes.md
+          if [ "$BUILD_RESULT" != "success" ]; then
+            {
+              echo "**One or more builds failed, their downloads are missing.**"
+              echo
+            } > release_notes.md
+          fi
+          echo "**Commits in this tagged build:**" >> release_notes.md
           # The tag before this one, or the whole history the first time round.
           PREV=$(git tag --sort=-version:refname | grep -v "^${SOURCE_TAG}$" | head -n 1)
           if [ -n "$PREV" ]; then
@@ -59,6 +68,7 @@ jobs:
           pattern: releasebuild-usbsid*
           merge-multiple: true
 
+      # Fails without any download, no empty release
       - name: View directory content
         run: ls -R release
 
@@ -71,6 +81,7 @@ jobs:
           artifacts: "release/*.tar.gz,release/*.zip"
           prerelease: true
           makeLatest: false
+          allowUpdates: true
           removeArtifacts: true
           generateReleaseNotes: false
           bodyFile: "release_notes.md"

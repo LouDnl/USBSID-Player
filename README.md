@@ -258,7 +258,7 @@ curl -sS https://example.org/tune.sid | usplayer -o onboard -
 
 
 ## RAM expansion unit
-`--reu SIZE` fits an REU (MOS 8726 REC) for PRG, P00, D64 and SID files. It is off by default and part of desktop builds only, firmware, web and Android builds have none.
+`--reu SIZE` fits an REU (MOS 8726 REC) for PRG, P00, D64 and SID files. It is off by default and part of desktop builds only, firmware and web builds have none.
 ```bash
 ./usplayer --reu 512 program.prg
 ./usplayer --reu 16m --reu-image content.reu program.d64
@@ -268,10 +268,9 @@ curl -sS https://example.org/tune.sid | usplayer -o onboard -
 - Transfers take a cycle per byte, two for a swap, and wait for bad lines and sprites. Timing follows x64sc of VICE.
 - 256 KB leaves upper half of its 512 KB empty, larger sizes count addresses inside a 512 KB block, as real units do.
 - `--reu-image` is read once at start. Every song or program starts with that content, the file is never written.
-- A program using Session sets `reu_kb` and `reu_image` in `SessionOptions`, they count from the following `play()`.
 
 ## CPU turbo
-`--turbo MODE` runs the CPU at 1 to 64 MHz like an Ultimate 64 does. It is off by default and part of desktop builds only, firmware, web and Android builds have none.
+`--turbo MODE` runs the CPU at 1 to 64 MHz like an Ultimate 64 does. It is off by default and part of desktop builds only, firmware and web builds have none.
 ```bash
 ./usplayer --turbo 20 program.prg       # fixed speed, a program cannot change it
 ./usplayer --turbo regs program.prg     # 1 MHz until a program writes $D031
@@ -287,10 +286,9 @@ curl -sS https://example.org/tune.sid | usplayer -o onboard -
 - A KERNAL boot and the setup of a tune run at 1 MHz, turbo starts with RUN or init of a tune.
 - Timing loops of a program run faster too. Loading from `--drive-1541` needs 1 MHz while KERNAL talks to it: start with `regs` or `bit`. Virtual drive of `--disk` loads at any speed.
 - 64 MHz takes up to a third of a processor core of a desktop PC, on top of sound and picture.
-- A program using Session sets `turbo` in `SessionOptions`, it counts from the following `play()`.
 
 ## Ultimate Command Interface
-`--uci` adds the command interface (UCI) of an Ultimate II+ or Ultimate 64 for programs written for one. It is off by default and part of desktop builds only, firmware, web and Android builds have none.
+`--uci` adds the command interface (UCI) of an Ultimate II+ or Ultimate 64 for programs written for one. It is off by default and part of desktop builds only, firmware and web builds have none.
 ```bash
 ./usplayer --uci program.prg                                  # no access to files
 ./usplayer --uci --uci-dir c64files program.prg               # may read files in c64files
@@ -307,7 +305,6 @@ What a program finds:
 - Target 4 is control: identify, hardware info, load and save of all REU memory by file name. Freeze, reboot and other commands answer `21,UNKNOWN COMMAND`.
 - Network, SoftIEC, HTTP and USBSID targets answer like on an Ultimate without them (`NO TARGET`), nothing goes to a network.
 - File work runs beside emulation: while a slow disk or network share takes its time a program sees a busy interface, sound goes on. A command ends with `I/O TIMEOUT` after 5 seconds.
-- A program using Session sets `uci` in `SessionOptions`, it counts from the following `play()`.
 
 # How to
 
@@ -341,33 +338,6 @@ Linux example.
 Needs `libusb-1.0` + `libusb-1.0-0-dev` and on Linux `libudev` + `libudev-dev` for USB access, found via `pkg-config`. `-dev` is for building, the other for running.
 
 Output `asid` uses [RtMidi](https://github.com/thestk/rtmidi), vendored in `lib/rtmidi`. Linux desktop builds need ALSA development files (`libasound2-dev`, found via `pkg-config`), configure fails without them. Running such build needs `libasound2`.
-
-## Use as a library
-A desktop player in another CMake project links `usplayerhost`: emulation, Session and all desktop outputs (board, network, software audio, ASID). Set `C64_DISPLAY=1` for the C64 picture and `BUILD_TESTS=0`.
-```cmake
-add_subdirectory(lib/player ${CMAKE_BINARY_DIR}/player EXCLUDE_FROM_ALL)
-target_link_libraries(myplayer PRIVATE usplayerhost)
-```
-
-### Memory viewer and debugger
-Desktop builds of Session have the engine side of a memory viewer and debugger, `usplayer` itself has no option for it. All calls work from any thread, see `src/host/session.h` and `src/core/debugger.h`.
-```cpp
-DebugBreakpoint b;
-b.kind = DebugBreak::Write;
-b.first = 0xd418;
-session.debug_add(b);
-/* status().debug_stopped is set after a stop */
-DebugSnapshot state;
-data_t page[256];
-DebugRead block = { DebugMemory::Cpu, 0xc000, page, sizeof(page) };
-session.debug_read(&state, &block, 1);
-session.debug_run(DebugRun::Step);
-```
-- `debug_read()` copies registers of CPU, SIDs, VIC, CIAs and 1541 and blocks of memory, all of one point in time. Nothing is acknowledged or sent to a SID.
-- `debug_write()` and `debug_set_register()` change memory and CPU registers between two instructions.
-- `debug_add()` takes breakpoints on an address, on reads and writes with a condition, on a raster line, on IRQ and NMI.
-- `debug_break()` stops at once, `debug_run()` goes on, by steps too. Output is silent while stopped, SID timing stays as without a stop.
-- `disassemble()` in `src/cpu/disassembler.h` needs no session.
 
 ## Build the WebAssembly player
 Linux example.  

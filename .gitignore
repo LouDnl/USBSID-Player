@@ -89,7 +89,6 @@
 !*.yml
 !*.js
 !*.wasm
-!*.html
 !*.bin
 
 # The un-ignore rules above are per extension, and these are the ones the
@@ -111,10 +110,11 @@ web/usbsid.esm.js
 web/usbsid.wasm
 # Ignore test docs
 web/README.md
-web/bench.html
-web/usbsid-diag.html
-# Written beside README.md by a Markdown preview
-/README.html
 
 ## Ignore previously tracked files
 src/driver/psiddrv.o65
+
+## Ignore HTML files, pages of the web player are listed one by one
+*.html
+!web/demo.html
+!web/serial-check.html

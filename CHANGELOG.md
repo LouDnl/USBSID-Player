@@ -2,6 +2,7 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
+* Fix build of the tests with clang (macOS) without `C64_DISPLAY`
 * Name the command line player with C64 screen view `usdisplay`, in download `usbsid-linux-x86_64-display` too
 * Remove half block and braille picture modes of `--display` in the command line player: picture needs kitty graphics, key `v` and `--display-pixels` are gone
 * Fix notes that keep sounding over ASID when the command line player pauses or fast forwards, FM/OPL too

@@ -1191,7 +1191,9 @@ int test_frontend_thread(void)
   s.set_picture(true);
 #endif
   std::atomic<bool> done{ false };
+#if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   std::atomic<uint32_t> pictures{ 0 };
+#endif
   std::atomic<uint32_t> bad{ 0 };
   std::thread front([&](void) {
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY

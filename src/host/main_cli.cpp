@@ -103,6 +103,7 @@ struct LineCut {
   bool dropping = false;     /* "..." written, rest of line dropped */
   std::string held;          /* last 3 columns, written once the line ends or is cut */
   unsigned held_chars = 0;
+  unsigned back_col = 0;     /* visible characters written since a carriage return */
 };
 LineCut g_line_cut;
 
@@ -126,13 +127,24 @@ std::string cut_stream(const std::string & text, unsigned cols)
       st.held.clear();
       st.held_chars = 0;
     }
+    if (c == '\r') st.back_col = 0;
+    /* Clear to end of line would wipe a scope row until its following redraw: stop at cols */
+    if (text.compare(i, 3, "\033[K") == 0) {
+      if (st.back_col < cols) out += "\033[" + std::to_string(cols - st.back_col) + "X";
+      i += 3;
+      continue;
+    }
     /* One whole character */
     size_t len = 1;
     if (c >= 0xf0) len = 4; else if (c >= 0xe0) len = 3; else if (c >= 0xc0) len = 2;
     len = std::min(len, text.size() - i);
     const std::string ch = text.substr(i, len);
     i += len;
-    if (!st.plain) { out += ch; continue; }
+    if (!st.plain) {
+      out += ch;
+      if (c >= 0x20) st.back_col++;
+      continue;
+    }
     if (st.dropping) continue;
     if (st.col < cols - 3) { out += ch; st.col++; continue; }
     /* Last 3 columns wait: more text turns them into dots */

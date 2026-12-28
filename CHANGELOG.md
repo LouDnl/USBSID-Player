@@ -41,6 +41,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Fix a possible crash with software audio when song or output changes: the closing device could read freed memory
 * Fix a program loaded after a SID tune keeping title, author, song count and chip list of that tune
 * Fix a program playing on the SID layout of the tune before it in web and embedded player
+* Fix a scope row blinking beside the status line of `--scope` without `--display`
 * Fix ASID output reporting NTSC to the receiver with `--vic 6572` (PAL-N)
 * Fix black VIC picture in demos that keep top and bottom border open over every frame
 * Fix build of the tests with clang (macOS) without `C64_DISPLAY`

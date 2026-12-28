@@ -2,85 +2,85 @@
 Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/releases) for more information on version changes
 
 #### Version: Unreleased
-* Fix wording of source comments
-* Fix UCI file names on a case insensitive disk (macOS): a program gets the name as the disk has it, not as it was typed
 * Add `--display`, `--type`, `--expect`, `--display-dump` and `--midi-in` to every download of `usplayer`: C64 text screen on Linux, macOS and Windows (`C64_DISPLAY`, on by default)
-* Add CMake option `KITTY` for the VIC picture of `--display` through kitty graphics, off by default: Linux only, builds `uspdisplay`
-* Fix build of the tests with clang (macOS) without `C64_DISPLAY`
-* Remove half block and braille picture modes of `--display` in the command line player: picture needs kitty graphics, key `v` and `--display-pixels` are gone
-* Fix notes that keep sounding over ASID when the command line player pauses or fast forwards, FM/OPL too
-* Keep muted voices and SIDs muted after a pause or seek on a board, a network device and software audio
-* Add a memory viewer and debugger to Session in desktop builds, for a program that uses it: read and write memory and registers, breakpoints, steps, 6502 disassembler
-* Add the Ultimate Command Interface (UCI, `$DF1C`-`$DF1F`) with DOS and control commands to desktop builds: `--uci`, `--uci-dir DIR`, `--uci-write` and options in Session, off by default, file access inside one chosen folder only
-* Add a CPU turbo of 1 to 64 MHz with the registers of an Ultimate 64 (`$D030`, `$D031`) to desktop builds: `--turbo MODE`, `--turbo-no-badlines` and an option in Session, off by default
-* Add a cycle exact RAM expansion unit (REU, 128 KB to 16 MB) to desktop builds: `--reu SIZE`, `--reu-image FILE` and options in Session, off by default
-* Render reSIDfp on several processor cores for tunes with 3 or more SIDs in desktop builds, same output (`US_SOFTSID_THREADS`)
-* Fix a possible crash with software audio when song or output changes: the closing device could read freed memory
-* Add a switch to the scope tee that keeps a tap from starting its synthesis, for a program that shows a scope and records other sound
-* Add CMake library `usplayerhost` (Session with every desktop output) for a player in another project
-* Add missing license texts to release downloads: Nuked OPL3, USB driver, on Windows libusb and winpthread
-* Add a tap to Session for every emulated frame and software audio sample, for a recorder
-* Fix sound of the scope copy beside board and network output running idle time twice
-* Fix a program playing on the SID layout of the tune before it in web and embedded player
-* Fix start mode of an RSID holding a BASIC program, reported as started by the driver
-* Add D64 disks to Session: named or first program, KERNAL level or emulated 1541 drive, insert while playing, for a player with a window
-* Fix `usplayer` crash of `-lm`, `--midi-in` and `--output asid` on Linux without a MIDI system
-* Add ASID output to Session: MIDI port chosen by name, silent on pause, stop, seek and song end, playback ends when the port vanishes
-* Add a volume setting that applies while a song plays to the audio session sink
-* Fix a mute or option change getting lost in Session when playback stops or loads before it was taken
-* End playback in Session when the board gets unplugged
-* Fix a paused program breaking after resume in Session: a pause holds the engine and types no RUN/STOP
-* Add C64 picture, keyboard, both joysticks, RESTORE, typed text and VIC chip choice to Session, for a player with a window
-* Fix a program loaded after a SID tune keeping title, author, song count and chip list of that tune
-* Fix ASID output reporting NTSC to the receiver with `--vic 6572` (PAL-N)
-* Add VIC chip choice to the web player: `setVicChip()` and a select in `demo.html`, default stays as each tune asks
+* Add `--mirror` to copy socket one writes to socket two
 * Add `--palette chip` to the command line player: colors from measured luma levels per VIC chip, Pepto stays default
-* Fix VIC multicolor sprites that halt at their pointer access on 8565 and 8562: held pixel pair takes a bit of the pointer
-* Add `--vsp-bug` to the command line player: a VSP may corrupt RAM at addresses ending in 7 or f, off by default
-* Add `--vic` to choose a VIC chip in the command line player: 6569, 6569r1, 6569r5, 8565, 6572, 6567, 6567r56a or 8562
-* Add VIC chip models 8565, 8562, 6569R1 and 6569R5: color writes with grey dots, mode changes, light pen and idle fetches differ
-* Fix reads of open I/O addresses and color RAM bits 4-7: give the byte VIC fetches in that cycle, embedded builds keep an approximation
-* Fix VIC raster interrupt firing again when its compare value moves along with the counter, light pen edge at frame start
-* Fix VIC mode changes inside a line: fetch address after leaving bitmap mode, first pixel of a cleared mode bit on PAL
-* Draw VIC sprite register changes inside a line: colors, priority, expansion, multicolor, X position; hold collision registers clear after a read
-* Fix VIC sprite DMA: both check cycles, row counters with stretch and crunch, stolen cycles on NTSC, sprites past the right border
-* Add VIC light pen latch, fix opened border graphics and cycle position of memory reads, colors and modes in the picture
-* Fix VIC bad line and display state logic for DMA delay, FLD, line crunch and display enable edges
-* Fix VIC sprite collisions needing the picture view in the command line player
-* Fix VIC raster compare writes, read only and unused register bits, sprite priority and invalid modes
-* Fix onboard Session test failing on coarse Windows sleep timing
-* Add Session output that plays on the USBSID-Pico onboard player
-* Add SID count of a PRG/P00 to the embedded player API
-* Add `i` key to show info rows in `--display`, hidden at start
-* Draw the picture by default with `--display` on kitty graphics terminals
-* Android: PRG/P00 SID count, addresses and clock options in Session
-* Add shared memory transfer of the kitty picture in `--display-pixels=kitty`, inline base64 over SSH or with `USBSID_KITTY_SHM=0`
-* Fix black VIC picture in demos that keep top and bottom border open over every frame
-* Fix the scope staying flat with `-f`, `-fa` and the `x` key
-* Fix key notes of `m`, `x`, `o` and `d` adding a line under `--scope`
-* Fix `m` key to report a locked audio switch only when the lock flag is set
-* Fix `-rr` to open the board unthreaded, reads work for in-band config of `usbsidcfg.prg`
-* Split the command line help into a short default view and one section per item
-* Add D64 disk images to the command line player
-* Add a VIC picture renderer to the command line player
 * Add `--scope` voice scope to the command line player, with or without `--display`
 * Add `--sid-count` to set the SID count of a PRG or P00 in the command line player
-* Add C64_DISPLAY build option for the command line player
+* Add `--vic` to choose a VIC chip in the command line player: 6569, 6569r1, 6569r5, 8565, 6572, 6567, 6567r56a or 8562
+* Add `--vsp-bug` to the command line player: a VSP may corrupt RAM at addresses ending in 7 or f, off by default
+* Add `i` key to show info rows in `--display`, hidden at start
+* Add a CPU turbo of 1 to 64 MHz with the registers of an Ultimate 64 (`$D030`, `$D031`) to desktop builds: `--turbo MODE`, `--turbo-no-badlines` and an option in Session, off by default
+* Add a cycle exact RAM expansion unit (REU, 128 KB to 16 MB) to desktop builds: `--reu SIZE`, `--reu-image FILE` and options in Session, off by default
+* Add a memory viewer and debugger to Session in desktop builds, for a program that uses it: read and write memory and registers, breakpoints, steps, 6502 disassembler
+* Add a switch to the scope tee that keeps a tap from starting its synthesis, for a program that shows a scope and records other sound
+* Add a tap to Session for every emulated frame and software audio sample, for a recorder
+* Add a VIC picture renderer to the command line player
+* Add a volume setting that applies while a song plays to the audio session sink
+* Add ASID output to Session: MIDI port chosen by name, silent on pause, stop, seek and song end, playback ends when the port vanishes
+* Add C64 picture, keyboard, both joysticks, RESTORE, typed text and VIC chip choice to Session, for a player with a window
 * Add C64 screen view and host MIDI input to the command line player
-* Add uploaded program support to the embedded C64 app runner
-* Add SID model choice to audio session sink
-* Fix use after free when session output changes
-* Fix stale source comments
-* Fix embedding text in player docs
-* Vendor RtMidi 6.0.0 for ASID output that I forgot for 1.5.0
-* Add `--mirror` to copy socket one writes to socket two
-* Fix netdevice option issues and document server limits
-* Swap sockets with -f and add live mono/stereo and swap keys
+* Add C64_DISPLAY build option for the command line player
+* Add CMake library `usplayerhost` (Session with every desktop output) for a player in another project
+* Add CMake option `KITTY` for the VIC picture of `--display` through kitty graphics, off by default: Linux only, builds `uspdisplay`
+* Add D64 disk images to the command line player
+* Add D64 disks to Session: named or first program, KERNAL level or emulated 1541 drive, insert while playing, for a player with a window
+* Add missing license texts to release downloads: Nuked OPL3, USB driver, on Windows libusb and winpthread
 * Add packet size and batch ceiling options to netdevice backend
-* Use one request profile for every Network SID Device server 
-* Update the netdevice tests for the single request profile
-* Document the Network SID Device request profile and --overhead
+* Add Session output that plays on the USBSID-Pico onboard player
+* Add shared memory transfer of the kitty picture in `--display-pixels=kitty`, inline base64 over SSH or with `USBSID_KITTY_SHM=0`
+* Add SID count of a PRG/P00 to the embedded player API
+* Add SID model choice to audio session sink
 * Add SID SYNTH as second embedded C64 Midi application
+* Add the Ultimate Command Interface (UCI, `$DF1C`-`$DF1F`) with DOS and control commands to desktop builds: `--uci`, `--uci-dir DIR`, `--uci-write` and options in Session, off by default, file access inside one chosen folder only
+* Add uploaded program support to the embedded C64 app runner
+* Add VIC chip choice to the web player: `setVicChip()` and a select in `demo.html`, default stays as each tune asks
+* Add VIC chip models 8565, 8562, 6569R1 and 6569R5: color writes with grey dots, mode changes, light pen and idle fetches differ
+* Add VIC light pen latch, fix opened border graphics and cycle position of memory reads, colors and modes in the picture
+* Android: PRG/P00 SID count, addresses and clock options in Session
+* Document the Network SID Device request profile and --overhead
+* Draw the picture by default with `--display` on kitty graphics terminals
+* Draw VIC sprite register changes inside a line: colors, priority, expansion, multicolor, X position; hold collision registers clear after a read
+* End playback in Session when the board gets unplugged
+* Keep muted voices and SIDs muted after a pause or seek on a board, a network device and software audio
+* Remove half block and braille picture modes of `--display` in the command line player: picture needs kitty graphics, key `v` and `--display-pixels` are gone
+* Render reSIDfp on several processor cores for tunes with 3 or more SIDs in desktop builds, same output (`US_SOFTSID_THREADS`)
+* Split the command line help into a short default view and one section per item
+* Swap sockets with -f and add live mono/stereo and swap keys
+* Update the netdevice tests for the single request profile
+* Use one request profile for every Network SID Device server 
+* Vendor RtMidi 6.0.0 for ASID output that I forgot for 1.5.0
+* Fix `-rr` to open the board unthreaded, reads work for in-band config of `usbsidcfg.prg`
+* Fix `m` key to report a locked audio switch only when the lock flag is set
+* Fix `usplayer` crash of `-lm`, `--midi-in` and `--output asid` on Linux without a MIDI system
+* Fix a mute or option change getting lost in Session when playback stops or loads before it was taken
+* Fix a paused program breaking after resume in Session: a pause holds the engine and types no RUN/STOP
+* Fix a possible crash with software audio when song or output changes: the closing device could read freed memory
+* Fix a program loaded after a SID tune keeping title, author, song count and chip list of that tune
+* Fix a program playing on the SID layout of the tune before it in web and embedded player
+* Fix ASID output reporting NTSC to the receiver with `--vic 6572` (PAL-N)
+* Fix black VIC picture in demos that keep top and bottom border open over every frame
+* Fix build of the tests with clang (macOS) without `C64_DISPLAY`
+* Fix embedding text in player docs
+* Fix key notes of `m`, `x`, `o` and `d` adding a line under `--scope`
+* Fix netdevice option issues and document server limits
+* Fix notes that keep sounding over ASID when the command line player pauses or fast forwards, FM/OPL too
+* Fix onboard Session test failing on coarse Windows sleep timing
+* Fix reads of open I/O addresses and color RAM bits 4-7: give the byte VIC fetches in that cycle, embedded builds keep an approximation
+* Fix sound of the scope copy beside board and network output running idle time twice
+* Fix stale source comments
+* Fix start mode of an RSID holding a BASIC program, reported as started by the driver
+* Fix the scope staying flat with `-f`, `-fa` and the `x` key
+* Fix UCI file names on a case insensitive disk (macOS): a program gets the name as the disk has it, not as it was typed
+* Fix use after free when session output changes
+* Fix VIC bad line and display state logic for DMA delay, FLD, line crunch and display enable edges
+* Fix VIC mode changes inside a line: fetch address after leaving bitmap mode, first pixel of a cleared mode bit on PAL
+* Fix VIC multicolor sprites that halt at their pointer access on 8565 and 8562: held pixel pair takes a bit of the pointer
+* Fix VIC raster compare writes, read only and unused register bits, sprite priority and invalid modes
+* Fix VIC raster interrupt firing again when its compare value moves along with the counter, light pen edge at frame start
+* Fix VIC sprite collisions needing the picture view in the command line player
+* Fix VIC sprite DMA: both check cycles, row counters with stretch and crunch, stolen cycles on NTSC, sprites past the right border
+* Fix wording of source comments
 
 #### Version: 1.5.0
 * Rename CLI player binary usbsid to usplayer

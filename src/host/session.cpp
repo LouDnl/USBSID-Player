@@ -922,6 +922,7 @@ void Session::engine(void)
     if (fast_load && fast_load_over()) seek_to_ = frame_;
 #else
     constexpr bool fast_load = false;
+    (void)fast_load; /* Read by the picture only */
 #endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
     /* A seek shows its last frame only, a start load and fast forward all of them */

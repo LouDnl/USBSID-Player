@@ -12,6 +12,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Add VIC light pen latch, fix opened border graphics and cycle position of memory reads, colors and modes in the picture
 * Add packet size and batch ceiling options to netdevice backend
 * Add C64_DISPLAY build option for the command line player
+* Add HARDSID build option for the command line player: play on a HardSID 4U or UPlay, off by default
 * Add missing license texts to release downloads: Nuked OPL3, USB driver, on Windows libusb and winpthread
 * Add `--display`, `--type`, `--expect`, `--display-dump` and `--midi-in` to every download of `usplayer`
 * Add `i` key to show info rows in `--display`, hidden at start

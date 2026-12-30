@@ -133,6 +133,12 @@ class UsbSidBackend final : public SidBackend
     /** @brief Board (1 based, open order) fmopl_sid() is on, -1 for none */
     int fmopl_board(void) const { return fmopl_board_; }
     int pcb_version(void) const { return pcb_version_; }
+#ifdef USBSID_HARDSID
+    /** @brief Return true for a --boards entry that names a HardSID */
+    static bool is_hardsid(const std::string & serial) { return serial.compare(0, 8, "hardsid:") == 0; }
+    /** @brief Device name with sockets, for example "HardSID 4U, sockets 2,3" */
+    static std::string hardsid_name(const std::string & serial);
+#endif
     const USBSID_Manager & manager(void) const { return manager_; }
     USBSID_Manager & manager(void) { return manager_; }
 
@@ -193,6 +199,12 @@ class UsbSidBackend final : public SidBackend
     void find_first_fmopl(void);
 
     USBSID_Manager manager_;
+#ifdef USBSID_HARDSID
+    /** @brief Count cycles as passed for all HardSID devices except one, -1 for none
+     * A write delay counts from the previous write to any chip, a HardSID needs its own time complete */
+    void owe_hardsid(int except_board, uint16_t cycles);
+    std::vector<uint32_t> owed_;  /* cycles per board, always 0 for a USBSID-Pico */
+#endif
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
     data_t read_paused(int logical_sid, uint8_t board_reg);
 #endif

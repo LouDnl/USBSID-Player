@@ -57,7 +57,7 @@ namespace {
 constexpr unsigned kTextCol = 20;   /* where option text starts */
 constexpr unsigned kLabelMax = 18;  /* longest "  label" that keeps text on the same row */
 
-enum class Gate { Always, Midi, Nsd, Display, DisplayMidi, Scope };
+enum class Gate { Always, Midi, Nsd, Display, DisplayMidi, Scope, HardSID };
 
 bool gate_open(Gate g)
 {
@@ -67,6 +67,11 @@ bool gate_open(Gate g)
     case Gate::Nsd:         return US_HAVE_NETDEVICE != 0;
     case Gate::Display:     return US_C64_DISPLAY != 0;
     case Gate::Scope:       return US_SCOPE != 0;
+#ifdef USBSID_HARDSID
+    case Gate::HardSID:     return true;
+#else
+    case Gate::HardSID:     return false;
+#endif
     case Gate::DisplayMidi: return US_C64_DISPLAY != 0 && US_HAVE_RTMIDI != 0;
   }
   return true;
@@ -189,6 +194,12 @@ const Opt kOpts[] = {
     "and leaves any other attached board untouched. The tune's SIDs are spread across every opened "
     "board's SIDs, board 1's first. (default: one board, the first in USB bus/port order)",
     Gate::Always },
+  { "hardsid", "     --boards hardsid:4u[:SOCKETS], hardsid:uplay[:SOCKET]", nullptr,
+    "play on a HardSID. 4U: all four sockets or the listed ones, hardsid:4u:2,3 plays SID 1 on "
+    "socket 2 and SID 2 on socket 3. UPlay: one SID, socket 1 or the given one. Name USBSID-Pico "
+    "serial numbers too to use both, their SIDs come first. Starts 0.2 seconds late, no -rr. A silent "
+    "HardSID needs its power switched off and on",
+    Gate::HardSID },
   { "readback", "-rr", nullptr,
     "read the SID back from the chip, not the mirror. Plays with blocking cycled writes, no ring "
     "buffer (like VICE -usreadmode 1), needed for in-band config of usbsidcfg.prg", Gate::Always },
@@ -343,7 +354,7 @@ const Section kSections[] = {
   { "output", Gate::Always,
     { "output", "wav", "nodevice", "seconds", "detach", "boardcmd", "help", nullptr }, nullptr },
   { "board", Gate::Always,
-    { "output", "listboards", "boards", "readback", "forcetwo", "mirror", "forceaddr", "overhead",
+    { "output", "listboards", "boards", "hardsid", "readback", "forcetwo", "mirror", "forceaddr", "overhead",
       "sidcount", "selectsids", "pal", "ntsc", "seconds", "help", nullptr },
     nullptr },
   { "sound", Gate::Always,

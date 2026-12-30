@@ -391,6 +391,14 @@ bool parse_board_order(const char * spec, std::vector<std::string> & out)
     const char * start = p;
     while (*p != '\0' && *p != ',') p++;
     if (p == start) return false;
+#ifdef USBSID_HARDSID
+    /* Socket list of a 4U holds commas too: hardsid:4u:2,3 */
+    if (p - start == 1 && *start >= '1' && *start <= '4' && !out.empty() &&
+        out.back().compare(0, 11, "hardsid:4u:") == 0) {
+      out.back() += ',';
+      out.back() += *start;
+    } else
+#endif
     out.emplace_back(start, static_cast<size_t>(p - start));
     if (*p == ',') p++;
   }
@@ -1035,8 +1043,16 @@ int main(int argc, char ** argv)
 
   if (list_boards) {
     auto found = USBSID_Manager::Enumerate();
+#ifdef USBSID_HARDSID
+    using HardSID_NS::HardSID_Class;
+    const int hs_4u = HardSID_Class::Count(HardSID_NS::HS_4U);
+    const int hs_uplay = HardSID_Class::Count(HardSID_NS::HS_UPLAY);
+    const bool other_device = hs_4u > 0 || hs_uplay > 0;
+#else
+    const bool other_device = false;
+#endif
     if (found.empty()) {
-      printf("no USBSID-Pico boards found\n");
+      if (!other_device) printf("no USBSID-Pico boards found\n");
     } else {
       for (size_t b = 0; b < found.size(); b++) {
         printf("  board %zu: serial %s\n", b + 1,
@@ -1045,6 +1061,16 @@ int main(int argc, char ** argv)
       printf("use --boards SERIAL,SERIAL,... to choose which of these "
              "to open, and in what order\n");
     }
+#ifdef USBSID_HARDSID
+    if (hs_4u > 0) {
+      printf("  %d HardSID 4U: open with --boards hardsid:4u, or hardsid:4u:2,3 "
+             "for sockets 2 and 3 only\n", hs_4u);
+    }
+    if (hs_uplay > 0) {
+      printf("  %d HardSID UPlay: open with --boards hardsid:uplay, or hardsid:uplay:2 "
+             "for socket 2\n", hs_uplay);
+    }
+#endif
     return 0;
   }
 
@@ -1065,6 +1091,20 @@ int main(int argc, char ** argv)
       return 2;
     }
   }
+#ifdef USBSID_HARDSID
+  for (const std::string & board : board_order) {
+    if (!UsbSidBackend::is_hardsid(board)) continue;
+    const char * refused = real_reads ? "-rr" : nullptr;
+    if (onboard_out || board_cmds != 0) refused = "onboard playback";
+#if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
+    if (sidemu_dir != nullptr) refused = "--sidemu-update";
+#endif
+    if (refused != nullptr) {
+      printf("%s does not work on a HardSID\n", refused);
+      return 2;
+    }
+  }
+#endif
   if (reu_image_path != nullptr && reu_kb == 0) {
     printf("--reu-image needs --reu SIZE\n");
     return 2;
@@ -1581,7 +1621,18 @@ int main(int argc, char ** argv)
      * with blocking cycled writes in order, as VICE does with -usreadmode 1 */
     if (real_reads ? usb.open_sync(board_order) : usb.open(board_order)) {
       machine.set_sid_backend(usb);
-      if (usb.num_boards() == 1) {
+      const auto & boards = usb.manager().Boards();
+#ifdef USBSID_HARDSID
+      const bool one_hardsid = boards.size() == 1 && UsbSidBackend::is_hardsid(boards[0].serial);
+      const bool any_hardsid = UsbSidBackend::is_hardsid(boards.back().serial);
+#else
+      const bool one_hardsid = false, any_hardsid = false;
+#endif
+      if (one_hardsid) {
+#ifdef USBSID_HARDSID
+        printf("  device   : %s\n", UsbSidBackend::hardsid_name(boards[0].serial).c_str());
+#endif
+      } else if (usb.num_boards() == 1) {
         printf("  device   : %s, pcb v%d, %d SID%s (socket one %d, socket two %d)\n",
           machine.sid().backend().get_backend_type_string(),
           usb.pcb_version(), usb.num_sids(), usb.num_sids() == 1 ? "" : "s",
@@ -1589,12 +1640,18 @@ int main(int argc, char ** argv)
       } else {
         printf("  device   : %d %s boards, %d SID%s total\n",
           usb.num_boards(),
-          machine.sid().backend().get_backend_type_string(),
+          any_hardsid ? "SID" : machine.sid().backend().get_backend_type_string(),
           usb.num_sids(), usb.num_sids() == 1 ? "" : "s");
       }
-      const auto & boards = usb.manager().Boards();
-      if (!board_order.empty()) {
+      if (!board_order.empty() && !one_hardsid) {
         for (size_t b = 0; b < boards.size(); b++) {
+#ifdef USBSID_HARDSID
+          if (UsbSidBackend::is_hardsid(boards[b].serial)) {
+            printf("               board %zu: %s\n", b + 1,
+                   UsbSidBackend::hardsid_name(boards[b].serial).c_str());
+            continue;
+          }
+#endif
           printf("               board %zu: pcb v%d, %d SID%s, serial %s\n",
                  b + 1, boards[b].pcbversion, boards[b].numsids,
                  boards[b].numsids == 1 ? "" : "s",

@@ -98,10 +98,21 @@ bool UsbSidBackend::open_impl(const std::vector<std::string> & board_order, bool
     board_order.empty() ? std::vector<std::string>{ std::string() } : board_order;
   /* Normal: threaded with cycles, ring buffer and cycle exact write path
    * Sync: unthreaded, cycled, blocking writes in order, working reads */
+#ifdef USBSID_HARDSID
+  /* A HardSID has no blocking writes and no SID reads */
+  if (sync) {
+    for (const std::string & t : targets) if (is_hardsid(t)) return false;
+  }
+#endif
   if (!manager_.OpenAll(targets, !sync, true)) return false;
   open_ = true;
   sync_ = sync;
   single_ = (manager_.BoardCount() == 1);
+#ifdef USBSID_HARDSID
+  owed_.assign(static_cast<size_t>(manager_.BoardCount()), 0);
+  /* Address the chosen sockets of a HardSID by logical map */
+  if (is_hardsid(manager_.Boards().front().serial)) single_ = false;
+#endif
   int ring_bytes = 65536; /* Default to max size 64KB required for a tune like MUSICIANS/A/Andy/Justinblue_tune_6.sid */
   if (!sync_) {
     manager_.SetBufferSizeAll(ring_bytes);
@@ -293,11 +304,45 @@ void UsbSidBackend::write(addr_t reg, data_t value, uint16_t cycles)
                 [this](addr_t r, data_t v, uint16_t c) { send(r, v, c); });
 }
 
+#ifdef USBSID_HARDSID
+std::string UsbSidBackend::hardsid_name(const std::string & serial)
+{
+  if (serial.compare(8, 5, "uplay") == 0) {
+    return "HardSID UPlay, socket " + ((serial.size() > 14) ? serial.substr(14) : std::string("1"));
+  }
+  const std::string sockets = (serial.size() > 11) ? serial.substr(11) : std::string("1,2,3,4");
+  return ((sockets.size() == 1) ? "HardSID 4U, socket " : "HardSID 4U, sockets ") + sockets;
+}
+
+void UsbSidBackend::owe_hardsid(int except_board, uint16_t cycles)
+{
+  const auto & map = manager_.LogicalMap();
+  for (size_t i = 0; i < map.size(); i++) {
+    const int board = map[i].board_index;
+    if (map[i].local_slot != 0 || board == except_board || manager_.Board(board) != nullptr) continue;
+    uint32_t & owed = owed_[static_cast<size_t>(board)];
+    owed += cycles + 1u;
+    /* Register $1f does not exist, only its delay is kept */
+    if (owed > 0x8000) {
+      manager_.WriteRingCycled(static_cast<int>(i), 0x1f, 0, static_cast<uint16_t>(owed - 1));
+      owed = 0;
+    }
+  }
+}
+
+#endif
 void UsbSidBackend::send(addr_t reg, data_t value, uint16_t cycles)
 {
   int logical_sid;
   uint8_t board_reg;
+#ifdef USBSID_HARDSID
+  if (!remap(reg, logical_sid, board_reg)) {
+    owe_hardsid(-1, cycles);
+    return;
+  }
+#else
   if (!remap(reg, logical_sid, board_reg)) return;
+#endif
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   if (!sync_) {
     if (cycles_since_baseline_ == 0) baseline_time_ = std::chrono::steady_clock::now();
@@ -318,6 +363,14 @@ void UsbSidBackend::send(addr_t reg, data_t value, uint16_t cycles)
     if (dev) dev->USBSID_WriteCycled(board_reg, value, cycles);
     return;
   }
+#ifdef USBSID_HARDSID
+  const int target = manager_.LogicalMap()[static_cast<size_t>(logical_sid)].board_index;
+  owe_hardsid(target, cycles);
+  uint32_t & owed = owed_[static_cast<size_t>(target)];
+  const uint32_t total = owed + cycles;
+  cycles = static_cast<uint16_t>((total > 0xffff) ? 0xffff : total);
+  owed = total - cycles;
+#endif
   /* Straight through, access_overhead is already subtracted upstream (cycles_since_last_event()) */
   manager_.WriteRingCycled(logical_sid, board_reg, value, cycles);
 }

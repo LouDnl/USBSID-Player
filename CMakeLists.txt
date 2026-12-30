@@ -67,6 +67,10 @@ set(REQUIRE_AUDIO 0 CACHE STRING "Refuse to configure without software audio")
 ### Web and embedded builds keep Nuked. ./build.sh cli-ymfm configures it in its own build directory
 set(FM_YMFM 0 CACHE STRING "Use ymfm instead of Nuked-OPL3-fast for FM/OPL (CLI only)")
 
+### Play on a HardSID 4U or UPlay with --boards hardsid:4u or hardsid:uplay, desktop player only
+### Needs a driver with HardSID.cpp, defines USBSID_HARDSID for player and driver
+set(HARDSID 0 CACHE STRING "Build HardSID 4U and UPlay output (CLI only)")
+
 ### Render reSIDfp chips on worker threads for tunes with 3 or more SIDs (src/sid/sid_residfp.h)
 ### Same output either way, ResidFpSidBackend::default_workers() picks the thread count
 ### Desktop only, off in web, embedded and Android builds whatever its value
@@ -654,6 +658,15 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   endif()
   message(STATUS "USBSID driver sources: ${US_DRIVER_DIR} (${US_DRIVER_WHY})")
 
+  set(US_HARDSID_SOURCES "")
+  if(HARDSID)
+    if(NOT EXISTS ${US_DRIVER_DIR}/HardSID.cpp)
+      message(FATAL_ERROR "HARDSID=1 needs a driver with HardSID.cpp, none in ${US_DRIVER_DIR}")
+    endif()
+    set(US_HARDSID_SOURCES ${US_DRIVER_DIR}/HardSID.cpp ${US_DRIVER_DIR}/HardSID_Stream.cpp)
+    message(STATUS "HardSID output: ON")
+  endif()
+
   ### Software audio: reSIDfp for synthesis, miniaudio for the device
   ### reSIDfp is optional, the release matrix has four platforms incl. MSYS2/UCRT64
   ### Without it the binary is the same and --output=audio|wav says it was not compiled in
@@ -685,6 +698,7 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
     ${US_NETDEVICE_SOURCES}
     ${US_DRIVER_DIR}/USBSID.cpp
     ${US_DRIVER_DIR}/USBSID_Manager.cpp
+    ${US_HARDSID_SOURCES}
     ${US_SOFTSID_SOURCES}
   )
   ### Libraries of every desktop player, RtMidi ones are added to US_LINK_LIBS below
@@ -703,6 +717,10 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
       US_SOFTSID=${US_HAVE_RESIDFP}
       US_HAVE_NETDEVICE=${US_HAVE_NETDEVICE}
       US_PLAYER_VERSION="${US_PLAYER_VERSION}")
+    ### Changes the class layout of USBSID_Manager, one setting for all files of the target
+    if(HARDSID)
+      target_compile_definitions(${target} ${scope} USBSID_HARDSID)
+    endif()
     ### std::thread (sid_netdevice.cpp sender thread) needs this on every platform
     target_link_libraries(${target} ${scope} Threads::Threads)
     if(WIN32)

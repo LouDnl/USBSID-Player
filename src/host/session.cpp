@@ -50,6 +50,12 @@ namespace {
 constexpr auto kIdleWait = std::chrono::milliseconds(20);
 /* Engine sleep step while callers wait for lock */
 constexpr auto kYieldStep = std::chrono::microseconds(100);
+#if US_DEBUGGER
+/* Longest wait of a snapshot for engine, output may block it */
+constexpr auto kDebugReadWait = std::chrono::milliseconds(100);
+/* Cycles a snapshot moves on in the frame, prime to visit all of them */
+constexpr uint32_t kDebugSpotStep = 7919;
+#endif
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
 /* Frames before the end of a seek that line capture needs for a finished picture */
 constexpr uint64_t kSeekPictureFrames = 3;
@@ -650,7 +656,51 @@ SessionStatus Session::status(void) const
 
 void Session::debug_read(DebugSnapshot * snapshot, DebugRead * blocks, size_t count) const
 {
-  const std::unique_lock<std::mutex> lk = lock_as_caller();
+  std::unique_lock<std::mutex> lk = lock_as_caller();
+  if (snapshot != nullptr && debug_moving()) {
+    const std::shared_ptr<DebugRequest> request = std::make_shared<DebugRequest>();
+    request->snapshot = snapshot;
+    request->blocks = blocks;
+    request->count = count;
+    std::future<void> served = request->served.get_future();
+    debug_requests_.push_back(request);
+    lk.unlock();
+    if (served.wait_for(kDebugReadWait) == std::future_status::ready) return;
+    lk = lock_as_caller();
+    const auto it = std::find(debug_requests_.begin(), debug_requests_.end(), request);
+    if (it == debug_requests_.end()) return;
+    debug_requests_.erase(it);
+  }
+  debug_fill(snapshot, blocks, count);
+}
+
+/** @brief True while engine runs frame after frame (lock held) */
+bool Session::debug_moving(void) const
+{
+  return running_ && !stopping_ && player_.playing() && !paused_ && !ended_ && !failed_ &&
+         !machine_->debugger().stopped();
+}
+
+/** @brief Answer waiting snapshots from current state (lock held) */
+void Session::serve_debug_reads(void)
+{
+  for (const std::shared_ptr<DebugRequest> & r : debug_requests_) {
+    debug_fill(r->snapshot, r->blocks, r->count);
+    r->served.set_value();
+  }
+  debug_requests_.clear();
+}
+
+/** @brief Cycles into the frame for following snapshot, another one each time (lock held) */
+cycle_t Session::debug_spot(void)
+{
+  debug_spot_ = (debug_spot_ + kDebugSpotStep) % vic_cycles_per_frame(machine_->video_model());
+  return debug_spot_;
+}
+
+/** @brief Copy state and blocks (lock held) */
+void Session::debug_fill(DebugSnapshot * snapshot, DebugRead * blocks, size_t count) const
+{
 #if US_SESSION_DISK && defined(US_C64_DISPLAY) && US_C64_DISPLAY
   Drive1541 * const drive = drive1541_.get();
 #endif
@@ -887,6 +937,9 @@ void Session::engine(void)
 #endif
     if (paused_ || ended_ || failed_ || halted || !player_.playing()) {
       update_status();
+#if US_DEBUGGER
+      serve_debug_reads();
+#endif
       wake_.wait_for(lk, kIdleWait);
       continue;
     }
@@ -905,6 +958,10 @@ void Session::engine(void)
 #endif
     sink_->frame_begin();
 #if US_DEBUGGER
+    if (!debug_requests_.empty()) {
+      if (!player_.debug_frame_part(debug_spot())) continue;
+      serve_debug_reads();
+    }
     if (!player_.debug_frame()) continue;
     const bool quiet = debug_quiet_;
 #else
@@ -976,6 +1033,9 @@ void Session::engine(void)
   }
 #if defined(US_C64_DISPLAY) && US_C64_DISPLAY
   if (tap) sink_->set_audio_tap(nullptr);
+#endif
+#if US_DEBUGGER
+  serve_debug_reads();
 #endif
   update_status();
 }

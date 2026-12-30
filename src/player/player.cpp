@@ -26,6 +26,8 @@
 
 #include "player.h"
 
+#include <algorithm>
+
 #include "boot_image.h"
 
 namespace usbsid {
@@ -516,14 +518,27 @@ bool Player::debug_frame(void)
   return true;
 }
 
+bool Player::debug_frame_part(cycle_t cycles)
+{
+  if (!playing_ || paused_) return true;
+  if (!frame_open_) machine_.keyboard().tick_frame();
+  open_frame();
+  return machine_.run_until(std::min(machine_.bus().cycles() + cycles, frame_end_));
+}
+
+/** @brief Find frame end, does nothing inside a frame */
+void Player::open_frame(void)
+{
+  if (frame_open_) return;
+  /* VIC is a cycle ahead in one that is stopped in */
+  frame_end_ = machine_.bus().catch_up_target() + machine_.vic().cycles_to_frame_end();
+  frame_open_ = true;
+}
+
 /** @brief Run the cycles left in the frame, false when the debugger stopped before that */
 bool Player::run_to_frame_end(void)
 {
-  if (!frame_open_) {
-    /* VIC is a cycle ahead in one that is stopped in */
-    frame_end_ = machine_.bus().catch_up_target() + machine_.vic().cycles_to_frame_end();
-    frame_open_ = true;
-  }
+  open_frame();
   if (!machine_.run_until(frame_end_)) return false;
   frame_open_ = false;
   return true;

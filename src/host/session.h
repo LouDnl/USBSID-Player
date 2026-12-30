@@ -38,6 +38,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -628,8 +629,9 @@ class Session
     /**
      * @brief Copy state and blocks of memory, all of the same point in time
      *
-     * Without a side effect on the machine. While playing that point is between two frames, after
-     * stop() and song end the last state stays. Waits for a frame in progress
+     * Without a side effect on the machine. While playing a snapshot comes from a point that moves
+     * through the frame, waits for it up to a frame. Without one, blocks are read between two
+     * frames. After stop() and song end the last state stays
      *
      * @param snapshot  nullptr for none
      * @param blocks    memory to copy, got is filled in
@@ -731,6 +733,16 @@ class Session
 #endif
 #if US_DEBUGGER
     bool debug_ready(void) const { return player_.playing() && !ended_ && !failed_; }
+    struct DebugRequest {
+      DebugSnapshot * snapshot;
+      DebugRead * blocks;
+      size_t count;
+      std::promise<void> served;
+    };
+    bool debug_moving(void) const;
+    void debug_fill(DebugSnapshot * snapshot, DebugRead * blocks, size_t count) const;
+    void serve_debug_reads(void);
+    cycle_t debug_spot(void);
     void debug_store(DebugMemory memory, uint32_t address, const std::vector<data_t> & bytes);
     void enter_stop(void);
     void leave_pause(void);
@@ -787,6 +799,8 @@ class Session
     bool debug_quiet_ = false;   /* output silenced by a stop */
     uint32_t debug_frames_ = 0;  /* frames run like that */
     uint32_t debug_stops_ = 0;   /* stops seen */
+    uint32_t debug_spot_ = 0;    /* cycle in frame of last snapshot */
+    mutable std::deque<std::shared_ptr<DebugRequest>> debug_requests_;  /* wait for engine */
 #endif
 
     InputState input_;

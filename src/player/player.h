@@ -133,7 +133,14 @@ class Player
 #if US_DEBUGGER
     /** @brief run_frame() that a debugger can stop: false until a call that ends the frame */
     bool debug_frame(void);
-    /** @brief True after a stop inside a frame */
+    /**
+     * @brief Run first cycles of a frame alone, debug_frame() runs the rest
+     *
+     * @param cycles  capped at frame end
+     * @return false when debugger stopped in them
+     */
+    bool debug_frame_part(cycle_t cycles);
+    /** @brief True inside a frame, after a stop or debug_frame_part() */
     bool frame_open(void) const { return frame_open_; }
 #endif
     /** @brief Run n frames */
@@ -158,6 +165,7 @@ class Player
     void apply_boot_image(void);
     void setup_for_driver(bool is_pal);
 #if US_DEBUGGER
+    void open_frame(void);
     bool run_to_frame_end(void);
 #endif
     /** @brief Set the BASIC end of program pointers */

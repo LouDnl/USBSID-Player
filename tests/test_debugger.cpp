@@ -31,6 +31,7 @@
 #include <initializer_list>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -757,7 +758,12 @@ class LogSink final : public SessionSink
       return true;
     }
     bool prepare(Machine &, const SidFile *) override { return true; }
-    bool frame_done(const std::atomic<bool> &) override { ++frames; return true; }
+    bool frame_done(const std::atomic<bool> & stopping) override
+    {
+      while (stuck && !stopping) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      ++frames;
+      return true;
+    }
     bool wall_clock(void) const override { return paced_; }
     void silence(Machine &) override { ++silenced; quiet = true; }
     void restore(Machine &) override { ++restored; quiet = false; }
@@ -765,7 +771,7 @@ class LogSink final : public SessionSink
 
     Recorder log;
     std::atomic<int> frames{0}, silenced{0}, restored{0};
-    std::atomic<bool> quiet{false}, held{false};
+    std::atomic<bool> quiet{false}, held{false}, stuck{false};
 
   private:
     bool paced_;
@@ -987,6 +993,73 @@ int test_session_no_trace(void)
     US_CHECK(n > 10000 && std::equal(w.begin(), w.begin() + static_cast<long>(n), plain.begin()),
              "pass %d: same writes, cycles and deltas, %u of them", pass, static_cast<unsigned>(n));
   }
+  return 0;
+}
+
+/** @brief Snapshots of a playing tune come from all over the frame */
+int test_session_moving_view(void)
+{
+  Desk d(true);
+  US_CHECK(d.load(tune()) && d.s.play(), "plays on the wall clock");
+  std::set<unsigned> lines;
+  uint64_t last = 0;
+  bool forward = true;
+  for (int i = 0; i < 25; i++) {
+    const DebugSnapshot x = d.look();
+    lines.insert(x.raster);
+    forward = forward && x.cycle > last;
+    last = x.cycle;
+  }
+  US_CHECK(lines.size() > 20 && forward, "%u raster lines in 25 looks", static_cast<unsigned>(lines.size()));
+
+  d.s.pause(true);
+  US_CHECK(wait_for([&]() { return d.s.status().paused; }), "pauses");
+  US_CHECK(d.look().cycle == d.look().cycle, "a paused machine stands still");
+  d.s.pause(false);
+
+  /* Output that blocks: state between two frames after a short wait */
+  d.sink->stuck = true;
+  std::this_thread::sleep_for(std::chrono::milliseconds(60));
+  const auto t0 = std::chrono::steady_clock::now();
+  US_CHECK(d.look().raster == 0, "blocked output");
+  US_CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2), "does not hold a look");
+  d.sink->stuck = false;
+  d.s.stop();
+  US_CHECK(d.look().cycle == d.look().cycle, "last state stays after stop");
+  return 0;
+}
+
+/** @brief Looks inside frames change neither SID output nor breakpoints */
+int test_session_view_no_trace(void)
+{
+  std::vector<SidEvent> plain;
+  for (int pass = 0; pass < 3; pass++) {
+    Desk d;
+    d.s.set_roms(nullptr, nullptr, nullptr);
+    /* Pass 2 looks with a breakpoint set that is never met */
+    if (pass == 2) d.s.debug_add(at(DebugBreak::Execute, 0x3000));
+    US_CHECK(d.load(kProgram) && d.s.play(), "plays");
+    if (pass != 0) for (int i = 0; i < 60; i++) d.look();
+    US_CHECK(wait_for([&]() { return d.s.status().frames > 60; }), "goes on");
+    d.s.stop();
+    const std::vector<SidEvent> w = d.writes();
+    if (pass == 0) { plain = w; continue; }
+    const size_t n = std::min(w.size(), plain.size());
+    US_CHECK(n > 10000 && std::equal(w.begin(), w.begin() + static_cast<long>(n), plain.begin()),
+             "pass %d: same writes, cycles and deltas, %u of them", pass, static_cast<unsigned>(n));
+  }
+
+  Desk d;
+  US_CHECK(d.load(tune()), "tune loads");
+  d.s.debug_add(at(DebugBreak::Raster, 100));
+  std::atomic<bool> done{false};
+  std::thread viewer([&]() { while (!done) d.look(); });
+  US_CHECK(d.s.play() && d.stopped(0), "stops");
+  const uint64_t frames = d.s.status().frames;
+  for (int i = 0; i < 50; i++) US_CHECK(d.run(DebugRun::Continue), "once a frame");
+  US_CHECK_EQ_U(d.s.status().frames, frames + 50, "raster breakpoint, 50 frames");
+  done = true;
+  viewer.join();
   return 0;
 }
 
@@ -1304,6 +1377,8 @@ int us_test_debugger(void)
   test_session_program();
   test_session_tune();
   test_session_no_trace();
+  test_session_moving_view();
+  test_session_view_no_trace();
   test_session_pacing();
   test_session_writes();
   test_session_threads();

@@ -8,6 +8,7 @@ USBSID-Player is a Cycle Exact Commodore64 emulating PSID/RSID & PRG tune player
 - Four output backends (`SidBackend`): a real USBSID-Pico over USB, software audio (ResidFp) via miniaudio, a WAV file or a Network SID Device server (v4/v5) over TCP
 - Software audio and netdevice play up to 15 SID chips, a real board (USB, WebUSB or embedded) plays the first 4 sockets
 - `--stereo` pans a multi-SID tune per the v5 panning hint (software audio and WAV only, off by default)
+- Plays on a HardSID 4U (up to 4 SIDs) or HardSID UPlay (1 SID) over USB, see [HardSID 4U and UPlay](#hardsid-4u-and-uplay)
 - FM/OPL playback via Nuked-OPL3-fast for tunes that use the FM/OPL chip of a board
 - Netdevice sends the same requests to a USBSID-Pico and to software servers (sid-device, JSidplay2): batches from half a frame up to 45000 cycles (`-nb` raises ceiling) that grow with the measured round trip of the link, idle time on the following write or as `TRY_DELAY` once it fills a batch, chip count, position, model and clock set at the start of a tune
 - Netdevice sends FM OPL as NSD v5 `TRY_WRITE_EX` writes to `$DF40` (address) and `$DF50` (data), `TRY_SET_FM_OPL` enables/disables FM OPL on the server
@@ -76,6 +77,14 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
                     spread across every opened board's SIDs, board 1's
                     first. (default: one board, the first in USB
                     bus/port order)
+  --boards hardsid:4u[:SOCKETS], hardsid:uplay[:SOCKET]
+                    play on a HardSID. 4U: all four sockets or the
+                    listed ones, hardsid:4u:2,3 plays SID 1 on socket 2
+                    and SID 2 on socket 3. UPlay: one SID, socket 1 or
+                    the given one. Name USBSID-Pico serial numbers too
+                    to use both, their SIDs come first. Starts 0.2
+                    seconds late, no -rr. A silent HardSID needs its
+                    power switched off and on
   -lm, --list-midi  list every available midi output device
   -a,  --asid N     Midi supporting ASID port to use for --output=asid
                     (default is 0)
@@ -275,6 +284,24 @@ usplayer --display --type 'LIST 20\n' program.prg
 
 Characters of a C64 become text and block symbols, bitmap graphics and sprites are not shown. All options: `usplayer -h display`.
 
+## HardSID 4U and UPlay
+`usplayer` opens a HardSID only when `--boards` names it, `--list-boards` shows attached ones.
+
+| `--boards` | Plays on |
+|---|---|
+| `hardsid:4u` | HardSID 4U, sockets 1 to 4 |
+| `hardsid:4u:2,3` | HardSID 4U, tune SID 1 on socket 2 and SID 2 on socket 3 |
+| `hardsid:uplay` | HardSID UPlay, socket 1 |
+| `hardsid:uplay:2` | HardSID UPlay, socket 2 |
+
+- A 4U cannot report empty sockets, name the ones that hold a SID.
+- Playback starts about 0.2 seconds late.
+- The SIDs run at 1 MHz. Tempo and pitch are corrected, envelopes are 1.5 percent fast for PAL and 2.2 percent slow for NTSC tunes.
+- `-rr` and `--output=onboard` do not work on a HardSID.
+- Stays silent: switch its power off and on.
+- Tested on Linux. macOS and Windows builds have it too, not tried on a device yet.
+- Linux needs a udev rule for USB ids `6581:8580` (4U) and `6581:8581` (UPlay), see [HARDSID.md](https://github.com/LouDnl/USBSID-Pico-driver/blob/master/docs/HARDSID.md#linux) of the driver.
+
 ## Onboard player
 `--output=onboard` does not emulate anything on the host. It uploads the tune to the player that runs on the board itself (firmware built with `ONBOARD_EMULATOR=1`, the `_em` builds) and follows it: the play time is polled from the board, the same keys work (pause, subtune, restart, fast forward, voice mute) and the song ends by the Songlengths database like the normal player. `--detach` sends, starts and exits, the tune keeps playing. The `--board-stop`, `--board-pause`, `--board-next` and `--board-prev` options need no file. `-` as the file reads the tune from stdin. `-s`, `-1`, `-t`, `-f`, `-m`, `-b` (exactly one board, serial or index from `--list-boards`), `-sl` and `-nsl` apply, `-T -S -ms -ss -fa -w` are refused.
 ```shell
@@ -361,6 +388,7 @@ Linux example.
 ./usplayer --output nsd --net-host 192.168.1.42 tune.sid  # play over a Network SID Device server
 ./usplayer --output nsd --net-host 192.168.1.42 --overhead 1 tune.sid  # USBSID-Pico firmware older than 0.9.1
 ./usplayer --mirror tune.sid          # play on both sockets of one board
+./usplayer --boards hardsid:4u:2,3 tune.sid  # HardSID 4U, sockets 2 and 3
 ./usplayer -i tune.sid                # print the tune's own info and exit
 ./usplayer -h                         # the full option list
 ```

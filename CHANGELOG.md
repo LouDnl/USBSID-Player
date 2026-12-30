@@ -7,12 +7,12 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Add a cycle exact RAM expansion unit (REU, 128 KB to 16 MB) to desktop builds
 * Add the Ultimate Command Interface (UCI, `$DF1C`-`$DF1F`) with DOS and control commands to desktop builds
 * Add D64 disk images to the command line player
+* Add HardSID 4U and UPlay as devices to the command line player: `--boards hardsid:4u`, `--boards hardsid:uplay`, leave out with `-DHARDSID=0`
 * Add VIC chip models 8565, 8562, 6569R1 and 6569R5: color writes with grey dots, mode changes, light pen and idle fetches differ
 * Add VIC chip choice to the web player: `setVicChip()` and a select in `demo.html`, default stays as each tune asks
 * Add VIC light pen latch, fix opened border graphics and cycle position of memory reads, colors and modes in the picture
 * Add packet size and batch ceiling options to netdevice backend
 * Add C64_DISPLAY build option for the command line player
-* Add HARDSID build option for the command line player: play on a HardSID 4U or UPlay, off by default
 * Add missing license texts to release downloads: Nuked OPL3, USB driver, on Windows libusb and winpthread
 * Add `--display`, `--type`, `--expect`, `--display-dump` and `--midi-in` to every download of `usplayer`
 * Add `i` key to show info rows in `--display`, hidden at start

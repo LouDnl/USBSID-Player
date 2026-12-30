@@ -130,6 +130,8 @@ jobs:
           # too. A missing file fails the job.
           cp repo/lib/nukedopl/LICENSE stage/licenses/Nuked-OPL3-LICENSE
           cp repo/lib/driver/LICENSE stage/licenses/USBSID-Pico-driver-LICENSE
+          # HardSID output of the driver holds MIT licensed protocol work
+          cp repo/lib/driver/src/LICENSE-hardsid4u stage/licenses/hardsid4u-LICENSE
           # MinGW links libusb and winpthread statically.
           if [ "${{ matrix.os }}" = "windows-2022" ]; then
             cp /ucrt64/share/licenses/libusb/COPYING stage/licenses/libusb-COPYING

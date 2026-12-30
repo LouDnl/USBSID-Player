@@ -69,7 +69,7 @@ set(FM_YMFM 0 CACHE STRING "Use ymfm instead of Nuked-OPL3-fast for FM/OPL (CLI 
 
 ### Play on a HardSID 4U or UPlay with --boards hardsid:4u or hardsid:uplay, desktop player only
 ### Needs a driver with HardSID.cpp, defines USBSID_HARDSID for player and driver
-set(HARDSID 0 CACHE STRING "Build HardSID 4U and UPlay output (CLI only)")
+set(HARDSID 1 CACHE STRING "Build HardSID 4U and UPlay output (CLI only)")
 
 ### Render reSIDfp chips on worker threads for tunes with 3 or more SIDs (src/sid/sid_residfp.h)
 ### Same output either way, ResidFpSidBackend::default_workers() picks the thread count
@@ -661,7 +661,11 @@ if(${DESKTOP} EQUAL 1 AND ${WEB} EQUAL 0)
   set(US_HARDSID_SOURCES "")
   if(HARDSID)
     if(NOT EXISTS ${US_DRIVER_DIR}/HardSID.cpp)
-      message(FATAL_ERROR "HARDSID=1 needs a driver with HardSID.cpp, none in ${US_DRIVER_DIR}")
+      message(FATAL_ERROR
+        "The USBSID driver in\n"
+        "    ${US_DRIVER_DIR}\n"
+        "  has no HardSID.cpp. Update the driver checkout, or configure with\n"
+        "  -DHARDSID=0 to build without HardSID output.")
     endif()
     set(US_HARDSID_SOURCES ${US_DRIVER_DIR}/HardSID.cpp ${US_DRIVER_DIR}/HardSID_Stream.cpp)
     message(STATUS "HardSID output: ON")

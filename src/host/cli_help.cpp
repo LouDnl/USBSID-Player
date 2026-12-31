@@ -197,8 +197,11 @@ const Opt kOpts[] = {
   { "hardsid", "     --boards hardsid:4u[:SOCKETS], hardsid:uplay[:SOCKET]", nullptr,
     "play on a HardSID. 4U: all four sockets or the listed ones, hardsid:4u:2,3 plays SID 1 on "
     "socket 2 and SID 2 on socket 3. UPlay: one SID, socket 1 or the given one. Name USBSID-Pico "
-    "serial numbers too to use both, their SIDs come first. Starts 0.2 seconds late, no -rr. A silent "
+    "serial numbers too to use both, their SIDs come first. No -rr. A silent "
     "HardSID needs its power switched off and on",
+    Gate::HardSID },
+  { "hardsidbuffer", "     --hardsid-buffer MS", nullptr,
+    "sound of a HardSID comes this much later, 20 to 500 (default 60). Raise it when playback has gaps",
     Gate::HardSID },
   { "readback", "-rr", nullptr,
     "read the SID back from the chip, not the mirror. Plays with blocking cycled writes, no ring "
@@ -354,7 +357,7 @@ const Section kSections[] = {
   { "output", Gate::Always,
     { "output", "wav", "nodevice", "seconds", "detach", "boardcmd", "help", nullptr }, nullptr },
   { "board", Gate::Always,
-    { "output", "listboards", "boards", "hardsid", "readback", "forcetwo", "mirror", "forceaddr", "overhead",
+    { "output", "listboards", "boards", "hardsid", "hardsidbuffer", "readback", "forcetwo", "mirror", "forceaddr", "overhead",
       "sidcount", "selectsids", "pal", "ntsc", "seconds", "help", nullptr },
     nullptr },
   { "sound", Gate::Always,

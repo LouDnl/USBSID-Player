@@ -31,9 +31,14 @@
 
 namespace usbsid {
 
-BoardSessionSink::BoardSessionSink(std::vector<std::string> board_order, uint8_t overhead)
+BoardSessionSink::BoardSessionSink(std::vector<std::string> board_order, uint8_t overhead, int hardsid_buffer_ms)
   : board_order_(std::move(board_order)), overhead_(overhead)
 {
+#ifdef USBSID_HARDSID
+  usb_.set_hardsid_buffer(hardsid_buffer_ms);
+#else
+  (void)hardsid_buffer_ms;
+#endif
 }
 
 BoardSessionSink::~BoardSessionSink(void)

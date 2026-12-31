@@ -46,6 +46,9 @@ class Pacer
     /** @brief Make frame n due immediately and rebase the schedule on it (used after a seek) */
     void rebase(uint64_t frame);
 
+    /** @brief Move following deadlines by some microseconds, to follow the clock of a device */
+    void shift(int us) { start_us_ += static_cast<uint64_t>(static_cast<int64_t>(us)); }
+
     /** @brief Playback lag in microseconds */
     int64_t lag_us(void) const { return lag_us_; }
 

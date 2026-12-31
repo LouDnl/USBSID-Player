@@ -17,6 +17,7 @@ Please refer to the [releases page](https://github.com/LouDnl/USBSID-Player/rele
 * Add `--display`, `--type`, `--expect`, `--display-dump` and `--midi-in` to every download of `usplayer`
 * Add `i` key to show info rows in `--display`, hidden at start
 * Add a VIC picture dump to `--display-dump`, for a file name ending in .ppm
+* Add `--hardsid-buffer MS` to set how much a HardSID buffers, default 60 ms
 * Add `--mirror` to copy socket one writes to socket two
 * Add `--palette chip` to the command line player: colors from measured luma levels per VIC chip, Pepto stays default
 * Add `--reu SIZE` and `--reu-image FILE`, off by default

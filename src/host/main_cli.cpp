@@ -769,6 +769,9 @@ int main(int argc, char ** argv)
 #endif
 
   const char * boards_spec = nullptr;
+#ifdef USBSID_HARDSID
+  int hardsid_buffer = 0;      /* ms, 0 for driver default */
+#endif
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
   const char * sidemu_dir = nullptr;  /* --sidemu-update DIR, hidden */
   bool sidemu_trace = false;          /* --sidemu-trace, hidden */
@@ -879,6 +882,15 @@ int main(int argc, char ** argv)
     else if (!strcmp(a, "--board-prev")) board_cmds |= kOnboardPrev;
     else if ((!strcmp(a, "-b") || !strcmp(a, "--boards")) && i + 1 < argc)
       boards_spec = argv[++i];
+#ifdef USBSID_HARDSID
+    else if (!strcmp(a, "--hardsid-buffer") && i + 1 < argc) {
+      hardsid_buffer = atoi(argv[++i]);
+      if (hardsid_buffer < 20 || hardsid_buffer > 500) {
+        printf("--hardsid-buffer needs a time from 20 to 500 ms\n");
+        return 1;
+      }
+    }
+#endif
 #if defined(US_SIDEMU_UPDATE) && US_SIDEMU_UPDATE
     else if (!strcmp(a, "--sidemu-update") && i + 1 < argc) sidemu_dir = argv[++i];
     else if (!strcmp(a, "--sidemu-sync")) sidemu_sync = true;
@@ -1619,6 +1631,9 @@ int main(int argc, char ** argv)
   if (output == OutputMode::USBSID && !no_device) {
     /* Real reads need the unthreaded driver, it refuses reads beside the ring thread: -rr plays
      * with blocking cycled writes in order, as VICE does with -usreadmode 1 */
+#ifdef USBSID_HARDSID
+    usb.set_hardsid_buffer(hardsid_buffer);
+#endif
     if (real_reads ? usb.open_sync(board_order) : usb.open(board_order)) {
       machine.set_sid_backend(usb);
       const auto & boards = usb.manager().Boards();
@@ -2420,6 +2435,7 @@ int main(int argc, char ** argv)
 #if US_HAVE_NETDEVICE
     if (output == OutputMode::NetDevice) { net.wait_for_room(g_stop); return; }
 #endif
+    if (output == OutputMode::USBSID) pacer.shift(usb.pace_shift_us());
     pacer.wait_for_frame(f);
   };
 

@@ -181,6 +181,9 @@ class SessionSink
     /** @brief True when the session paces frames on the wall clock */
     virtual bool wall_clock(void) const = 0;
 
+    /** @brief Microseconds to move the deadline of a frame, for a device that sets the pace */
+    virtual int pace_shift_us(void) { return 0; }
+
     /**
      * @brief True when the output plays behind the emulation by a queue
      *

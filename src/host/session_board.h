@@ -46,9 +46,10 @@ class BoardSessionSink final : public SessionSink
      * @param board_order  serial numbers to open in this order, empty for
      *                     the first board the driver finds
      * @param overhead     cycles one hardware access costs (CLI default 1)
+     * @param hardsid_buffer_ms  buffer of a HardSID, 0 for driver default
      */
     explicit BoardSessionSink(std::vector<std::string> board_order = {},
-                              uint8_t overhead = 1);
+                              uint8_t overhead = 1, int hardsid_buffer_ms = 0);
     ~BoardSessionSink(void) override;
 
     const char * name(void) const override { return "board"; }
@@ -57,6 +58,7 @@ class BoardSessionSink final : public SessionSink
     bool prepare(Machine & machine, const SidFile * tune) override;
     bool frame_done(const std::atomic<bool> & stopping) override;
     bool wall_clock(void) const override { return true; }
+    int pace_shift_us(void) override { return usb_.pace_shift_us(); }
     void silence(Machine & machine) override;
     void restore(Machine & machine) override;
     void detach(Machine & machine) override;

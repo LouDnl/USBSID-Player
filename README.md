@@ -82,9 +82,11 @@ usage: usplayer [options] <file.sid|file.prg|file.p00>
                     listed ones, hardsid:4u:2,3 plays SID 1 on socket 2
                     and SID 2 on socket 3. UPlay: one SID, socket 1 or
                     the given one. Name USBSID-Pico serial numbers too
-                    to use both, their SIDs come first. Starts 0.2
-                    seconds late, no -rr. A silent HardSID needs its
-                    power switched off and on
+                    to use both, their SIDs come first. No -rr. A
+                    silent HardSID needs its power switched off and on
+  --hardsid-buffer MS
+                    sound of a HardSID comes this much later, 20 to 500
+                    (default 60). Raise it when playback has gaps
   -lm, --list-midi  list every available midi output device
   -a,  --asid N     Midi supporting ASID port to use for --output=asid
                     (default is 0)
@@ -295,7 +297,7 @@ Characters of a C64 become text and block symbols, bitmap graphics and sprites a
 | `hardsid:uplay:2` | HardSID UPlay, socket 2 |
 
 - A 4U cannot report empty sockets, name the ones that hold a SID.
-- Playback starts about 0.2 seconds late.
+- Sound comes 60 ms late, `--hardsid-buffer MS` sets this from 20 to 500. Raise it when playback has gaps.
 - The SIDs run at 1 MHz. Tempo and pitch are corrected, envelopes are 1.5 percent fast for PAL and 2.2 percent slow for NTSC tunes.
 - `-rr` and `--output=onboard` do not work on a HardSID.
 - Stays silent: switch its power off and on.

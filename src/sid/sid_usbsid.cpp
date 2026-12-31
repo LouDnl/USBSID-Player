@@ -497,6 +497,18 @@ void UsbSidBackend::wait(uint16_t cycles)
   waited_ += cycles;
 }
 
+int UsbSidBackend::pace_shift_us(void)
+{
+#ifdef USBSID_HARDSID
+  if (!open_) return 0;
+  /* 1 percent of the buffer error per frame, at most 0.5 percent of a PAL frame */
+  const double us = manager_.HardSIDLead() * 10.0;
+  return static_cast<int>((us > 100.0) ? 100.0 : ((us < -100.0) ? -100.0 : us));
+#else
+  return 0;
+#endif
+}
+
 void UsbSidBackend::flush(void)
 {
   if (!open_ || sync_) return;

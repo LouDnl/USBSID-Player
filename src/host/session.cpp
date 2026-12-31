@@ -1024,7 +1024,10 @@ void Session::engine(void)
     bool ok = true;
     if (!seeking && !quiet) {
       ok = sink_->frame_done(stopping_);
-      if (ok && sink_->wall_clock() && !stopping_) pacer_.wait_for_frame(frame_);
+      if (ok && sink_->wall_clock() && !stopping_) {
+        pacer_.shift(sink_->pace_shift_us());
+        pacer_.wait_for_frame(frame_);
+      }
     }
     /* Hand lock to waiting callers: mutex is unfair, frame_done() may not block */
     while (waiters_.load() > 0 && !stopping_) std::this_thread::sleep_for(kYieldStep);

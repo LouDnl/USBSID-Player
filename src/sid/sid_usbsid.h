@@ -138,7 +138,11 @@ class UsbSidBackend final : public SidBackend
     static bool is_hardsid(const std::string & serial) { return serial.compare(0, 8, "hardsid:") == 0; }
     /** @brief Device name with sockets, for example "HardSID 4U, sockets 2,3" */
     static std::string hardsid_name(const std::string & serial);
+    /** @brief Milliseconds a HardSID buffers, also its latency, before open(), 0 for driver default */
+    void set_hardsid_buffer(int ms) { manager_.SetHardSIDBuffer(ms); }
 #endif
+    /** @brief Microseconds to move the deadline of each frame, a HardSID sets the pace when it plays alone, else 0 */
+    int pace_shift_us(void);
     const USBSID_Manager & manager(void) const { return manager_; }
     USBSID_Manager & manager(void) { return manager_; }
 
